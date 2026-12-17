@@ -1,10 +1,21 @@
 //! Mixer sa dve trake.
 
+use crate::curve::CrossfadeCurve;
+use crate::gain::Gain;
 use crate::policy::FadePlan;
 use duckify_domain::ports::PcmStream;
 use duckify_domain::{AudioFormat, SourceError, TrackId};
+use std::sync::Arc;
 use std::time::Duration;
 use thiserror::Error;
+
+/// Veličina radnog bafera u frejmovima (alocira se jednom, u `Mixer::new`).
+const SCRATCH_FRAMES: usize = 4096;
+/// Kapacitet interne fioke događaja. `render` predaje najviše 4 po pozivu,
+/// ostatak ostaje za sledeći poziv.
+const QUEUE_CAP: usize = 16;
+/// Najviše događaja koje jedan korak petlje u `render`-u može da napravi.
+const MAX_EVENTS_PER_STEP: usize = 5;
 
 #[derive(Clone, Debug)]
 pub struct MixerConfig {
@@ -32,7 +43,10 @@ impl Default for MixerConfig {
 pub enum MixerError {
     /// Tok nije u formatu miksera (resampling radi audio-out, ne mikser).
     #[error("format toka {got:?} ne odgovara mikseru {expected:?}")]
-    FormatMismatch { expected: AudioFormat, got: AudioFormat },
+    FormatMismatch {
+        expected: AudioFormat,
+        got: AudioFormat,
+    },
     #[error("nema trenutne pesme")]
     NothingPlaying,
     #[error(transparent)]
@@ -68,24 +82,182 @@ impl RenderInfo {
     }
 }
 
+/// Jedna pesma na traci.
+struct Lane {
+    id: TrackId,
+    stream: Box<dyn PcmStream>,
+    /// Izmešani frejmovi (pozicija).
+    frames: u64,
+    total_frames: Option<u64>,
+    ended: bool,
+    /// Unapred klonirani ID-jevi za događaje, da `render` ne bi alocirao.
+    started_ev: Option<TrackId>,
+    preload_ev: Option<TrackId>,
+}
+
+impl Lane {
+    fn new(id: TrackId, stream: Box<dyn PcmStream>, format: AudioFormat) -> Self {
+        let ch = u64::from(format.channels.get().max(1));
+        let total_frames = stream.duration().map(|d| format.samples_for(d) as u64 / ch);
+        Self {
+            started_ev: Some(id.clone()),
+            preload_ev: Some(id.clone()),
+            id,
+            stream,
+            frames: 0,
+            total_frames,
+            ended: false,
+        }
+    }
+
+    fn remaining_frames(&self) -> Option<u64> {
+        self.total_frames.map(|t| t.saturating_sub(self.frames))
+    }
+
+    /// Čita dok ne popuni `buf` ili tok ne završi. Vraća broj frejmova.
+    fn read_into(&mut self, buf: &mut [f32], ch: usize) -> usize {
+        let mut filled = 0;
+        while !self.ended && filled < buf.len() {
+            let n = self.stream.read(&mut buf[filled..]);
+            if n == 0 {
+                self.ended = true;
+            }
+            filled += n;
+        }
+        let frames = filled / ch;
+        self.frames += frames as u64;
+        frames
+    }
+}
+
+/// Prelaz u toku: `lane` je izlazna pesma.
+struct Fade {
+    lane: Lane,
+    curve: Arc<dyn CrossfadeCurve>,
+    len: u64,
+    done: u64,
+}
+
+/// Fiksna FIFO fioka događaja (bez alokacija).
+struct EventQueue {
+    buf: [Option<MixerEvent>; QUEUE_CAP],
+    head: usize,
+    len: usize,
+}
+
+impl EventQueue {
+    fn new() -> Self {
+        Self {
+            buf: Default::default(),
+            head: 0,
+            len: 0,
+        }
+    }
+
+    fn free(&self) -> usize {
+        QUEUE_CAP - self.len
+    }
+
+    fn push(&mut self, ev: MixerEvent) {
+        if self.len == QUEUE_CAP {
+            // Ne bi trebalo da se desi (render staje pre toga); najstariji se gubi.
+            self.pop();
+        }
+        let i = (self.head + self.len) % QUEUE_CAP;
+        self.buf[i] = Some(ev);
+        self.len += 1;
+    }
+
+    fn pop(&mut self) -> Option<MixerEvent> {
+        if self.len == 0 {
+            return None;
+        }
+        let ev = self.buf[self.head].take();
+        self.head = (self.head + 1) % QUEUE_CAP;
+        self.len -= 1;
+        ev
+    }
+
+    fn clear(&mut self) {
+        while self.pop().is_some() {}
+    }
+}
+
+/// Mikser sa dve trake.
+///
+/// Napomene o događajima:
+/// - `play_now` ne javlja `TrackStarted` (pozivalac zna šta je pokrenuo); prelaz
+///   sa trake B ga javlja.
+/// - `Drained` se javlja jednom, kad se poslednja pesma završi; prazni pozivi
+///   `render`-a posle toga vraćaju `written == 0` bez događaja.
+/// - Ako pesma nema poznato trajanje, nema `PreloadWanted` ni crossfade-a:
+///   prelaz na traku B je tada gapless.
 pub struct Mixer {
-    _private: (),
+    config: MixerConfig,
+    channels: usize,
+    gain: Gain,
+    current: Option<Lane>,
+    next: Option<(Lane, FadePlan)>,
+    fade: Option<Fade>,
+    events: EventQueue,
+    scratch: Vec<f32>,
+    drained: bool,
+    preload_ahead_frames: u64,
 }
 
 impl Mixer {
     pub fn new(config: MixerConfig) -> Self {
-        let _ = config;
-        todo!("mixer nit")
+        let format = config.format;
+        let channels = usize::from(format.channels.get().max(1));
+        let gain = Gain::new(
+            config.initial_volume,
+            config.volume_ramp,
+            format.sample_rate.get(),
+            format.channels.get(),
+        );
+        let preload_ahead_frames = (format.samples_for(config.preload_ahead) / channels) as u64;
+        Self {
+            config,
+            channels,
+            gain,
+            current: None,
+            next: None,
+            fade: None,
+            events: EventQueue::new(),
+            scratch: vec![0.0; SCRATCH_FRAMES * channels],
+            drained: true,
+            preload_ahead_frames,
+        }
     }
 
     pub fn format(&self) -> AudioFormat {
-        todo!("mixer nit")
+        self.config.format
+    }
+
+    fn check_format(&self, stream: &dyn PcmStream) -> Result<(), MixerError> {
+        let got = stream.format();
+        if got != self.config.format {
+            return Err(MixerError::FormatMismatch {
+                expected: self.config.format,
+                got,
+            });
+        }
+        Ok(())
     }
 
     /// Odmah zamenjuje trenutnu pesmu (bez prelaza) i briše traku B.
-    pub fn play_now(&mut self, track: TrackId, stream: Box<dyn PcmStream>) -> Result<(), MixerError> {
-        let _ = (track, stream);
-        todo!("mixer nit")
+    pub fn play_now(
+        &mut self,
+        track: TrackId,
+        stream: Box<dyn PcmStream>,
+    ) -> Result<(), MixerError> {
+        self.check_format(stream.as_ref())?;
+        self.fade = None;
+        self.next = None;
+        self.events.clear();
+        self.current = Some(Lane::new(track, stream, self.config.format));
+        self.drained = false;
+        Ok(())
     }
 
     /// Postavlja sledeću pesmu na traku B sa planom prelaza. Zamenjuje prethodni preload.
@@ -95,57 +267,287 @@ impl Mixer {
         stream: Box<dyn PcmStream>,
         plan: FadePlan,
     ) -> Result<(), MixerError> {
-        let _ = (track, stream, plan);
-        todo!("mixer nit")
+        self.check_format(stream.as_ref())?;
+        self.next = Some((Lane::new(track, stream, self.config.format), plan));
+        Ok(())
     }
 
     /// Briše traku B (npr. red se promenio).
     pub fn cancel_preload(&mut self) {
-        todo!("mixer nit")
+        self.next = None;
     }
 
     /// ID pesme na traci B, ako postoji.
     pub fn preloaded(&self) -> Option<&TrackId> {
-        todo!("mixer nit")
+        self.next.as_ref().map(|(l, _)| &l.id)
     }
 
     /// Popunjava ceo `out` (interleaved, format miksera); gde nema zvuka upisuje 0.0.
     /// Primenjuje jačinu. Ne alocira.
     pub fn render(&mut self, out: &mut [f32]) -> RenderInfo {
-        let _ = out;
-        todo!("mixer nit")
+        let ch = self.channels;
+        let total = out.len() / ch;
+        let mut f = 0usize;
+
+        while f < total && self.events.free() >= MAX_EVENTS_PER_STEP {
+            self.check_preload();
+            self.maybe_start_fade();
+
+            if self.current.is_none() && self.fade.is_none() {
+                if self.next.is_some() {
+                    self.promote_next();
+                    continue;
+                }
+                if !self.drained {
+                    self.drained = true;
+                    self.events.push(MixerEvent::Drained);
+                }
+                break;
+            }
+
+            let mut n = (total - f).min(SCRATCH_FRAMES);
+            if let Some(b) = self.frames_until_fade_start() {
+                n = n.min(b);
+            }
+            if let Some(fd) = &self.fade {
+                n = n.min(usize::try_from(fd.len - fd.done).unwrap_or(usize::MAX));
+            }
+            if let Some(b) = self.frames_until_preload_wanted() {
+                n = n.min(b);
+            }
+
+            let slice = &mut out[f * ch..(f + n) * ch];
+            let (m, cur_ended) = match self.current.as_mut() {
+                Some(lane) => {
+                    let got = lane.read_into(slice, ch);
+                    (got, got < n)
+                }
+                None => {
+                    slice.fill(0.0);
+                    (n, false)
+                }
+            };
+
+            if m > 0 {
+                self.mix_fade(&mut out[f * ch..(f + m) * ch]);
+            }
+            f += m;
+
+            if cur_ended {
+                if let Some(lane) = self.current.take() {
+                    self.events.push(MixerEvent::TrackFinished(lane.id));
+                }
+                if self.next.is_some() {
+                    self.promote_next();
+                }
+            }
+        }
+
+        let written = f * ch;
+        out[written..].fill(0.0);
+        self.gain.apply(out);
+
+        let mut info = RenderInfo {
+            written,
+            events: Default::default(),
+        };
+        for slot in info.events.iter_mut() {
+            match self.events.pop() {
+                Some(ev) => *slot = Some(ev),
+                None => break,
+            }
+        }
+        info
+    }
+
+    /// Meša izlaznu pesmu (ako je prelaz u toku) preko `out` koji već sadrži ulaznu.
+    fn mix_fade(&mut self, out: &mut [f32]) {
+        let ch = self.channels;
+        let Some(fd) = self.fade.as_mut() else {
+            return;
+        };
+        let frames = out.len() / ch;
+        let a = &mut self.scratch[..frames * ch];
+        let got = fd.lane.read_into(a, ch);
+        a[got * ch..].fill(0.0);
+
+        let len = fd.len as f32;
+        for (i, (o, s)) in out.chunks_mut(ch).zip(a.chunks(ch)).enumerate() {
+            let t = (fd.done + i as u64 + 1) as f32 / len;
+            let (ga, gb) = fd.curve.gains(t);
+            for (ov, sv) in o.iter_mut().zip(s) {
+                *ov = *ov * gb + *sv * ga;
+            }
+        }
+        fd.done += frames as u64;
+
+        if fd.done >= fd.len {
+            if let Some(fd) = self.fade.take() {
+                self.events.push(MixerEvent::TrackFinished(fd.lane.id));
+            }
+        }
+    }
+
+    fn promote_next(&mut self) {
+        if let Some((mut lane, _plan)) = self.next.take() {
+            if let Some(id) = lane.started_ev.take() {
+                self.events.push(MixerEvent::TrackStarted(id));
+            }
+            self.current = Some(lane);
+            self.drained = false;
+        }
+    }
+
+    /// Dužina preklapanja u frejmovima za plan na traci B (0 = gapless).
+    fn planned_fade_frames(&self) -> u64 {
+        match &self.next {
+            Some((_, plan)) if !plan.curve.is_gapless() => {
+                (self.config.format.samples_for(plan.duration) / self.channels) as u64
+            }
+            _ => 0,
+        }
+    }
+
+    fn frames_until_fade_start(&self) -> Option<usize> {
+        if self.fade.is_some() {
+            return None;
+        }
+        let fade = self.planned_fade_frames();
+        if fade == 0 {
+            return None;
+        }
+        let rem = self.current.as_ref()?.remaining_frames()?;
+        (rem > fade).then(|| usize::try_from(rem - fade).unwrap_or(usize::MAX))
+    }
+
+    fn frames_until_preload_wanted(&self) -> Option<usize> {
+        if self.next.is_some() {
+            return None;
+        }
+        let lane = self.current.as_ref()?;
+        lane.preload_ev.as_ref()?;
+        let rem = lane.remaining_frames()?;
+        (rem > self.preload_ahead_frames)
+            .then(|| usize::try_from(rem - self.preload_ahead_frames).unwrap_or(usize::MAX))
+    }
+
+    fn maybe_start_fade(&mut self) {
+        if self.fade.is_some() {
+            return;
+        }
+        let fade = self.planned_fade_frames();
+        if fade == 0 {
+            return;
+        }
+        let Some(rem) = self.current.as_ref().and_then(Lane::remaining_frames) else {
+            return;
+        };
+        if rem == 0 || rem > fade {
+            return;
+        }
+        let (Some(out_lane), Some((mut in_lane, plan))) = (self.current.take(), self.next.take())
+        else {
+            return;
+        };
+        if let Some(id) = in_lane.started_ev.take() {
+            self.events.push(MixerEvent::TrackStarted(id));
+        }
+        self.fade = Some(Fade {
+            lane: out_lane,
+            curve: plan.curve,
+            len: rem,
+            done: 0,
+        });
+        self.current = Some(in_lane);
+    }
+
+    fn check_preload(&mut self) {
+        if self.next.is_some() {
+            return;
+        }
+        let Some(lane) = self.current.as_mut() else {
+            return;
+        };
+        let Some(rem) = lane.remaining_frames() else {
+            return;
+        };
+        if rem > self.preload_ahead_frames {
+            return;
+        }
+        if let Some(track) = lane.preload_ev.take() {
+            let remaining = self
+                .config
+                .format
+                .duration_of(usize::try_from(rem).unwrap_or(usize::MAX) * self.channels);
+            self.events
+                .push(MixerEvent::PreloadWanted { track, remaining });
+        }
     }
 
     /// Seek u trenutnoj pesmi; prekida prelaz u toku i briše traku B.
     pub fn seek(&mut self, pos: Duration) -> Result<(), MixerError> {
-        let _ = pos;
-        todo!("mixer nit")
+        let format = self.config.format;
+        let ch = self.channels as u64;
+        let lane = self.current.as_mut().ok_or(MixerError::NothingPlaying)?;
+        lane.stream.seek(pos)?;
+        let mut frames = format.samples_for(pos) as u64 / ch;
+        if let Some(t) = lane.total_frames {
+            frames = frames.min(t);
+        }
+        lane.frames = frames;
+        lane.ended = false;
+        if lane.preload_ev.is_none() {
+            lane.preload_ev = Some(lane.id.clone());
+        }
+        if let Some(fd) = self.fade.take() {
+            self.events.push(MixerEvent::TrackFinished(fd.lane.id));
+        }
+        self.next = None;
+        self.drained = false;
+        Ok(())
     }
 
     pub fn current(&self) -> Option<&TrackId> {
-        todo!("mixer nit")
+        self.current.as_ref().map(|l| &l.id)
     }
 
     /// Pozicija trenutne pesme (koliko je izmešano, ne koliko je pušteno na uređaju).
     pub fn position(&self) -> Option<Duration> {
-        todo!("mixer nit")
+        let lane = self.current.as_ref()?;
+        let samples = usize::try_from(lane.frames).unwrap_or(usize::MAX) * self.channels;
+        Some(self.config.format.duration_of(samples))
     }
 
     pub fn duration(&self) -> Option<Duration> {
-        todo!("mixer nit")
+        self.current.as_ref()?.stream.duration()
     }
 
     pub fn set_volume(&mut self, volume: f32) {
-        let _ = volume;
-        todo!("mixer nit")
+        self.gain.set_target(volume);
     }
 
     pub fn volume(&self) -> f32 {
-        todo!("mixer nit")
+        self.gain.target()
     }
 
     /// Prazni obe trake.
     pub fn stop(&mut self) {
-        todo!("mixer nit")
+        self.current = None;
+        self.next = None;
+        self.fade = None;
+        self.events.clear();
+        self.drained = true;
+    }
+}
+
+impl std::fmt::Debug for Mixer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Mixer")
+            .field("format", &self.config.format)
+            .field("current", &self.current())
+            .field("preloaded", &self.preloaded())
+            .field("fading_out", &self.fade.as_ref().map(|fd| &fd.lane.id))
+            .field("volume", &self.volume())
+            .finish()
     }
 }

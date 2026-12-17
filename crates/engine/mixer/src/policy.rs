@@ -22,7 +22,10 @@ pub struct FadePlan {
 
 impl FadePlan {
     pub fn gapless() -> Self {
-        Self { curve: Arc::new(NoFade), duration: Duration::ZERO }
+        Self {
+            curve: Arc::new(NoFade),
+            duration: Duration::ZERO,
+        }
     }
 }
 
@@ -36,7 +39,10 @@ pub struct FadePolicy {
 
 impl Default for FadePolicy {
     fn default() -> Self {
-        Self { crossfade: Duration::ZERO, curve: Arc::new(EqualPower) }
+        Self {
+            crossfade: Duration::ZERO,
+            curve: Arc::new(EqualPower),
+        }
     }
 }
 
@@ -50,7 +56,10 @@ impl FadePolicy {
         if ctx.same_album || self.crossfade.is_zero() || self.curve.is_gapless() {
             FadePlan::gapless()
         } else {
-            FadePlan { curve: self.curve.clone(), duration: self.crossfade }
+            FadePlan {
+                curve: self.curve.clone(),
+                duration: self.crossfade,
+            }
         }
     }
 }
