@@ -1,0 +1,15 @@
+[package]
+name = "duckify-librespot"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+duckify-domain.workspace = true
+thiserror.workspace = true
+tracing.workspace = true

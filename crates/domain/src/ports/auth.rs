@@ -1,0 +1,49 @@
+//! Prijava korisnika.
+
+use crate::{AuthError, UserProfile};
+use std::future::Future;
+use std::time::SystemTime;
+
+/// Kratkotrajni pristupni token za Web API.
+#[derive(Clone, PartialEq, Eq)]
+pub struct AccessToken {
+    pub value: String,
+    pub expires_at: SystemTime,
+}
+
+impl AccessToken {
+    pub fn is_expired(&self, now: SystemTime) -> bool {
+        now >= self.expires_at
+    }
+}
+
+impl std::fmt::Debug for AccessToken {
+    // Token se nikad ne loguje.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AccessToken")
+            .field("value", &"***")
+            .field("expires_at", &self.expires_at)
+            .finish()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AuthState {
+    LoggedOut,
+    LoggingIn,
+    LoggedIn(UserProfile),
+}
+
+pub trait AuthProvider: Send + Sync {
+    /// Trenutno stanje (bez mreže).
+    fn state(&self) -> AuthState;
+
+    /// Prijava: prvo pokušava sačuvane kredencijale, pa interaktivni OAuth.
+    fn login(&self) -> impl Future<Output = Result<UserProfile, AuthError>> + Send;
+
+    /// Odjava i brisanje sačuvanih kredencijala.
+    fn logout(&self) -> impl Future<Output = Result<(), AuthError>> + Send;
+
+    /// Važeći token za Web API (osvežava ga ako je istekao).
+    fn access_token(&self) -> impl Future<Output = Result<AccessToken, AuthError>> + Send;
+}

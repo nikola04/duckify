@@ -1,0 +1,65 @@
+//! Izlaz zvuka ka uređaju i praćenje promena uređaja.
+
+use crate::{AudioFormat, OutputError};
+
+/// Odredište za PCM uzorke (iza njega je ring bafer i real-time callback).
+///
+/// Format ulaza je format koji je pozivalac dao pri otvaranju; konverziju u
+/// format uređaja (resampling) radi implementacija.
+pub trait AudioSink: Send {
+    /// Format koji sink očekuje na ulazu.
+    fn input_format(&self) -> AudioFormat;
+
+    /// Neblokirajući upis; vraća koliko je uzoraka primljeno (može biti manje
+    /// od `samples.len()` ako je bafer pun).
+    fn write(&mut self, samples: &[f32]) -> usize;
+
+    /// Koliko uzoraka trenutno može da se upiše bez gubitka.
+    fn free_space(&self) -> usize;
+
+    /// Koliko je uzoraka u baferu, još nepušteno (za tačnu poziciju).
+    fn buffered(&self) -> usize;
+
+    /// Odbacuje sve nepušteno (seek, stop, promena pesme bez fade-a).
+    fn clear(&mut self);
+
+    /// Pauzira/nastavlja uređaj (callback pušta tišinu, bafer ostaje).
+    fn set_paused(&mut self, paused: bool);
+
+    /// Preuzima događaje nastale od poslednjeg poziva (underrun, promena uređaja...).
+    fn drain_events(&mut self) -> Vec<SinkEvent>;
+}
+
+/// Događaji izlaza koje plejer može da prijavi korisniku.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SinkEvent {
+    /// Bafer je bio prazan; puštena je tišina.
+    Underrun,
+    /// Stream je ponovo otvoren na novom uređaju.
+    DeviceChanged { name: Option<String> },
+    /// Uređaj ne može da se otvori; sink pokušava ponovo.
+    Error(OutputError),
+}
+
+/// Događaji o uređajima sa operativnog sistema.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DeviceEvent {
+    /// Promenjen podrazumevani izlazni uređaj (npr. utaknute slušalice).
+    DefaultOutputChanged,
+    /// Trenutni uređaj je nestao.
+    DeviceLost,
+    /// Lista uređaja se promenila.
+    DevicesChanged,
+}
+
+/// Platformski "slušalac" promena uređaja (CoreAudio, IMMNotificationClient, PipeWire).
+pub trait DeviceWatcher: Send {
+    /// Počinje praćenje; `on_event` se zove iz niti watcher-a.
+    fn start(
+        &mut self,
+        on_event: Box<dyn Fn(DeviceEvent) + Send + Sync>,
+    ) -> Result<(), OutputError>;
+
+    /// Prekida praćenje. Idempotentno.
+    fn stop(&mut self);
+}

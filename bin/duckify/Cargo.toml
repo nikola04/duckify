@@ -1,0 +1,20 @@
+[package]
+name = "duckify"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+duckify-domain.workspace = true
+duckify-player.workspace = true
+duckify-mixer.workspace = true
+duckify-audio-out.workspace = true
+duckify-app.workspace = true
+anyhow.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true

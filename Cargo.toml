@@ -1,0 +1,59 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/domain",
+    "crates/engine/player",
+    "crates/engine/mixer",
+    "crates/engine/audio-out",
+    "crates/integrations/librespot",
+    "crates/integrations/webapi",
+    "crates/integrations/media-keys",
+    "crates/integrations/storage",
+    "crates/app",
+    "crates/ui/theme",
+    "crates/ui/components",
+    "crates/ui/views",
+    "bin/duckify",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.80"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[workspace.dependencies]
+# Interni crate-ovi
+duckify-domain = { path = "crates/domain" }
+duckify-player = { path = "crates/engine/player" }
+duckify-mixer = { path = "crates/engine/mixer" }
+duckify-audio-out = { path = "crates/engine/audio-out" }
+duckify-librespot = { path = "crates/integrations/librespot" }
+duckify-webapi = { path = "crates/integrations/webapi" }
+duckify-media-keys = { path = "crates/integrations/media-keys" }
+duckify-storage = { path = "crates/integrations/storage" }
+duckify-app = { path = "crates/app" }
+duckify-theme = { path = "crates/ui/theme" }
+duckify-components = { path = "crates/ui/components" }
+duckify-views = { path = "crates/ui/views" }
+
+# Spoljne
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"
+anyhow = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
+rand = "0.8"
+rtrb = "0.3"
+cpal = "0.15"
+rubato = "0.16"
+toml = "0.8"
+directories = "5"
+
+[workspace.lints.rust]
+unsafe_code = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }

@@ -1,0 +1,16 @@
+[package]
+name = "duckify-views"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+duckify-app.workspace = true
+duckify-domain.workspace = true
+duckify-components.workspace = true
+duckify-theme.workspace = true
