@@ -1,0 +1,156 @@
+//! `App` i `AppBuilder`: sastavljanje servisa (Dependency Injection preko konstruktora).
+
+use crate::bus::EventBus;
+use crate::error::AppError;
+use crate::handle::AppHandle;
+use crate::services::{LibraryService, PlayerService, SearchService, SessionService};
+use crate::store::spawn_store;
+use duckify_domain::ports::{
+    AlbumReader, ArtistReader, AudioSink, AuthProvider, CatalogSearch, PlaylistReader,
+    PlaylistWriter, SavedTracks, TrackReader, TrackSource,
+};
+use duckify_player::{Player, PlayerConfig};
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::sync::mpsc;
+use tokio::task::JoinHandle;
+
+/// Svi portovi kataloga zajedno. Svaki servis ipak traži samo ono što mu treba.
+pub trait Catalog:
+    CatalogSearch
+    + TrackReader
+    + AlbumReader
+    + ArtistReader
+    + PlaylistReader
+    + PlaylistWriter
+    + SavedTracks
+    + 'static
+{
+}
+
+impl<T> Catalog for T where
+    T: CatalogSearch
+        + TrackReader
+        + AlbumReader
+        + ArtistReader
+        + PlaylistReader
+        + PlaylistWriter
+        + SavedTracks
+        + 'static
+{
+}
+
+pub struct AppBuilder<S, O, C, A> {
+    source: S,
+    output: O,
+    catalog: Arc<C>,
+    auth: Arc<A>,
+    player: PlayerConfig,
+    search_debounce: Duration,
+}
+
+impl<S, O, C, A> AppBuilder<S, O, C, A>
+where
+    S: TrackSource + 'static,
+    O: AudioSink + 'static,
+    C: Catalog,
+    A: AuthProvider + 'static,
+{
+    pub fn player_config(mut self, cfg: PlayerConfig) -> Self {
+        self.player = cfg;
+        self
+    }
+
+    pub fn search_debounce(mut self, d: Duration) -> Self {
+        self.search_debounce = d;
+        self
+    }
+
+    /// Pokreće plejer i servise. Mora se zvati unutar tokio runtime-a.
+    pub fn build(self) -> Result<App, AppError> {
+        tokio::runtime::Handle::try_current().map_err(|_| AppError::NoRuntime)?;
+        let bus = EventBus::new();
+        let (state, store_task) = spawn_store(&bus);
+
+        let (player, player_events) = Player::spawn(self.source, self.output, self.player)?;
+        let (player_tx, player_rx) = mpsc::unbounded_channel();
+        let (search_tx, search_rx) = mpsc::unbounded_channel();
+        let (library_tx, library_rx) = mpsc::unbounded_channel();
+        let (session_tx, session_rx) = mpsc::unbounded_channel();
+
+        let player_service = PlayerService::new(
+            player_rx,
+            player.handle(),
+            player_events,
+            self.catalog.clone(),
+            bus.clone(),
+        )?;
+        let tasks = vec![
+            store_task,
+            tokio::spawn(player_service.run()),
+            tokio::spawn(
+                SearchService::new(
+                    search_rx,
+                    self.catalog.clone(),
+                    bus.clone(),
+                    self.search_debounce,
+                )
+                .run(),
+            ),
+            tokio::spawn(LibraryService::new(library_rx, self.catalog.clone(), bus.clone()).run()),
+            tokio::spawn(SessionService::new(session_rx, self.auth, bus.clone()).run()),
+        ];
+
+        let handle = AppHandle {
+            player: player_tx,
+            search: search_tx,
+            library: library_tx,
+            session: session_tx,
+            state,
+            bus,
+        };
+        Ok(App {
+            handle,
+            player: Some(player),
+            tasks,
+        })
+    }
+}
+
+/// Pokrenuta aplikacija. Kad se ispusti, gase se servisi i plejer.
+pub struct App {
+    handle: AppHandle,
+    player: Option<Player>,
+    tasks: Vec<JoinHandle<()>>,
+}
+
+impl App {
+    pub fn builder<S, O, C, A>(
+        source: S,
+        output: O,
+        catalog: Arc<C>,
+        auth: Arc<A>,
+    ) -> AppBuilder<S, O, C, A> {
+        AppBuilder {
+            source,
+            output,
+            catalog,
+            auth,
+            player: PlayerConfig::default(),
+            search_debounce: Duration::from_millis(250),
+        }
+    }
+
+    pub fn handle(&self) -> AppHandle {
+        self.handle.clone()
+    }
+}
+
+impl Drop for App {
+    fn drop(&mut self) {
+        for t in &self.tasks {
+            t.abort();
+        }
+        drop(self.player.take());
+    }
+}

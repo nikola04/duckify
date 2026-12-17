@@ -1,0 +1,144 @@
+//! Jedinstveno stanje aplikacije. UI ga samo čita.
+
+use duckify_domain::{AlbumId, Playlist, PlaylistId, SearchResults, Track, TrackId, UserProfile};
+use duckify_player::{QueueSnapshot, RepeatMode};
+use std::collections::HashMap;
+use std::time::Duration;
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AppState {
+    pub session: SessionStatus,
+    pub playback: PlaybackState,
+    pub queue: QueueSnapshot,
+    pub search: SearchState,
+    pub library: LibraryState,
+    /// Poznati metapodaci pesama (za prikaz reda i "now playing").
+    pub tracks: HashMap<TrackId, Track>,
+    /// Poruke za korisnika (najnovije na kraju, najviše `MAX_NOTICES`).
+    pub notices: Vec<Notice>,
+}
+
+impl AppState {
+    /// Metapodaci trenutne pesme, ako su poznati.
+    pub fn current_track(&self) -> Option<&Track> {
+        self.playback
+            .track
+            .as_ref()
+            .and_then(|id| self.tracks.get(id))
+    }
+}
+
+pub const MAX_NOTICES: usize = 5;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Notice {
+    pub id: u64,
+    pub text: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum SessionStatus {
+    #[default]
+    LoggedOut,
+    LoggingIn,
+    LoggedIn(UserProfile),
+    Failed(String),
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum PlaybackStatus {
+    #[default]
+    Idle,
+    Loading,
+    Playing,
+    Paused,
+    Buffering,
+    Error(String),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct PlaybackState {
+    pub status: PlaybackStatus,
+    pub track: Option<TrackId>,
+    pub position: Duration,
+    pub duration: Option<Duration>,
+    pub volume: f32,
+    pub shuffle: bool,
+    pub repeat: RepeatMode,
+    pub device: Option<String>,
+}
+
+impl Default for PlaybackState {
+    fn default() -> Self {
+        Self {
+            status: PlaybackStatus::Idle,
+            track: None,
+            position: Duration::ZERO,
+            duration: None,
+            volume: 1.0,
+            shuffle: false,
+            repeat: RepeatMode::Off,
+            device: None,
+        }
+    }
+}
+
+impl PlaybackState {
+    pub fn is_playing(&self) -> bool {
+        matches!(
+            self.status,
+            PlaybackStatus::Playing | PlaybackStatus::Buffering | PlaybackStatus::Loading
+        )
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SearchState {
+    pub query: String,
+    pub loading: bool,
+    pub results: Option<SearchResults>,
+    pub error: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Loadable<T> {
+    #[default]
+    NotLoaded,
+    Loading,
+    Loaded(T),
+    Failed(String),
+}
+
+impl<T> Loadable<T> {
+    pub fn loaded(&self) -> Option<&T> {
+        match self {
+            Self::Loaded(t) => Some(t),
+            _ => None,
+        }
+    }
+}
+
+/// Odakle dolazi otvorena lista pesama.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ListSource {
+    Playlist(PlaylistId),
+    Album(AlbumId),
+    Saved,
+}
+
+/// Lista pesama otvorena na ekranu (plejlista, album, omiljene). Puni se po stranicama.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TrackList {
+    pub source: ListSource,
+    pub title: Option<String>,
+    pub tracks: Vec<Track>,
+    pub total: u32,
+    pub complete: bool,
+    pub error: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LibraryState {
+    pub playlists: Loadable<Vec<Playlist>>,
+    pub open: Option<TrackList>,
+}

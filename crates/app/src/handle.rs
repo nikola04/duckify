@@ -1,0 +1,198 @@
+//! `AppHandle`: Facade za UI. UI zna samo za `AppHandle` i `AppState`.
+//!
+//! Sve metode su neblokirajuće i mogu da se zovu iz bilo koje niti (i iz GPUI-ja).
+
+use crate::bus::EventBus;
+use crate::services::{LibraryRequest, SessionRequest};
+use crate::store::{Action, AppState};
+use duckify_domain::{AlbumId, PlaylistId, Track, TrackId};
+use duckify_player::{PlayContext, PlayerCommand, QueueItem, RepeatMode};
+use std::time::Duration;
+use tokio::sync::{mpsc, watch};
+
+#[derive(Clone)]
+pub struct AppHandle {
+    pub(crate) player: mpsc::UnboundedSender<PlayerCommand>,
+    pub(crate) search: mpsc::UnboundedSender<String>,
+    pub(crate) library: mpsc::UnboundedSender<LibraryRequest>,
+    pub(crate) session: mpsc::UnboundedSender<SessionRequest>,
+    pub(crate) state: watch::Receiver<AppState>,
+    pub(crate) bus: EventBus,
+}
+
+impl AppHandle {
+    // --- stanje ---
+
+    /// Prijava na promene stanja (UI most čita odavde).
+    pub fn subscribe(&self) -> watch::Receiver<AppState> {
+        self.state.clone()
+    }
+
+    /// Kopija trenutnog stanja.
+    pub fn state(&self) -> AppState {
+        self.state.borrow().clone()
+    }
+
+    // --- puštanje ---
+
+    /// Pušta listu pesama od `start`; metapodaci se koriste za gapless i smart shuffle.
+    pub fn play(&self, tracks: &[Track], start: usize, context: PlayContext) {
+        self.bus.publish(Action::TracksKnown(tracks.to_vec()));
+        let tracks = tracks.iter().map(QueueItem::from).collect();
+        self.cmd(PlayerCommand::PlayTracks {
+            tracks,
+            start,
+            context,
+        });
+    }
+
+    /// Pušta pesme samo po ID-ju.
+    pub fn play_ids(&self, ids: Vec<TrackId>, start: usize) {
+        let tracks = ids.into_iter().map(QueueItem::new).collect();
+        self.cmd(PlayerCommand::PlayTracks {
+            tracks,
+            start,
+            context: PlayContext::None,
+        });
+    }
+
+    pub fn toggle_pause(&self) {
+        self.cmd(PlayerCommand::TogglePause);
+    }
+
+    pub fn pause(&self) {
+        self.cmd(PlayerCommand::Pause);
+    }
+
+    pub fn resume(&self) {
+        self.cmd(PlayerCommand::Resume);
+    }
+
+    pub fn stop(&self) {
+        self.cmd(PlayerCommand::Stop);
+    }
+
+    pub fn next(&self) {
+        self.cmd(PlayerCommand::Next);
+    }
+
+    pub fn previous(&self) {
+        self.cmd(PlayerCommand::Previous);
+    }
+
+    pub fn seek(&self, pos: Duration) {
+        self.cmd(PlayerCommand::Seek(pos));
+    }
+
+    /// Pomeraj od trenutne pozicije (← / →).
+    pub fn seek_by(&self, delta: Duration, forward: bool) {
+        let pos = self.state.borrow().playback.position;
+        let target = if forward {
+            pos + delta
+        } else {
+            pos.saturating_sub(delta)
+        };
+        self.seek(target);
+    }
+
+    pub fn set_volume(&self, volume: f32) {
+        self.cmd(PlayerCommand::SetVolume(volume));
+    }
+
+    pub fn set_shuffle(&self, on: bool) {
+        self.cmd(PlayerCommand::SetShuffle(on));
+    }
+
+    pub fn toggle_shuffle(&self) {
+        let on = self.state.borrow().playback.shuffle;
+        self.set_shuffle(!on);
+    }
+
+    pub fn set_repeat(&self, mode: RepeatMode) {
+        self.cmd(PlayerCommand::SetRepeat(mode));
+    }
+
+    pub fn cycle_repeat(&self) {
+        let mode = self.state.borrow().playback.repeat;
+        self.set_repeat(mode.cycle());
+    }
+
+    pub fn enqueue(&self, tracks: &[Track]) {
+        self.bus.publish(Action::TracksKnown(tracks.to_vec()));
+        self.cmd(PlayerCommand::Enqueue(
+            tracks.iter().map(QueueItem::from).collect(),
+        ));
+    }
+
+    pub fn play_next(&self, tracks: &[Track]) {
+        self.bus.publish(Action::TracksKnown(tracks.to_vec()));
+        self.cmd(PlayerCommand::PlayNext(
+            tracks.iter().map(QueueItem::from).collect(),
+        ));
+    }
+
+    pub fn clear_queue(&self) {
+        self.cmd(PlayerCommand::ClearQueue);
+    }
+
+    // --- pretraga i biblioteka ---
+
+    /// Pretraga sa debounce-om; prazan upit briše rezultate.
+    pub fn search(&self, query: impl Into<String>) {
+        let _ = self.search.send(query.into());
+    }
+
+    pub fn load_playlists(&self) {
+        self.lib(LibraryRequest::LoadPlaylists);
+    }
+
+    pub fn open_playlist(&self, id: PlaylistId) {
+        self.lib(LibraryRequest::OpenPlaylist(id));
+    }
+
+    pub fn open_album(&self, id: AlbumId) {
+        self.lib(LibraryRequest::OpenAlbum(id));
+    }
+
+    pub fn open_saved_tracks(&self) {
+        self.lib(LibraryRequest::OpenSaved);
+    }
+
+    pub fn save_tracks(&self, ids: Vec<TrackId>) {
+        self.lib(LibraryRequest::Save(ids));
+    }
+
+    pub fn unsave_tracks(&self, ids: Vec<TrackId>) {
+        self.lib(LibraryRequest::Unsave(ids));
+    }
+
+    pub fn add_to_playlist(&self, playlist: PlaylistId, tracks: Vec<TrackId>) {
+        self.lib(LibraryRequest::AddToPlaylist { playlist, tracks });
+    }
+
+    pub fn remove_from_playlist(&self, playlist: PlaylistId, tracks: Vec<TrackId>) {
+        self.lib(LibraryRequest::RemoveFromPlaylist { playlist, tracks });
+    }
+
+    // --- sesija ---
+
+    pub fn login(&self) {
+        let _ = self.session.send(SessionRequest::Login);
+    }
+
+    pub fn logout(&self) {
+        let _ = self.session.send(SessionRequest::Logout);
+    }
+
+    pub fn dismiss_notice(&self, id: u64) {
+        self.bus.publish(Action::DismissNotice(id));
+    }
+
+    fn cmd(&self, c: PlayerCommand) {
+        let _ = self.player.send(c);
+    }
+
+    fn lib(&self, r: LibraryRequest) {
+        let _ = self.library.send(r);
+    }
+}

@@ -165,3 +165,48 @@ fn pause_stops_writing_and_next_jumps() {
         |e| matches!(e, PlayerEvent::TrackChanged { track, .. } if track.as_str() == "b"),
     );
 }
+
+#[test]
+fn crossfade_overlaps_tracks_and_same_album_is_gapless() {
+    use duckify_domain::AlbumId;
+    use duckify_mixer::{EqualPower, FadePolicy};
+    let run = |same_album: bool| {
+        let src = FakeTrackSource::new()
+            .with_track("a", 440.0, Duration::from_millis(2000))
+            .with_track("b", 660.0, Duration::from_millis(2000));
+        let sink = SharedSink::new(AudioFormat::CD.samples_for(Duration::from_millis(300)));
+        sink.start_device();
+        let mut cfg = PlayerConfig {
+            fade: FadePolicy::new(Duration::from_millis(500), Arc::new(EqualPower)),
+            ..Default::default()
+        };
+        cfg.mixer.preload_ahead = Duration::from_millis(1500);
+        let (p, rx) = Player::spawn(src, sink.clone(), cfg).unwrap();
+        let album = same_album.then(|| AlbumId::new("x"));
+        let tracks = ["a", "b"]
+            .iter()
+            .map(|i| QueueItem {
+                id: TrackId::new(*i),
+                album: album.clone(),
+                artist: None,
+            })
+            .collect();
+        p.send(PlayerCommand::PlayTracks {
+            tracks,
+            start: 0,
+            context: PlayContext::None,
+        });
+        wait_for(&rx, |e| matches!(e, PlayerEvent::EndOfQueue));
+        let written = sink.0.lock().unwrap().written.len();
+        written
+    };
+    let full = AudioFormat::CD.samples_for(Duration::from_millis(4000));
+    let faded = AudioFormat::CD.samples_for(Duration::from_millis(3500));
+    let gapless = run(true);
+    let crossfaded = run(false);
+    assert!(gapless.abs_diff(full) < 4096, "gapless {gapless} vs {full}");
+    assert!(
+        crossfaded.abs_diff(faded) < 4096,
+        "crossfade {crossfaded} vs {faded}"
+    );
+}

@@ -15,3 +15,7 @@ duckify-player.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 tokio.workspace = true
+
+[dev-dependencies]
+duckify-domain = { workspace = true, features = ["fakes"] }
+tokio = { workspace = true, features = ["test-util"] }

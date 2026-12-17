@@ -2,8 +2,15 @@
 //!
 //! Ceo plejer se testira bez interneta i bez zvučne kartice.
 
-use crate::ports::{AudioSink, PcmStream, SinkEvent, TrackSource};
-use crate::{AudioFormat, SourceError, TrackId};
+use crate::ports::{
+    AccessToken, AlbumReader, ArtistReader, AudioSink, AuthProvider, AuthState, CatalogSearch,
+    PcmStream, PlaylistReader, PlaylistWriter, SavedTracks, SinkEvent, TrackReader, TrackSource,
+};
+use crate::{
+    Album, AlbumId, AlbumRef, Artist, ArtistId, ArtistRef, AudioFormat, AuthError, CatalogError,
+    Page, PageReq, Playlist, PlaylistId, SearchKinds, SearchResults, SourceError, Track, TrackId,
+    UserId, UserProfile, UserRef,
+};
 use std::collections::HashMap;
 use std::time::Duration;
 
@@ -186,6 +193,326 @@ pub fn track_source_contract<T: TrackSource>(src: &T, id: &TrackId) {
     if let Some(d) = s.duration() {
         s.seek(d + Duration::from_secs(1)).expect("seek iza kraja");
         assert_eq!(s.read(&mut buf), 0, "posle kraja vraća 0");
+    }
+}
+
+/// Katalog u memoriji sa fiksnim podacima (pretraga po podnizu imena).
+#[derive(Debug, Default)]
+pub struct FakeCatalog {
+    pub tracks: Vec<Track>,
+    pub albums: Vec<Album>,
+    pub artists: Vec<Artist>,
+    pub playlists: std::sync::Mutex<Vec<(Playlist, Vec<TrackId>)>>,
+    pub saved: std::sync::Mutex<Vec<TrackId>>,
+}
+
+/// Pravi pesmu sa zadatim ID-jem, imenom, izvođačem i albumom.
+pub fn fake_track(id: &str, name: &str, artist: &str, album: &str) -> Track {
+    Track {
+        id: TrackId::new(id),
+        name: name.to_string(),
+        artists: vec![ArtistRef {
+            id: ArtistId::new(artist),
+            name: artist.to_string(),
+        }],
+        album: Some(AlbumRef {
+            id: AlbumId::new(album),
+            name: album.to_string(),
+            images: vec![],
+        }),
+        duration: Duration::from_secs(180),
+        disc_number: 1,
+        track_number: 1,
+        explicit: false,
+        playable: true,
+    }
+}
+
+/// Pravi plejlistu (bez pesama).
+pub fn fake_playlist(id: &str, name: &str) -> Playlist {
+    Playlist {
+        id: PlaylistId::new(id),
+        name: name.to_string(),
+        description: None,
+        owner: UserRef {
+            id: UserId::new("me"),
+            display_name: None,
+        },
+        images: vec![],
+        total_tracks: 0,
+        collaborative: false,
+        snapshot_id: None,
+    }
+}
+
+fn paginate<T: Clone>(all: &[T], page: PageReq) -> Page<T> {
+    let start = (page.offset as usize).min(all.len());
+    let end = (start + page.limit as usize).min(all.len());
+    Page {
+        items: all[start..end].to_vec(),
+        offset: page.offset,
+        limit: page.limit,
+        total: all.len() as u32,
+    }
+}
+
+impl FakeCatalog {
+    pub fn with_tracks(tracks: Vec<Track>) -> Self {
+        Self {
+            tracks,
+            ..Default::default()
+        }
+    }
+
+    pub fn add_playlist(&self, playlist: Playlist, tracks: Vec<TrackId>) {
+        self.playlists
+            .lock()
+            .expect("lock")
+            .push((playlist, tracks));
+    }
+
+    fn resolve(&self, ids: &[TrackId]) -> Vec<Track> {
+        ids.iter()
+            .filter_map(|id| self.tracks.iter().find(|t| &t.id == id).cloned())
+            .collect()
+    }
+}
+
+impl CatalogSearch for FakeCatalog {
+    async fn search(
+        &self,
+        query: &str,
+        kinds: SearchKinds,
+        page: PageReq,
+    ) -> Result<SearchResults, CatalogError> {
+        let q = query.to_lowercase();
+        let mut r = SearchResults::default();
+        if kinds.tracks {
+            let hits: Vec<_> = self
+                .tracks
+                .iter()
+                .filter(|t| t.name.to_lowercase().contains(&q))
+                .cloned()
+                .collect();
+            r.tracks = paginate(&hits, page);
+        }
+        if kinds.albums {
+            let hits: Vec<_> = self
+                .albums
+                .iter()
+                .filter(|a| a.name.to_lowercase().contains(&q))
+                .cloned()
+                .collect();
+            r.albums = paginate(&hits, page);
+        }
+        if kinds.artists {
+            let hits: Vec<_> = self
+                .artists
+                .iter()
+                .filter(|a| a.name.to_lowercase().contains(&q))
+                .cloned()
+                .collect();
+            r.artists = paginate(&hits, page);
+        }
+        if kinds.playlists {
+            let hits: Vec<_> = self
+                .playlists
+                .lock()
+                .expect("lock")
+                .iter()
+                .map(|(p, _)| p.clone())
+                .filter(|p| p.name.to_lowercase().contains(&q))
+                .collect();
+            r.playlists = paginate(&hits, page);
+        }
+        Ok(r)
+    }
+}
+
+impl TrackReader for FakeCatalog {
+    async fn tracks(&self, ids: &[TrackId]) -> Result<Vec<Track>, CatalogError> {
+        Ok(self.resolve(ids))
+    }
+}
+
+impl AlbumReader for FakeCatalog {
+    async fn album(&self, id: &AlbumId) -> Result<Album, CatalogError> {
+        self.albums
+            .iter()
+            .find(|a| &a.id == id)
+            .cloned()
+            .ok_or(CatalogError::NotFound)
+    }
+
+    async fn album_tracks(&self, id: &AlbumId, page: PageReq) -> Result<Page<Track>, CatalogError> {
+        let hits: Vec<_> = self
+            .tracks
+            .iter()
+            .filter(|t| t.album.as_ref().map(|a| &a.id) == Some(id))
+            .cloned()
+            .collect();
+        Ok(paginate(&hits, page))
+    }
+}
+
+impl ArtistReader for FakeCatalog {
+    async fn artist(&self, id: &ArtistId) -> Result<Artist, CatalogError> {
+        self.artists
+            .iter()
+            .find(|a| &a.id == id)
+            .cloned()
+            .ok_or(CatalogError::NotFound)
+    }
+
+    async fn top_tracks(&self, id: &ArtistId) -> Result<Vec<Track>, CatalogError> {
+        Ok(self
+            .tracks
+            .iter()
+            .filter(|t| t.artists.iter().any(|a| &a.id == id))
+            .take(10)
+            .cloned()
+            .collect())
+    }
+
+    async fn artist_albums(
+        &self,
+        id: &ArtistId,
+        page: PageReq,
+    ) -> Result<Page<Album>, CatalogError> {
+        let hits: Vec<_> = self
+            .albums
+            .iter()
+            .filter(|a| a.artists.iter().any(|r| &r.id == id))
+            .cloned()
+            .collect();
+        Ok(paginate(&hits, page))
+    }
+}
+
+impl PlaylistReader for FakeCatalog {
+    async fn my_playlists(&self, page: PageReq) -> Result<Page<Playlist>, CatalogError> {
+        let all: Vec<_> = self
+            .playlists
+            .lock()
+            .expect("lock")
+            .iter()
+            .map(|(p, _)| p.clone())
+            .collect();
+        Ok(paginate(&all, page))
+    }
+
+    async fn playlist(&self, id: &PlaylistId) -> Result<Playlist, CatalogError> {
+        let g = self.playlists.lock().expect("lock");
+        g.iter()
+            .find(|(p, _)| &p.id == id)
+            .map(|(p, _)| p.clone())
+            .ok_or(CatalogError::NotFound)
+    }
+
+    async fn tracks(&self, id: &PlaylistId, page: PageReq) -> Result<Page<Track>, CatalogError> {
+        let ids = {
+            let g = self.playlists.lock().expect("lock");
+            g.iter()
+                .find(|(p, _)| &p.id == id)
+                .map(|(_, t)| t.clone())
+                .ok_or(CatalogError::NotFound)?
+        };
+        Ok(paginate(&self.resolve(&ids), page))
+    }
+}
+
+impl PlaylistWriter for FakeCatalog {
+    async fn add(&self, id: &PlaylistId, tracks: &[TrackId]) -> Result<(), CatalogError> {
+        let mut g = self.playlists.lock().expect("lock");
+        let (p, t) = g
+            .iter_mut()
+            .find(|(p, _)| &p.id == id)
+            .ok_or(CatalogError::NotFound)?;
+        t.extend_from_slice(tracks);
+        p.total_tracks = t.len() as u32;
+        Ok(())
+    }
+
+    async fn remove(&self, id: &PlaylistId, tracks: &[TrackId]) -> Result<(), CatalogError> {
+        let mut g = self.playlists.lock().expect("lock");
+        let (p, t) = g
+            .iter_mut()
+            .find(|(p, _)| &p.id == id)
+            .ok_or(CatalogError::NotFound)?;
+        t.retain(|x| !tracks.contains(x));
+        p.total_tracks = t.len() as u32;
+        Ok(())
+    }
+}
+
+impl SavedTracks for FakeCatalog {
+    async fn saved(&self, page: PageReq) -> Result<Page<Track>, CatalogError> {
+        let ids = self.saved.lock().expect("lock").clone();
+        Ok(paginate(&self.resolve(&ids), page))
+    }
+
+    async fn save(&self, ids: &[TrackId]) -> Result<(), CatalogError> {
+        let mut g = self.saved.lock().expect("lock");
+        for id in ids {
+            if !g.contains(id) {
+                g.insert(0, id.clone());
+            }
+        }
+        Ok(())
+    }
+
+    async fn unsave(&self, ids: &[TrackId]) -> Result<(), CatalogError> {
+        self.saved
+            .lock()
+            .expect("lock")
+            .retain(|x| !ids.contains(x));
+        Ok(())
+    }
+
+    async fn contains(&self, ids: &[TrackId]) -> Result<Vec<bool>, CatalogError> {
+        let g = self.saved.lock().expect("lock");
+        Ok(ids.iter().map(|id| g.contains(id)).collect())
+    }
+}
+
+/// Prijava koja uvek uspeva (ili uvek pada, ako je `fail` postavljen).
+#[derive(Debug, Default)]
+pub struct FakeAuth {
+    pub fail: Option<AuthError>,
+    pub state: std::sync::Mutex<Option<UserProfile>>,
+}
+
+impl AuthProvider for FakeAuth {
+    fn state(&self) -> AuthState {
+        match &*self.state.lock().expect("lock") {
+            Some(p) => AuthState::LoggedIn(p.clone()),
+            None => AuthState::LoggedOut,
+        }
+    }
+
+    async fn login(&self) -> Result<UserProfile, AuthError> {
+        if let Some(e) = &self.fail {
+            return Err(e.clone());
+        }
+        let p = UserProfile {
+            id: UserId::new("me"),
+            display_name: Some("Test".into()),
+            premium: true,
+        };
+        *self.state.lock().expect("lock") = Some(p.clone());
+        Ok(p)
+    }
+
+    async fn logout(&self) -> Result<(), AuthError> {
+        *self.state.lock().expect("lock") = None;
+        Ok(())
+    }
+
+    async fn access_token(&self) -> Result<AccessToken, AuthError> {
+        Ok(AccessToken {
+            value: "fake".into(),
+            expires_at: std::time::SystemTime::now() + Duration::from_secs(3600),
+        })
     }
 }
 
