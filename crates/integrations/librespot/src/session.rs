@@ -152,15 +152,19 @@ impl SessionManager {
         self.live().map(|s| s.username())
     }
 
-    pub(crate) fn is_premium(&self) -> bool {
-        self.live()
-            .map(|s| {
-                s.user_data()
-                    .attributes
-                    .get("type")
-                    .is_some_and(|t| t == "premium")
-            })
-            .unwrap_or(false)
+    /// Tip naloga iz `ProductInfo` paketa. Paket stiže posle `connect`, pa se čeka
+    /// najviše `wait`. `None` = još nije stigao.
+    pub(crate) async fn account_type(&self, wait: Duration) -> Option<String> {
+        let deadline = Instant::now() + wait;
+        loop {
+            if let Some(t) = self.live().and_then(|s| s.get_user_attribute("type")) {
+                return Some(t);
+            }
+            if Instant::now() >= deadline {
+                return None;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
     }
 
     pub(crate) fn shutdown(&self) {

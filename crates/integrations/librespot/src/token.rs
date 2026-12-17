@@ -75,8 +75,9 @@ impl TokenManager {
     }
 
     fn client(&self, browser: bool) -> Result<OAuthClient, AuthError> {
+        // Bez dijakritika: librespot-ova strana ne šalje charset, pa bi UTF-8 izašao iskrivljen.
         let mut b = OAuthClientBuilder::new(&self.client_id, &self.redirect_uri, SCOPES.to_vec())
-            .with_custom_message("Duckify: prijava je uspela, možeš da zatvoriš ovaj prozor.");
+            .with_custom_message("Duckify: prijava je uspela, mozes da zatvoris ovaj prozor.");
         if browser {
             b = b.open_in_browser();
         }

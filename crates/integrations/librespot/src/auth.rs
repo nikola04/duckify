@@ -5,6 +5,7 @@ use crate::token::{to_access_token, TokenManager};
 use duckify_domain::ports::{AccessToken, AuthProvider, AuthState};
 use duckify_domain::{AuthError, UserId, UserProfile};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 pub struct LibrespotAuth {
     sessions: Arc<SessionManager>,
@@ -48,10 +49,19 @@ impl AuthProvider for LibrespotAuth {
         let result = async {
             let token = self.tokens.obtain().await?;
             self.sessions.start(&token).await?;
-            let premium = self.sessions.is_premium();
-            if !premium {
-                return Err(AuthError::PremiumRequired);
-            }
+            // "premium" pokriva i Student/Family/Duo. Ako podatak ne stigne na vreme,
+            // ne odbijamo prijavu: puštanje će samo javiti grešku ako nalog nije Premium.
+            let premium = match self.sessions.account_type(Duration::from_secs(3)).await {
+                Some(t) if t == "premium" => true,
+                Some(t) => {
+                    tracing::warn!(account_type = %t, "nalog nije Premium");
+                    return Err(AuthError::PremiumRequired);
+                }
+                None => {
+                    tracing::warn!("tip naloga nije stigao, nastavljam");
+                    true
+                }
+            };
             // Druga saglasnost u pregledaču samo pri prvoj prijavi sa sopstvenim ID-jem.
             if let Some(web) = &self.web_tokens {
                 web.obtain().await?;
