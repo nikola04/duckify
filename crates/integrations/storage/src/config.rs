@@ -1,0 +1,396 @@
+//! Konfiguracija aplikacije u `config.toml`, verzionisana, sa migracijom.
+//!
+//! Format (verzija 1):
+//! ```toml
+//! version = 1
+//! backend = "librespot"
+//!
+//! [audio]
+//! buffer_ms = 200
+//! # device = "MacBook Air Speakers"   # bez ovoga: podrazumevani uređaj sistema
+//!
+//! [crossfade]
+//! seconds = 0.0
+//! curve = "equal_power"               # none | linear | equal_power
+//!
+//! [ui]
+//! theme = "system"                    # system | dark | light
+//! ```
+//! Nepoznati ključevi se ignorišu, a polja koja fale dobijaju podrazumevane vrednosti.
+
+use crate::paths::AppPaths;
+use duckify_domain::StorageError;
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+
+/// Verzija formata koju ovaj kod piše.
+pub const CONFIG_VERSION: u32 = 1;
+
+/// Izvor zvuka.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Backend {
+    #[default]
+    Librespot,
+}
+
+/// Oblik prelaza između pesama.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CrossfadeCurve {
+    /// Bez prelaza (gapless).
+    None,
+    Linear,
+    #[default]
+    EqualPower,
+}
+
+/// Tema interfejsa.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Theme {
+    #[default]
+    System,
+    Dark,
+    Light,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AudioConfig {
+    /// Veličina izlaznog bafera u milisekundama.
+    pub buffer_ms: u32,
+    /// Ime izlaznog uređaja; `None` = podrazumevani uređaj sistema.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub device: Option<String>,
+}
+
+impl AudioConfig {
+    pub const MIN_BUFFER_MS: u32 = 20;
+    pub const MAX_BUFFER_MS: u32 = 2_000;
+}
+
+impl Default for AudioConfig {
+    fn default() -> Self {
+        Self {
+            buffer_ms: 200,
+            device: None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CrossfadeConfig {
+    /// Trajanje prelaza; 0 = bez prelaza.
+    pub seconds: f32,
+    pub curve: CrossfadeCurve,
+}
+
+impl CrossfadeConfig {
+    pub const MAX_SECONDS: f32 = 12.0;
+
+    /// Da li je prelaz uključen (trajanje > 0 i kriva nije `None`).
+    pub fn enabled(&self) -> bool {
+        self.seconds > 0.0 && self.curve != CrossfadeCurve::None
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UiConfig {
+    pub theme: Theme,
+}
+
+/// Cela konfiguracija. `version` se ne čuva ovde: dodaje ga [`ConfigStore`] pri upisu.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Config {
+    pub backend: Backend,
+    pub audio: AudioConfig,
+    pub crossfade: CrossfadeConfig,
+    pub ui: UiConfig,
+}
+
+impl Config {
+    /// Vraća vrednosti u dozvoljene opsege (ručno izmenjen fajl ne sme da sruši plejer).
+    pub fn sanitized(mut self) -> Self {
+        self.audio.buffer_ms = self
+            .audio
+            .buffer_ms
+            .clamp(AudioConfig::MIN_BUFFER_MS, AudioConfig::MAX_BUFFER_MS);
+        if self
+            .audio
+            .device
+            .as_deref()
+            .is_some_and(|d| d.trim().is_empty())
+        {
+            self.audio.device = None;
+        }
+        let s = self.crossfade.seconds;
+        self.crossfade.seconds = if s.is_finite() {
+            s.clamp(0.0, CrossfadeConfig::MAX_SECONDS)
+        } else {
+            0.0
+        };
+        self
+    }
+}
+
+/// Čitanje i upis `config.toml`.
+#[derive(Clone, Debug)]
+pub struct ConfigStore {
+    path: PathBuf,
+}
+
+impl ConfigStore {
+    /// Fajl na zadatoj putanji.
+    pub fn new(path: impl Into<PathBuf>) -> Self {
+        Self { path: path.into() }
+    }
+
+    /// `config.toml` u sistemskom konfiguracionom folderu.
+    pub fn system() -> Result<Self, StorageError> {
+        Ok(Self::new(AppPaths::system()?.config_file()))
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Učitava konfiguraciju. Ako fajl ne postoji, vraća podrazumevanu (ne pravi fajl).
+    /// Ako je fajl starije verzije, migrira ga i odmah upisuje novu verziju.
+    pub fn load(&self) -> Result<Config, StorageError> {
+        let text = match std::fs::read_to_string(&self.path) {
+            Ok(t) => t,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Config::default()),
+            Err(e) => return Err(StorageError::Io(e.to_string())),
+        };
+        let (config, migrated_from) = parse(&text)?;
+        if let Some(from) = migrated_from {
+            tracing::info!(from, to = CONFIG_VERSION, "konfiguracija migrirana");
+            self.save(&config)?;
+        }
+        Ok(config)
+    }
+
+    /// Upisuje konfiguraciju atomično (privremeni fajl pa `rename`).
+    pub fn save(&self, config: &Config) -> Result<(), StorageError> {
+        let text = to_toml(config)?;
+        if let Some(dir) = self.path.parent() {
+            std::fs::create_dir_all(dir).map_err(io)?;
+        }
+        let tmp = self.path.with_extension("toml.tmp");
+        std::fs::write(&tmp, text).map_err(io)?;
+        std::fs::rename(&tmp, &self.path).map_err(io)
+    }
+
+    /// Učita, izmeni i sačuva u jednom koraku.
+    pub fn update(&self, f: impl FnOnce(&mut Config)) -> Result<Config, StorageError> {
+        let mut config = self.load()?;
+        f(&mut config);
+        let config = config.sanitized();
+        self.save(&config)?;
+        Ok(config)
+    }
+}
+
+#[derive(Serialize)]
+struct Versioned<'a> {
+    version: u32,
+    #[serde(flatten)]
+    config: &'a Config,
+}
+
+fn to_toml(config: &Config) -> Result<String, StorageError> {
+    toml::to_string_pretty(&Versioned {
+        version: CONFIG_VERSION,
+        config,
+    })
+    .map_err(|e| StorageError::Corrupt(e.to_string()))
+}
+
+/// Parsira tekst; vraća konfiguraciju i, ako je migrirana, verziju sa koje je krenula.
+fn parse(text: &str) -> Result<(Config, Option<u32>), StorageError> {
+    let mut doc: toml::Table = text
+        .parse()
+        .map_err(|e: toml::de::Error| StorageError::Corrupt(e.to_string()))?;
+    let version = match doc.remove("version") {
+        None => 0,
+        Some(toml::Value::Integer(v)) => u32::try_from(v)
+            .map_err(|_| StorageError::Corrupt(format!("neispravna verzija: {v}")))?,
+        Some(other) => {
+            return Err(StorageError::Corrupt(format!(
+                "neispravna verzija: {other}"
+            )))
+        }
+    };
+    if version > CONFIG_VERSION {
+        return Err(StorageError::Corrupt(format!(
+            "konfiguracija je verzije {version}, a ova aplikacija zna najviše {CONFIG_VERSION}"
+        )));
+    }
+    let mut v = version;
+    while v < CONFIG_VERSION {
+        migrate_step(v, &mut doc);
+        v += 1;
+    }
+    let config: Config = toml::Value::Table(doc)
+        .try_into()
+        .map_err(|e: toml::de::Error| StorageError::Corrupt(e.to_string()))?;
+    let migrated = (version != CONFIG_VERSION).then_some(version);
+    Ok((config.sanitized(), migrated))
+}
+
+/// Jedan korak migracije: `from` → `from + 1`.
+fn migrate_step(from: u32, doc: &mut toml::Table) {
+    if from == 0 {
+        migrate_v0_to_v1(doc);
+    }
+}
+
+/// Verzija 0 (bez `version` ključa) je bila ravna:
+/// `buffer_ms`, `device`, `crossfade` (sekunde), `crossfade_curve`, `theme`.
+/// Verzija 1 ih grupiše u tabele `[audio]`, `[crossfade]`, `[ui]`.
+fn migrate_v0_to_v1(doc: &mut toml::Table) {
+    fn move_into(doc: &mut toml::Table, from: &str, table: &str, to: &str) {
+        let Some(value) = doc.remove(from) else {
+            return;
+        };
+        let entry = doc
+            .entry(table)
+            .or_insert_with(|| toml::Value::Table(toml::Table::new()));
+        if let toml::Value::Table(t) = entry {
+            t.entry(to).or_insert(value);
+        }
+    }
+    move_into(doc, "buffer_ms", "audio", "buffer_ms");
+    move_into(doc, "device", "audio", "device");
+    // `crossfade = 5` je bio broj; u v1 je to tabela.
+    if matches!(
+        doc.get("crossfade"),
+        Some(toml::Value::Integer(_) | toml::Value::Float(_))
+    ) {
+        if let Some(secs) = doc.remove("crossfade") {
+            let secs = match secs {
+                toml::Value::Integer(i) => toml::Value::Float(i as f64),
+                other => other,
+            };
+            let mut t = toml::Table::new();
+            t.insert("seconds".into(), secs);
+            doc.insert("crossfade".into(), toml::Value::Table(t));
+        }
+    }
+    move_into(doc, "crossfade_curve", "crossfade", "curve");
+    move_into(doc, "theme", "ui", "theme");
+}
+
+fn io(e: std::io::Error) -> StorageError {
+    StorageError::Io(e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn store() -> (tempfile::TempDir, ConfigStore) {
+        let dir = tempfile::tempdir().unwrap();
+        let s = ConfigStore::new(AppPaths::under(dir.path()).config_file());
+        (dir, s)
+    }
+
+    #[test]
+    fn nema_fajla_daje_podrazumevano_bez_pisanja() {
+        let (_d, s) = store();
+        assert_eq!(s.load().unwrap(), Config::default());
+        assert!(!s.path().exists());
+    }
+
+    #[test]
+    fn save_load_kruzno() {
+        let (_d, s) = store();
+        let c = Config {
+            audio: AudioConfig {
+                buffer_ms: 350,
+                device: Some("Zvučnici".into()),
+            },
+            crossfade: CrossfadeConfig {
+                seconds: 4.5,
+                curve: CrossfadeCurve::Linear,
+            },
+            ui: UiConfig { theme: Theme::Dark },
+            backend: Backend::Librespot,
+        };
+        s.save(&c).unwrap();
+        let text = std::fs::read_to_string(s.path()).unwrap();
+        assert!(text.starts_with("version = 1"), "{text}");
+        assert!(text.contains("curve = \"linear\""), "{text}");
+        assert_eq!(s.load().unwrap(), c);
+    }
+
+    #[test]
+    fn delimican_fajl_dobija_podrazumevane_vrednosti() {
+        let (c, m) = parse("version = 1\n[crossfade]\nseconds = 3\nnepoznato = true\n").unwrap();
+        assert_eq!(m, None);
+        assert_eq!(c.crossfade.seconds, 3.0);
+        assert_eq!(c.crossfade.curve, CrossfadeCurve::EqualPower);
+        assert_eq!(c.audio, AudioConfig::default());
+    }
+
+    #[test]
+    fn migracija_v0_u_v1_i_upis() {
+        let (_d, s) = store();
+        std::fs::create_dir_all(s.path().parent().unwrap()).unwrap();
+        std::fs::write(
+            s.path(),
+            "buffer_ms = 500\ndevice = \"DAC\"\ncrossfade = 6\ncrossfade_curve = \"none\"\ntheme = \"light\"\n",
+        )
+        .unwrap();
+        let c = s.load().unwrap();
+        assert_eq!(c.audio.buffer_ms, 500);
+        assert_eq!(c.audio.device.as_deref(), Some("DAC"));
+        assert_eq!(c.crossfade.seconds, 6.0);
+        assert_eq!(c.crossfade.curve, CrossfadeCurve::None);
+        assert!(!c.crossfade.enabled());
+        assert_eq!(c.ui.theme, Theme::Light);
+        let text = std::fs::read_to_string(s.path()).unwrap();
+        assert!(text.starts_with("version = 1"), "{text}");
+        assert_eq!(s.load().unwrap(), c);
+    }
+
+    #[test]
+    fn novija_verzija_je_greska() {
+        assert!(matches!(
+            parse("version = 2\n"),
+            Err(StorageError::Corrupt(_))
+        ));
+    }
+
+    #[test]
+    fn neispravan_toml_je_greska() {
+        assert!(matches!(parse("[audio"), Err(StorageError::Corrupt(_))));
+        assert!(matches!(
+            parse("version = 1\n[ui]\ntheme = \"ljubicasta\"\n"),
+            Err(StorageError::Corrupt(_))
+        ));
+    }
+
+    #[test]
+    fn vrednosti_se_vracaju_u_opseg() {
+        let (c, _) = parse(
+            "version = 1\n[audio]\nbuffer_ms = 1\ndevice = \"  \"\n[crossfade]\nseconds = 99.0\n",
+        )
+        .unwrap();
+        assert_eq!(c.audio.buffer_ms, AudioConfig::MIN_BUFFER_MS);
+        assert_eq!(c.audio.device, None);
+        assert_eq!(c.crossfade.seconds, CrossfadeConfig::MAX_SECONDS);
+    }
+
+    #[test]
+    fn update_menja_i_cuva() {
+        let (_d, s) = store();
+        s.update(|c| c.ui.theme = Theme::Dark).unwrap();
+        assert_eq!(s.load().unwrap().ui.theme, Theme::Dark);
+        assert!(!s.path().with_extension("toml.tmp").exists());
+    }
+}

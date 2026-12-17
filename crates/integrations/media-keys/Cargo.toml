@@ -13,3 +13,8 @@ workspace = true
 duckify-domain.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
+# Na Linuxu zbus (čist Rust) umesto libdbus-a; na macOS-u i Windows-u ovo ne menja ništa.
+souvlaki = { version = "0.9", default-features = false, features = ["use_zbus"] }
+
+[dev-dependencies]
+duckify-domain = { workspace = true, features = ["fakes"] }
