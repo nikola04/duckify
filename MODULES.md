@@ -8,12 +8,12 @@ crate-ovi su `duckify-*`). Ovaj fajl kaže ko šta radi i kako se radi paralelno
 | Crate | Putanja | Zavisi od | Faza |
 |---|---|---|---|
 | `duckify-domain` | `crates/domain` | ništa | 1 (gotovo) |
-| `duckify-mixer` | `crates/engine/mixer` | domain | 1 |
-| `duckify-audio-out` | `crates/engine/audio-out` | domain | 1 |
-| `duckify-player` | `crates/engine/player` | domain, mixer | 1 |
+| `duckify-mixer` | `crates/engine/mixer` | domain | 1 (gotovo) |
+| `duckify-audio-out` | `crates/engine/audio-out` | domain | 1 (gotovo) |
+| `duckify-player` | `crates/engine/player` | domain, mixer | 1 (gotovo) |
 | `duckify-librespot` | `crates/integrations/librespot` | domain | 2 |
-| `duckify-app` | `crates/app` | domain, player | 3 |
-| `duckify-webapi` | `crates/integrations/webapi` | domain | 4 |
+| `duckify-app` | `crates/app` | domain, player | 3 (gotovo) |
+| `duckify-webapi` | `crates/integrations/webapi` | domain | 4 (gotovo) |
 | `duckify-storage` | `crates/integrations/storage` | domain | 6 |
 | `duckify-media-keys` | `crates/integrations/media-keys` | domain | 6 |
 | `duckify-theme/components/views` | `crates/ui/*` | app, domain, gpui | 5 |

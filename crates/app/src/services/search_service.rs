@@ -50,7 +50,7 @@ impl<C: CatalogSearch + 'static> SearchService<C> {
                 Ok(SearchResults::default())
             } else {
                 self.catalog
-                    .search(&query, SearchKinds::ALL, PageReq::first(20))
+                    .search(&query, SearchKinds::ALL, PageReq::first(10))
                     .await
             };
             self.bus.publish(Action::SearchFinished { query, result });

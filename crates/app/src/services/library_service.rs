@@ -35,6 +35,8 @@ pub struct LibraryService<C> {
     inbox: mpsc::UnboundedReceiver<LibraryRequest>,
     catalog: Arc<C>,
     bus: EventBus,
+    /// Pretplata se pravi u `new`, da se ne propusti prijava pre starta taska.
+    events: tokio::sync::broadcast::Receiver<Action>,
     /// Učitavanje otvorene liste; novo otvaranje prekida staro.
     open_task: Option<JoinHandle<()>>,
 }
@@ -48,23 +50,24 @@ where
         catalog: Arc<C>,
         bus: EventBus,
     ) -> Self {
+        let events = bus.subscribe();
         Self {
             inbox,
             catalog,
             bus,
+            events,
             open_task: None,
         }
     }
 
     pub async fn run(mut self) {
-        let mut events = self.bus.subscribe();
         loop {
             tokio::select! {
                 req = self.inbox.recv() => match req {
                     Some(r) => self.handle(r).await,
                     None => break,
                 },
-                ev = events.recv() => match ev {
+                ev = self.events.recv() => match ev {
                     // Posle prijave odmah učitaj plejliste.
                     Ok(Action::Session(SessionStatus::LoggedIn(_))) => {
                         self.handle(LibraryRequest::LoadPlaylists).await;
