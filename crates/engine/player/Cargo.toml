@@ -14,3 +14,7 @@ duckify-domain.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 rand.workspace = true
+duckify-mixer.workspace = true
+
+[dev-dependencies]
+duckify-domain = { workspace = true, features = ["fakes"] }

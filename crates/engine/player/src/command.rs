@@ -1,0 +1,78 @@
+//! Komande plejera (Command pattern).
+
+use crate::policy::repeat::RepeatMode;
+use duckify_domain::{AlbumId, ArtistId, PlaylistId, TrackId};
+use std::time::Duration;
+
+/// Pesma u redu, sa podacima koji trebaju politikama (gapless, smart shuffle).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct QueueItem {
+    pub id: TrackId,
+    pub album: Option<AlbumId>,
+    pub artist: Option<ArtistId>,
+}
+
+impl QueueItem {
+    pub fn new(id: TrackId) -> Self {
+        Self {
+            id,
+            album: None,
+            artist: None,
+        }
+    }
+}
+
+impl From<TrackId> for QueueItem {
+    fn from(id: TrackId) -> Self {
+        Self::new(id)
+    }
+}
+
+impl From<&duckify_domain::Track> for QueueItem {
+    fn from(t: &duckify_domain::Track) -> Self {
+        Self {
+            id: t.id.clone(),
+            album: t.album.as_ref().map(|a| a.id.clone()),
+            artist: t.artists.first().map(|a| a.id.clone()),
+        }
+    }
+}
+
+/// Odakle dolaze pesme koje se puštaju.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum PlayContext {
+    #[default]
+    None,
+    Album(AlbumId),
+    Playlist(PlaylistId),
+    Artist(ArtistId),
+    SavedTracks,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum PlayerCommand {
+    /// Zamenjuje kontekst reda i pušta `tracks[start]`.
+    PlayTracks {
+        tracks: Vec<QueueItem>,
+        start: usize,
+        context: PlayContext,
+    },
+    Pause,
+    Resume,
+    TogglePause,
+    Stop,
+    Next,
+    /// Na početak pesme ako je prošlo više od 3 s, inače prethodna.
+    Previous,
+    Seek(Duration),
+    /// 0.0 ..= 1.0
+    SetVolume(f32),
+    SetShuffle(bool),
+    SetRepeat(RepeatMode),
+    /// Na kraj ručnog reda.
+    Enqueue(Vec<QueueItem>),
+    /// Odmah posle trenutne pesme.
+    PlayNext(Vec<QueueItem>),
+    /// Briše ručni red.
+    ClearQueue,
+}

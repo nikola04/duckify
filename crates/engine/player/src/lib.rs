@@ -1,4 +1,26 @@
 //! Plejer: stanje, red i komande.
 //!
-//! Odgovornost: `PlayerCommand`, `PlayerState` + `transition()`, `Queue`, shuffle/repeat politike.
-//! NE radi: dekodiranje, mešanje zvuka, izlaz ka uređaju, mrežu.
+//! Odgovornost: prima `PlayerCommand`, vodi `Queue` i `PlayerState`, otvara pesme
+//! preko `TrackSource` (u posebnoj niti, da mreža ne zaustavi zvuk), hrani `Mixer`
+//! i piše u `AudioSink`. Javlja `PlayerEvent`.
+//!
+//! NE radi: dekodiranje (to je `TrackSource`), mešanje (to je `duckify-mixer`),
+//! rad sa uređajem (to je `AudioSink`), async, mrežu, katalog.
+//!
+//! Sinhron je: radi u sopstvenoj niti, komunikacija ide kroz `std::sync::mpsc`.
+//! Aplikacioni sloj pravi most ka tokio-u.
+
+pub mod command;
+pub mod event;
+pub mod player;
+pub mod policy;
+pub mod queue;
+pub mod state;
+
+pub use command::{PlayContext, PlayerCommand, QueueItem};
+pub use event::{PlayerEvent, QueueSnapshot};
+pub use player::{Player, PlayerConfig, PlayerHandle};
+pub use policy::repeat::RepeatMode;
+pub use policy::shuffle::{RandomShuffle, ShuffleStrategy, SmartShuffle};
+pub use queue::Queue;
+pub use state::{transition, Effect, Input, PlaybackError, PlayerState};
