@@ -8,8 +8,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 use tokio::sync::Mutex;
 
-/// Ključ pod kojim se refresh token čuva u `SecretStore`.
+/// Ključ pod kojim se refresh token sesije čuva u `SecretStore`.
 pub(crate) const REFRESH_TOKEN_KEY: &str = "spotify-refresh-token";
+/// Ključ za refresh token sopstvene Web API aplikacije.
+pub(crate) const WEB_REFRESH_TOKEN_KEY: &str = "spotify-webapi-refresh-token";
 
 /// Token se osvežava ovoliko pre isteka.
 const REFRESH_MARGIN: Duration = Duration::from_secs(60);
@@ -32,19 +34,40 @@ const SCOPES: &[&str] = &[
 
 pub(crate) struct TokenManager {
     client_id: String,
+    secret_key: &'static str,
     redirect_uri: String,
     secrets: Arc<dyn SecretStore>,
     current: Mutex<Option<OAuthToken>>,
 }
 
 impl TokenManager {
-    pub(crate) fn new(config: &LibrespotConfig, secrets: Arc<dyn SecretStore>) -> Self {
+    /// Tokeni za librespot sesiju (podrazumevani ili zadati client ID).
+    pub(crate) fn for_session(config: &LibrespotConfig, secrets: Arc<dyn SecretStore>) -> Self {
         let client_id = config
             .client_id
             .clone()
             .unwrap_or_else(|| librespot_core::SessionConfig::default().client_id);
+        Self::new(client_id, REFRESH_TOKEN_KEY, config, secrets)
+    }
+
+    /// Tokeni za Web API sa sopstvenim client ID-jem, ako je zadat.
+    pub(crate) fn for_web_api(
+        config: &LibrespotConfig,
+        secrets: Arc<dyn SecretStore>,
+    ) -> Option<Self> {
+        let id = config.web_api_client_id.clone()?;
+        Some(Self::new(id, WEB_REFRESH_TOKEN_KEY, config, secrets))
+    }
+
+    fn new(
+        client_id: String,
+        secret_key: &'static str,
+        config: &LibrespotConfig,
+        secrets: Arc<dyn SecretStore>,
+    ) -> Self {
         Self {
             client_id,
+            secret_key,
             redirect_uri: config.redirect_uri(),
             secrets,
             current: Mutex::new(None),
@@ -113,7 +136,7 @@ impl TokenManager {
 
     async fn store(&self, token: OAuthToken) {
         if !token.refresh_token.is_empty() {
-            if let Err(e) = self.secrets.set(REFRESH_TOKEN_KEY, &token.refresh_token) {
+            if let Err(e) = self.secrets.set(self.secret_key, &token.refresh_token) {
                 tracing::warn!(error = %e, "refresh token nije sačuvan; prijava neće preživeti restart");
             }
         }

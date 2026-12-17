@@ -17,8 +17,8 @@ pub mod paths;
 mod secrets;
 
 pub use config::{
-    AudioConfig, Backend, Config, ConfigStore, CrossfadeConfig, CrossfadeCurve, Theme, UiConfig,
-    CONFIG_VERSION,
+    AudioConfig, Backend, Config, ConfigStore, CrossfadeConfig, CrossfadeCurve, SpotifyConfig,
+    Theme, UiConfig, CONFIG_VERSION,
 };
 pub use kv::RedbStore;
 pub use paths::AppPaths;

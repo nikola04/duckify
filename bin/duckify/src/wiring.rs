@@ -6,10 +6,11 @@ use duckify_app::App;
 use duckify_audio_out::{AudioOutput, OutputConfig};
 use duckify_domain::ports::{AudioSink, SecretStore};
 use duckify_domain::testing::{fake_playlist, fake_track, FakeAuth, FakeCatalog, FakeTrackSource};
-use duckify_domain::{AudioFormat, StorageError, TrackId};
+use duckify_domain::{AudioFormat, TrackId};
 use duckify_librespot::LibrespotConfig;
-use duckify_mixer::{EqualPower, FadePolicy};
+use duckify_mixer::{EqualPower, FadePolicy, Linear};
 use duckify_player::PlayerConfig;
+use duckify_storage::{AppPaths, Config, ConfigStore, CrossfadeCurve, KeyringSecretStore};
 use duckify_webapi::{Cached, RateLimited, Retrying, WebApiCatalog};
 use std::sync::Arc;
 use std::time::Duration;
@@ -94,27 +95,54 @@ fn demo_catalog() -> FakeCatalog {
 }
 
 /// Izlaz zvuka po argumentima (Factory).
-fn make_output(args: &Args) -> anyhow::Result<Box<dyn AudioSink>> {
+fn make_output(args: &Args, cfg: &Config) -> anyhow::Result<Box<dyn AudioSink>> {
     let format = AudioFormat::CD;
+    let buffer = Duration::from_millis(u64::from(cfg.audio.buffer_ms));
     if args.no_audio {
-        return Ok(Box::new(NullSink::new(format, Duration::from_millis(300))));
+        return Ok(Box::new(NullSink::new(format, buffer)));
     }
-    let out = AudioOutput::open(format, OutputConfig::default())
-        .context("ne mogu da otvorim izlaz zvuka")?;
+    let out_cfg = OutputConfig {
+        buffer,
+        device: cfg.audio.device.clone(),
+    };
+    let out = AudioOutput::open(format, out_cfg).context("ne mogu da otvorim izlaz zvuka")?;
     Ok(Box::new(out))
 }
 
-fn player_config(args: &Args) -> PlayerConfig {
+/// Konfiguracija plejera iz `config.toml`; `--crossfade` ima prednost.
+fn player_config(args: &Args, cfg: &Config) -> PlayerConfig {
     let mut player = PlayerConfig::default();
+    if cfg.crossfade.enabled() {
+        let curve: Arc<dyn duckify_mixer::CrossfadeCurve> = match cfg.crossfade.curve {
+            CrossfadeCurve::Linear => Arc::new(Linear),
+            CrossfadeCurve::EqualPower | CrossfadeCurve::None => Arc::new(EqualPower),
+        };
+        player.fade = FadePolicy::new(Duration::from_secs_f32(cfg.crossfade.seconds), curve);
+    }
     if let Some(d) = args.crossfade {
         player.fade = FadePolicy::new(d, Arc::new(EqualPower));
     }
     player
 }
 
+/// Učitava `config.toml`; ako ne može, radi sa podrazumevanim vrednostima.
+pub fn load_config() -> (Config, Option<AppPaths>) {
+    let paths = AppPaths::system()
+        .map_err(|e| tracing::warn!(error = %e, "nema sistemskih foldera"))
+        .ok();
+    let cfg = ConfigStore::system()
+        .and_then(|s| s.load())
+        .map_err(
+            |e| tracing::warn!(error = %e, "konfiguracija nije učitana, koristim podrazumevanu"),
+        )
+        .unwrap_or_default();
+    (cfg, paths)
+}
+
 pub fn build(args: &Args) -> anyhow::Result<App> {
-    let output = make_output(args)?;
-    let player = player_config(args);
+    let (cfg, paths) = load_config();
+    let output = make_output(args, &cfg)?;
+    let player = player_config(args, &cfg);
     if args.demo {
         let app = App::builder(
             demo_source(),
@@ -127,10 +155,16 @@ pub fn build(args: &Args) -> anyhow::Result<App> {
         return Ok(app);
     }
 
-    // TODO(storage nit): zameniti keyring-om iz duckify-storage; do tada se prijava
-    // traži pri svakom pokretanju.
-    let secrets: Arc<dyn SecretStore> = Arc::new(MemorySecrets::default());
-    let (auth, source) = duckify_librespot::connect(LibrespotConfig::default(), secrets)?;
+    // Refresh token ide u sistemski keyring, nikad u fajl.
+    let secrets: Arc<dyn SecretStore> = Arc::new(KeyringSecretStore::new());
+    let ls_cfg = LibrespotConfig {
+        web_api_client_id: cfg.spotify.web_api_client_id.clone(),
+        audio_cache: paths
+            .as_ref()
+            .and_then(|p| p.cache_file().parent().map(|d| d.join("audio"))),
+        ..LibrespotConfig::default()
+    };
+    let (auth, source) = duckify_librespot::connect(ls_cfg, secrets)?;
     let auth = Arc::new(auth);
     let catalog = Cached::new(RateLimited::new(Retrying::new(WebApiCatalog::new(
         auth.clone(),
@@ -139,35 +173,4 @@ pub fn build(args: &Args) -> anyhow::Result<App> {
         .player_config(player)
         .build()?;
     Ok(app)
-}
-
-/// Privremeno skladište tajni u memoriji.
-#[derive(Default)]
-struct MemorySecrets(std::sync::Mutex<std::collections::HashMap<String, String>>);
-
-impl SecretStore for MemorySecrets {
-    fn get(&self, key: &str) -> Result<Option<String>, StorageError> {
-        Ok(self
-            .0
-            .lock()
-            .map_err(|e| StorageError::Io(e.to_string()))?
-            .get(key)
-            .cloned())
-    }
-
-    fn set(&self, key: &str, secret: &str) -> Result<(), StorageError> {
-        self.0
-            .lock()
-            .map_err(|e| StorageError::Io(e.to_string()))?
-            .insert(key.into(), secret.into());
-        Ok(())
-    }
-
-    fn delete(&self, key: &str) -> Result<(), StorageError> {
-        self.0
-            .lock()
-            .map_err(|e| StorageError::Io(e.to_string()))?
-            .remove(key);
-        Ok(())
-    }
 }

@@ -96,6 +96,17 @@ impl CrossfadeConfig {
     }
 }
 
+/// Spotify nalog i Web API.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SpotifyConfig {
+    /// Client ID sopstvene aplikacije sa developer.spotify.com, samo za Web API
+    /// (katalog, plejliste). Deljeni ID ima strog limit zahteva (429). Redirect URI
+    /// aplikacije mora biti `http://127.0.0.1:8898/login`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub web_api_client_id: Option<String>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct UiConfig {
@@ -109,6 +120,7 @@ pub struct Config {
     pub backend: Backend,
     pub audio: AudioConfig,
     pub crossfade: CrossfadeConfig,
+    pub spotify: SpotifyConfig,
     pub ui: UiConfig,
 }
 
@@ -126,6 +138,14 @@ impl Config {
             .is_some_and(|d| d.trim().is_empty())
         {
             self.audio.device = None;
+        }
+        if self
+            .spotify
+            .web_api_client_id
+            .as_deref()
+            .is_some_and(|d| d.trim().is_empty())
+        {
+            self.spotify.web_api_client_id = None;
         }
         let s = self.crossfade.seconds;
         self.crossfade.seconds = if s.is_finite() {
@@ -317,6 +337,9 @@ mod tests {
             crossfade: CrossfadeConfig {
                 seconds: 4.5,
                 curve: CrossfadeCurve::Linear,
+            },
+            spotify: SpotifyConfig {
+                web_api_client_id: Some("abc123".into()),
             },
             ui: UiConfig { theme: Theme::Dark },
             backend: Backend::Librespot,

@@ -11,8 +11,11 @@ pub enum Bitrate {
 
 #[derive(Clone, Debug)]
 pub struct LibrespotConfig {
-    /// Client ID za OAuth; `None` = librespot-ov podrazumevani.
+    /// Client ID za prijavu sesije (puštanje); `None` = librespot-ov podrazumevani.
     pub client_id: Option<String>,
+    /// Client ID sopstvene aplikacije za Web API. Deljeni ID ima strog limit (429),
+    /// pa je za katalog bolje koristiti svoj. `None` = isti token kao za puštanje.
+    pub web_api_client_id: Option<String>,
     /// Lokalni port na koji pregledač vraća OAuth kod.
     pub redirect_port: u16,
     pub bitrate: Bitrate,
@@ -26,6 +29,7 @@ impl Default for LibrespotConfig {
     fn default() -> Self {
         Self {
             client_id: None,
+            web_api_client_id: None,
             redirect_port: 8898,
             bitrate: Bitrate::B320,
             audio_cache: None,

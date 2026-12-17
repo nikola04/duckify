@@ -9,14 +9,21 @@ use std::sync::{Arc, Mutex};
 pub struct LibrespotAuth {
     sessions: Arc<SessionManager>,
     tokens: Arc<TokenManager>,
+    /// Sopstvena Web API aplikacija; `None` = Web API koristi token sesije.
+    web_tokens: Option<Arc<TokenManager>>,
     state: Mutex<AuthState>,
 }
 
 impl LibrespotAuth {
-    pub(crate) fn new(sessions: Arc<SessionManager>, tokens: Arc<TokenManager>) -> Self {
+    pub(crate) fn new(
+        sessions: Arc<SessionManager>,
+        tokens: Arc<TokenManager>,
+        web_tokens: Option<Arc<TokenManager>>,
+    ) -> Self {
         Self {
             sessions,
             tokens,
+            web_tokens,
             state: Mutex::new(AuthState::LoggedOut),
         }
     }
@@ -45,6 +52,10 @@ impl AuthProvider for LibrespotAuth {
             if !premium {
                 return Err(AuthError::PremiumRequired);
             }
+            // Druga saglasnost u pregledaču samo pri prvoj prijavi sa sopstvenim ID-jem.
+            if let Some(web) = &self.web_tokens {
+                web.obtain().await?;
+            }
             let id = self.sessions.username().unwrap_or_default();
             Ok(UserProfile {
                 id: UserId::new(id),
@@ -66,10 +77,14 @@ impl AuthProvider for LibrespotAuth {
     async fn logout(&self) -> Result<(), AuthError> {
         self.sessions.shutdown();
         self.set(AuthState::LoggedOut);
+        if let Some(web) = &self.web_tokens {
+            web.clear().await?;
+        }
         self.tokens.clear().await
     }
 
     async fn access_token(&self) -> Result<AccessToken, AuthError> {
-        self.tokens.valid().await.map(|t| to_access_token(&t))
+        let tokens = self.web_tokens.as_ref().unwrap_or(&self.tokens);
+        tokens.valid().await.map(|t| to_access_token(&t))
     }
 }
