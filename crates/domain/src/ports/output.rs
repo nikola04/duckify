@@ -63,3 +63,34 @@ pub trait DeviceWatcher: Send {
     /// Prekida praćenje. Idempotentno.
     fn stop(&mut self);
 }
+
+/// Da Shell može da bira izlaz u vreme izvršavanja (`Box<dyn AudioSink>`).
+impl<T: AudioSink + ?Sized> AudioSink for Box<T> {
+    fn input_format(&self) -> AudioFormat {
+        (**self).input_format()
+    }
+
+    fn write(&mut self, samples: &[f32]) -> usize {
+        (**self).write(samples)
+    }
+
+    fn free_space(&self) -> usize {
+        (**self).free_space()
+    }
+
+    fn buffered(&self) -> usize {
+        (**self).buffered()
+    }
+
+    fn clear(&mut self) {
+        (**self).clear()
+    }
+
+    fn set_paused(&mut self, paused: bool) {
+        (**self).set_paused(paused)
+    }
+
+    fn drain_events(&mut self) -> Vec<SinkEvent> {
+        (**self).drain_events()
+    }
+}

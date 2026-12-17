@@ -47,3 +47,22 @@ pub trait AuthProvider: Send + Sync {
     /// Važeći token za Web API (osvežava ga ako je istekao).
     fn access_token(&self) -> impl Future<Output = Result<AccessToken, AuthError>> + Send;
 }
+
+/// Deljenje jednog provajdera između više adaptera (npr. Web API i aplikacija).
+impl<T: AuthProvider> AuthProvider for std::sync::Arc<T> {
+    fn state(&self) -> AuthState {
+        (**self).state()
+    }
+
+    fn login(&self) -> impl Future<Output = Result<UserProfile, AuthError>> + Send {
+        (**self).login()
+    }
+
+    fn logout(&self) -> impl Future<Output = Result<(), AuthError>> + Send {
+        (**self).logout()
+    }
+
+    fn access_token(&self) -> impl Future<Output = Result<AccessToken, AuthError>> + Send {
+        (**self).access_token()
+    }
+}

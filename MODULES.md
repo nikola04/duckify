@@ -11,7 +11,7 @@ crate-ovi su `duckify-*`). Ovaj fajl kaže ko šta radi i kako se radi paralelno
 | `duckify-mixer` | `crates/engine/mixer` | domain | 1 (gotovo) |
 | `duckify-audio-out` | `crates/engine/audio-out` | domain | 1 (gotovo) |
 | `duckify-player` | `crates/engine/player` | domain, mixer | 1 (gotovo) |
-| `duckify-librespot` | `crates/integrations/librespot` | domain | 2 |
+| `duckify-librespot` | `crates/integrations/librespot` | domain | 2 (gotovo) |
 | `duckify-app` | `crates/app` | domain, player | 3 (gotovo) |
 | `duckify-webapi` | `crates/integrations/webapi` | domain | 4 (gotovo) |
 | `duckify-storage` | `crates/integrations/storage` | domain | 6 |

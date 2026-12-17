@@ -1,3 +1,52 @@
-//! Adapter za librespot: `TrackSource` + `AuthProvider`.
+//! Adapter za librespot: implementira `TrackSource` i `AuthProvider`.
 //!
-//! Jedini crate koji sme da uvozi `librespot`.
+//! Izolacija rizika: ovo je **jedini** crate koji uvozi `librespot`. Kad Spotify
+//! nešto promeni, popravka je ovde (najčešće `cargo update -p librespot-core`).
+//!
+//! - `token`: OAuth prijava u pregledaču i osvežavanje tokena. Refresh token se
+//!   čuva samo u `SecretStore` (sistemski keyring), nikad u fajlu.
+//! - `session`: jedna deljena librespot `Session` (obe trake miksera je koriste),
+//!   automatski se ponovo pravi posle gubitka veze, uz eksponencijalni backoff.
+//! - `source` / `stream`: pesma → dešifrovan Ogg Vorbis → Symphonia → `f32` PCM.
+//!
+//! NE radi: izlaz zvuka, mešanje, Spotify Connect, Web API katalog (to je `webapi`;
+//! on dobija token preko `AuthProvider::access_token`).
+//!
+//! Build napomena: `librespot-core` 0.8 se ne kompajlira sa `vergen` 9.1, pa je u
+//! `Cargo.lock` zaključan `vergen = 9.0.6` (`cargo update -p vergen --precise 9.0.6`).
+//!
+//! Premium nalog je obavezan. Maksimalni kvalitet je 320 kbps Ogg Vorbis.
+//!
+//! Napomena o nitima: `TrackSource::open` blokira (čeka mrežu) i ne sme da se zove
+//! iz tokio worker niti; plejer ga zove iz svoje loader niti.
+
+mod auth;
+mod config;
+mod error;
+mod session;
+mod source;
+mod stream;
+mod subfile;
+mod token;
+
+pub use auth::LibrespotAuth;
+pub use config::{Bitrate, LibrespotConfig};
+pub use error::LibrespotError;
+pub use session::SessionManager;
+pub use source::LibrespotSource;
+
+use duckify_domain::ports::SecretStore;
+use std::sync::Arc;
+
+/// Pravi deljenu sesiju i oba adaptera nad njom. Mora se zvati unutar tokio runtime-a.
+pub fn connect(
+    config: LibrespotConfig,
+    secrets: Arc<dyn SecretStore>,
+) -> Result<(LibrespotAuth, LibrespotSource), LibrespotError> {
+    let runtime = tokio::runtime::Handle::try_current().map_err(|_| LibrespotError::NoRuntime)?;
+    let tokens = Arc::new(token::TokenManager::new(&config, secrets));
+    let sessions = Arc::new(SessionManager::new(config.clone(), tokens.clone())?);
+    let auth = LibrespotAuth::new(sessions.clone(), tokens);
+    let source = LibrespotSource::new(sessions, config.bitrate, runtime);
+    Ok((auth, source))
+}

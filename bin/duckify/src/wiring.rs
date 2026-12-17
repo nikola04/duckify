@@ -4,15 +4,20 @@ use crate::null_sink::NullSink;
 use anyhow::{bail, Context};
 use duckify_app::App;
 use duckify_audio_out::{AudioOutput, OutputConfig};
+use duckify_domain::ports::{AudioSink, SecretStore};
 use duckify_domain::testing::{fake_playlist, fake_track, FakeAuth, FakeCatalog, FakeTrackSource};
-use duckify_domain::{AudioFormat, TrackId};
+use duckify_domain::{AudioFormat, StorageError, TrackId};
+use duckify_librespot::LibrespotConfig;
 use duckify_mixer::{EqualPower, FadePolicy};
 use duckify_player::PlayerConfig;
+use duckify_webapi::{Cached, RateLimited, Retrying, WebApiCatalog};
 use std::sync::Arc;
 use std::time::Duration;
 
 #[derive(Clone, Debug, Default)]
 pub struct Args {
+    /// Sinusni tonovi i katalog u memoriji umesto Spotify-a.
+    pub demo: bool,
     pub no_audio: bool,
     pub crossfade: Option<Duration>,
     pub verbose: bool,
@@ -24,6 +29,7 @@ impl Args {
         let mut args = args.peekable();
         while let Some(a) = args.next() {
             match a.as_str() {
+                "--demo" => out.demo = true,
                 "--no-audio" => out.no_audio = true,
                 "-v" | "--verbose" => out.verbose = true,
                 "--crossfade" => {
@@ -34,7 +40,7 @@ impl Args {
                     out.crossfade = Some(Duration::from_secs_f64(secs));
                 }
                 "-h" | "--help" => {
-                    println!("duckify [--no-audio] [--crossfade SEKUNDE] [-v]");
+                    println!("duckify [--demo] [--no-audio] [--crossfade SEKUNDE] [-v]");
                     std::process::exit(0);
                 }
                 other => bail!("nepoznat argument: {other}"),
@@ -87,29 +93,81 @@ fn demo_catalog() -> FakeCatalog {
     c
 }
 
-pub fn build(args: &Args) -> anyhow::Result<App> {
+/// Izlaz zvuka po argumentima (Factory).
+fn make_output(args: &Args) -> anyhow::Result<Box<dyn AudioSink>> {
+    let format = AudioFormat::CD;
+    if args.no_audio {
+        return Ok(Box::new(NullSink::new(format, Duration::from_millis(300))));
+    }
+    let out = AudioOutput::open(format, OutputConfig::default())
+        .context("ne mogu da otvorim izlaz zvuka")?;
+    Ok(Box::new(out))
+}
+
+fn player_config(args: &Args) -> PlayerConfig {
     let mut player = PlayerConfig::default();
     if let Some(d) = args.crossfade {
         player.fade = FadePolicy::new(d, Arc::new(EqualPower));
     }
-    let format = AudioFormat::CD;
-    let catalog = Arc::new(demo_catalog());
-    let auth = Arc::new(FakeAuth::default());
-    let app = if args.no_audio {
-        App::builder(
+    player
+}
+
+pub fn build(args: &Args) -> anyhow::Result<App> {
+    let output = make_output(args)?;
+    let player = player_config(args);
+    if args.demo {
+        let app = App::builder(
             demo_source(),
-            NullSink::new(format, Duration::from_millis(300)),
-            catalog,
-            auth,
+            output,
+            Arc::new(demo_catalog()),
+            Arc::new(FakeAuth::default()),
         )
         .player_config(player)
-        .build()?
-    } else {
-        let out = AudioOutput::open(format, OutputConfig::default())
-            .context("ne mogu da otvorim izlaz zvuka")?;
-        App::builder(demo_source(), out, catalog, auth)
-            .player_config(player)
-            .build()?
-    };
+        .build()?;
+        return Ok(app);
+    }
+
+    // TODO(storage nit): zameniti keyring-om iz duckify-storage; do tada se prijava
+    // traži pri svakom pokretanju.
+    let secrets: Arc<dyn SecretStore> = Arc::new(MemorySecrets::default());
+    let (auth, source) = duckify_librespot::connect(LibrespotConfig::default(), secrets)?;
+    let auth = Arc::new(auth);
+    let catalog = Cached::new(RateLimited::new(Retrying::new(WebApiCatalog::new(
+        auth.clone(),
+    )?)));
+    let app = App::builder(source, output, Arc::new(catalog), auth)
+        .player_config(player)
+        .build()?;
     Ok(app)
+}
+
+/// Privremeno skladište tajni u memoriji.
+#[derive(Default)]
+struct MemorySecrets(std::sync::Mutex<std::collections::HashMap<String, String>>);
+
+impl SecretStore for MemorySecrets {
+    fn get(&self, key: &str) -> Result<Option<String>, StorageError> {
+        Ok(self
+            .0
+            .lock()
+            .map_err(|e| StorageError::Io(e.to_string()))?
+            .get(key)
+            .cloned())
+    }
+
+    fn set(&self, key: &str, secret: &str) -> Result<(), StorageError> {
+        self.0
+            .lock()
+            .map_err(|e| StorageError::Io(e.to_string()))?
+            .insert(key.into(), secret.into());
+        Ok(())
+    }
+
+    fn delete(&self, key: &str) -> Result<(), StorageError> {
+        self.0
+            .lock()
+            .map_err(|e| StorageError::Io(e.to_string()))?
+            .remove(key);
+        Ok(())
+    }
 }
