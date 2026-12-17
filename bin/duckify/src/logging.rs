@@ -1,0 +1,12 @@
+//! tracing subscriber. `RUST_LOG` ima prednost.
+
+use tracing_subscriber::EnvFilter;
+
+pub fn init(verbose: bool) {
+    let default = if verbose { "debug" } else { "warn" };
+    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(default));
+    tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_writer(std::io::stderr)
+        .init();
+}

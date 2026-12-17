@@ -10,7 +10,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-duckify-domain.workspace = true
+duckify-domain = { workspace = true, features = ["fakes"] }
 duckify-player.workspace = true
 duckify-mixer.workspace = true
 duckify-audio-out.workspace = true
@@ -18,3 +18,4 @@ duckify-app.workspace = true
 anyhow.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+tokio = { workspace = true, features = ["io-std", "io-util"] }
