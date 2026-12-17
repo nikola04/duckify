@@ -19,7 +19,7 @@ duckify-librespot.workspace = true
 duckify-webapi.workspace = true
 duckify-storage.workspace = true
 duckify-media-keys.workspace = true
-# GPUI interfejs; Shell ga pokreće kad nit za UI završi `duckify_views::run`.
+# GPUI interfejs.
 duckify-views.workspace = true
 anyhow.workspace = true
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs"] }

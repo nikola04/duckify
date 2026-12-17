@@ -19,6 +19,8 @@ use std::time::Duration;
 pub struct Args {
     /// Sinusni tonovi i katalog u memoriji umesto Spotify-a.
     pub demo: bool,
+    /// Terminalski interfejs umesto prozora.
+    pub cli: bool,
     pub no_audio: bool,
     pub crossfade: Option<Duration>,
     pub verbose: bool,
@@ -31,6 +33,7 @@ impl Args {
         while let Some(a) = args.next() {
             match a.as_str() {
                 "--demo" => out.demo = true,
+                "--cli" => out.cli = true,
                 "--no-audio" => out.no_audio = true,
                 "-v" | "--verbose" => out.verbose = true,
                 "--crossfade" => {
@@ -41,7 +44,7 @@ impl Args {
                     out.crossfade = Some(Duration::from_secs_f64(secs));
                 }
                 "-h" | "--help" => {
-                    println!("duckify [--demo] [--no-audio] [--crossfade SEKUNDE] [-v]");
+                    println!("duckify [--cli] [--demo] [--no-audio] [--crossfade SEKUNDE] [-v]");
                     std::process::exit(0);
                 }
                 other => bail!("nepoznat argument: {other}"),

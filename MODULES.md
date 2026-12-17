@@ -14,9 +14,9 @@ crate-ovi su `duckify-*`). Ovaj fajl kaže ko šta radi i kako se radi paralelno
 | `duckify-librespot` | `crates/integrations/librespot` | domain | 2 (gotovo) |
 | `duckify-app` | `crates/app` | domain, player | 3 (gotovo) |
 | `duckify-webapi` | `crates/integrations/webapi` | domain | 4 (gotovo) |
-| `duckify-storage` | `crates/integrations/storage` | domain | 6 |
-| `duckify-media-keys` | `crates/integrations/media-keys` | domain | 6 |
-| `duckify-theme/components/views` | `crates/ui/*` | app, domain, gpui | 5 |
+| `duckify-storage` | `crates/integrations/storage` | domain | 6 (gotovo) |
+| `duckify-media-keys` | `crates/integrations/media-keys` | domain | 6 (gotovo) |
+| `duckify-theme/components/views` | `crates/ui/*` | app, domain, gpui | 5 (gotovo) |
 | `duckify` (bin) | `bin/duckify` | sve | svaka |
 
 Odstupanje od dokumenta: `engine/player` sme da zavisi od `engine/mixer` (oba su engine).
@@ -43,3 +43,9 @@ Izlaz plejer vidi samo kroz `domain::ports::AudioSink`.
 4. `//!` na vrhu crate-a: odgovornost + šta NE radi. Greške preko `thiserror`. Bez `unwrap`
    van testova. Komentari i poruke na srpskom.
 5. Real-time audio nit: bez alokacija, lockova i I/O-a.
+
+## Build
+
+- Rust stable novije verzije (GPUI 0.3 traži noviji rustc od 1.97): `rustup update stable`.
+- macOS: Xcode nije potreban; GPUI je sa `runtime_shaders`, pa se Metal šejderi kompajliraju pri pokretanju.
+- Pokretanje: `cargo run -p duckify` (prozor), `-- --cli` (terminal), `-- --demo` (bez Spotify-a).

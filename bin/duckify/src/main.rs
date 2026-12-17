@@ -1,13 +1,15 @@
 //! Duckify: composition root. Jedino mesto koje zna za sve konkretne tipove.
 //!
-//! Za sada ima samo terminalski interfejs (faza 3) i demo backend (sinusni tonovi
-//! i katalog u memoriji). Pravi backend (librespot + Web API) i GPUI dolaze kasnije.
+//! Podrazumevano otvara GPUI prozor; `--cli` daje terminalski interfejs.
+//! `--demo` koristi sinusne tonove i katalog u memoriji umesto Spotify-a.
 
 mod cli;
 mod logging;
 mod media;
 mod null_sink;
 mod wiring;
+
+use std::time::Duration;
 
 fn main() -> anyhow::Result<()> {
     let args = wiring::Args::parse(std::env::args().skip(1))?;
@@ -17,12 +19,29 @@ fn main() -> anyhow::Result<()> {
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     tracing::info!("Duckify {}", env!("CARGO_PKG_VERSION"));
 
+    // Servisi rade na tokio runtime-u u pozadini; glavna nit ostaje za GPUI (macOS).
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?;
-    rt.block_on(async {
-        let app = wiring::build(&args)?;
-        let _media = media::spawn(app.handle());
-        cli::run(app.handle()).await
-    })
+    let _guard = rt.enter();
+    let app = wiring::build(&args)?;
+    let handle = app.handle();
+
+    if args.cli {
+        let _media = media::spawn(handle.clone());
+        return rt.block_on(cli::run(handle));
+    }
+
+    // Medijski tasteri na macOS-u stižu tek kad GPUI pokrene run loop, pa ih
+    // kačimo malo posle starta prozora.
+    let media_handle = handle.clone();
+    rt.spawn(async move {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let _media = media::spawn(media_handle);
+        std::future::pending::<()>().await;
+    });
+    handle.login();
+    duckify_views::run(handle);
+    drop(app);
+    Ok(())
 }
