@@ -100,9 +100,8 @@ impl CrossfadeConfig {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SpotifyConfig {
-    /// Client ID sopstvene aplikacije sa developer.spotify.com, samo za Web API
-    /// (katalog, plejliste). Deljeni ID ima strog limit zahteva (429). Redirect URI
-    /// aplikacije mora biti `http://127.0.0.1:8898/login`.
+    /// Opciono: drugi Client ID za Web API umesto Duckify-jevog podrazumevanog.
+    /// Redirect URI aplikacije mora biti `http://127.0.0.1:8898/login`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub web_api_client_id: Option<String>,
 }

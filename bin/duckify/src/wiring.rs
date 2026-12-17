@@ -158,7 +158,12 @@ pub fn build(args: &Args) -> anyhow::Result<App> {
     // Refresh token ide u sistemski keyring, nikad u fajl.
     let secrets: Arc<dyn SecretStore> = Arc::new(KeyringSecretStore::new());
     let ls_cfg = LibrespotConfig {
-        web_api_client_id: cfg.spotify.web_api_client_id.clone(),
+        // config.toml može da ga zameni; inače Duckify-jev podrazumevani.
+        web_api_client_id: cfg
+            .spotify
+            .web_api_client_id
+            .clone()
+            .or_else(|| Some(duckify_librespot::DEFAULT_WEB_API_CLIENT_ID.to_string())),
         audio_cache: paths
             .as_ref()
             .and_then(|p| p.cache_file().parent().map(|d| d.join("audio"))),
