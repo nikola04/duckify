@@ -1,0 +1,214 @@
+//! Boje. Plavo-ljubičasta paleta sa indigo akcentom.
+
+use crate::{Appearance, Platform};
+use gpui::{hsla, rgba, Hsla};
+
+/// Sve boje koje UI koristi. Komponente ne izmišljaju svoje.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Palette {
+    /// Pozadina prozora (na Windows-u providna zbog Mica materijala).
+    pub window_bg: Hsla,
+    /// Pozadina glavnog sadržaja (na Windows-u zaobljen panel).
+    pub panel: Hsla,
+    pub sidebar: Hsla,
+    /// Prozirna pozadina donje trake plejera.
+    pub bar: Hsla,
+    pub bar_border: Hsla,
+    pub bar_shadow: Hsla,
+    pub separator: Hsla,
+    /// Primarni tekst.
+    pub text: Hsla,
+    /// Sekundarni tekst (izvođač, trajanje, zaglavlja).
+    pub text_muted: Hsla,
+    /// Pozadina polja (pretraga, prazan deo slajdera).
+    pub fill: Hsla,
+    pub hover: Hsla,
+    /// Izabrana stavka ili pesma koja svira.
+    pub selected: Hsla,
+    pub accent: Hsla,
+    /// Akcenat kao boja teksta (dovoljan kontrast na pozadini).
+    pub accent_text: Hsla,
+    /// Tekst na akcent pozadini.
+    pub on_accent: Hsla,
+    /// Blaga nijansa iza zaglavlja plejliste.
+    pub header_tint: Hsla,
+    /// Popunjen deo tankog slajdera.
+    pub slider_fill: Hsla,
+    pub slider_thumb: Hsla,
+    pub focus_ring: Hsla,
+    /// Hover za dugme "zatvori" u Windows naslovnoj traci.
+    pub caption_close_hover: Hsla,
+    pub danger: Hsla,
+}
+
+fn c(hex: u32) -> Hsla {
+    rgba(hex).into()
+}
+
+impl Palette {
+    pub fn new(platform: Platform, appearance: Appearance) -> Self {
+        let base = match appearance {
+            Appearance::Dark => Self::dark(),
+            Appearance::Light => Self::light(),
+        };
+        match platform {
+            Platform::Windows => base.windows(appearance),
+            Platform::MacOs | Platform::Linux => base,
+        }
+    }
+
+    fn dark() -> Self {
+        let bg = c(0x17171fff);
+        Self {
+            window_bg: bg,
+            panel: bg,
+            sidebar: c(0x1f1f2aff),
+            bar: c(0x242430b8),
+            bar_border: c(0xffffff1a),
+            bar_shadow: c(0x00000038),
+            separator: c(0xffffff1a),
+            text: c(0xf5f5f7ff),
+            text_muted: c(0xebebf5a3),
+            fill: c(0x78788042),
+            hover: c(0xffffff0f),
+            selected: c(0x5e5ce633),
+            accent: c(0x5e5ce6ff),
+            accent_text: c(0xa5a3ffff),
+            on_accent: c(0xffffffff),
+            header_tint: c(0x1f1e3aff),
+            slider_fill: c(0xebebf5c7),
+            slider_thumb: c(0xf5f5f7ff),
+            focus_ring: c(0x5e5ce699),
+            caption_close_hover: c(0xc42b1cff),
+            danger: c(0xff6961ff),
+        }
+    }
+
+    fn light() -> Self {
+        let bg = c(0xffffffff);
+        Self {
+            window_bg: bg,
+            panel: bg,
+            sidebar: c(0xf2f2f7ff),
+            bar: c(0xfafafcb8),
+            bar_border: c(0x0000001a),
+            bar_shadow: c(0x00000024),
+            separator: c(0x0000001a),
+            text: c(0x1d1d1fff),
+            text_muted: c(0x3c3c43cc),
+            fill: c(0x78788024),
+            hover: c(0x0000000a),
+            selected: c(0x5856d624),
+            accent: c(0x5856d6ff),
+            accent_text: c(0x4240b8ff),
+            on_accent: c(0xffffffff),
+            header_tint: c(0xeeeefcff),
+            slider_fill: c(0x3c3c43b3),
+            slider_thumb: c(0x1d1d1fff),
+            focus_ring: c(0x5856d699),
+            caption_close_hover: c(0xc42b1cff),
+            danger: c(0xd70015ff),
+        }
+    }
+
+    /// Windows: providan prozor (Mica), sidebar na materijalu, sadržaj u panelu.
+    fn windows(mut self, appearance: Appearance) -> Self {
+        self.window_bg = hsla(0., 0., 0., 0.);
+        self.sidebar = hsla(0., 0., 0., 0.);
+        self.panel = match appearance {
+            Appearance::Dark => c(0x1c1c26e6),
+            Appearance::Light => c(0xfbfbfdf2),
+        };
+        self
+    }
+}
+
+/// Dve boje omota (plavo → ljubičasto) izvedene iz ID-ja, za pesme bez slike.
+pub fn cover_gradient(seed: &str) -> (Hsla, Hsla) {
+    // FNV-1a: stabilno između pokretanja, bez zavisnosti.
+    let mut h: u32 = 0x811c_9dc5;
+    for b in seed.bytes() {
+        h ^= u32::from(b);
+        h = h.wrapping_mul(0x0100_0193);
+    }
+    // Nijanse od plave (220°) do ljubičaste (290°).
+    let hue = 220.0 + (h % 70) as f32;
+    let shift = 18.0 + ((h >> 8) % 22) as f32;
+    let from = hsla(hue / 360.0, 0.72, 0.58, 1.0);
+    let to = hsla(((hue + shift) % 360.0) / 360.0, 0.66, 0.42, 1.0);
+    (from, to)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Relativna osvetljenost po WCAG-u (alfa se meša sa pozadinom).
+    fn luminance(fg: Hsla, bg: Hsla) -> f32 {
+        let f = fg.to_rgb();
+        let b = bg.to_rgb();
+        let mix = |x: f32, y: f32| x * f.a + y * (1.0 - f.a);
+        let lin = |v: f32| {
+            if v <= 0.03928 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * lin(mix(f.r, b.r)) + 0.7152 * lin(mix(f.g, b.g)) + 0.0722 * lin(mix(f.b, b.b))
+    }
+
+    fn contrast(fg: Hsla, bg: Hsla) -> f32 {
+        let a = luminance(fg, bg);
+        let b = luminance(bg, bg);
+        let (hi, lo) = if a > b { (a, b) } else { (b, a) };
+        (hi + 0.05) / (lo + 0.05)
+    }
+
+    #[test]
+    fn text_contrast_is_readable() {
+        for ap in [Appearance::Dark, Appearance::Light] {
+            let p = Palette::new(Platform::MacOs, ap);
+            assert!(contrast(p.text, p.panel) >= 7.0, "{ap:?} tekst");
+            assert!(contrast(p.text_muted, p.panel) >= 4.5, "{ap:?} sekundarni");
+            assert!(contrast(p.accent_text, p.panel) >= 4.5, "{ap:?} akcenat");
+            assert!(contrast(p.on_accent, p.accent) >= 4.5, "{ap:?} na akcentu");
+        }
+    }
+
+    #[test]
+    fn accent_is_indigo() {
+        assert_eq!(
+            Palette::new(Platform::MacOs, Appearance::Dark).accent,
+            c(0x5e5ce6ff)
+        );
+        assert_eq!(
+            Palette::new(Platform::MacOs, Appearance::Light).accent,
+            c(0x5856d6ff)
+        );
+    }
+
+    #[test]
+    fn player_bar_is_translucent() {
+        for ap in [Appearance::Dark, Appearance::Light] {
+            let a = Palette::new(Platform::MacOs, ap).bar.a;
+            assert!(a > 0.5 && a < 0.9);
+        }
+    }
+
+    #[test]
+    fn windows_uses_mica_window() {
+        let p = Palette::new(Platform::Windows, Appearance::Dark);
+        assert_eq!(p.window_bg.a, 0.0);
+        assert!(p.panel.a > 0.8);
+    }
+
+    #[test]
+    fn cover_gradient_is_stable_and_blue_violet() {
+        let (a, b) = cover_gradient("4uLU6hMCjMI75M1A2tKUQC");
+        assert_eq!((a, b), cover_gradient("4uLU6hMCjMI75M1A2tKUQC"));
+        let deg = a.h * 360.0;
+        assert!((220.0..290.0).contains(&deg));
+        assert!(b.l < a.l);
+    }
+}

@@ -1,1 +1,91 @@
-//! Ekrani (MVVM): view modeli + prikaz.
+//! Ekrani (MVVM): view modeli + prikaz, nad Zed-ovim GPUI-jem.
+//!
+//! - `vm`: čiste projekcije `AppState` → podaci za crtanje (testiraju se bez prozora).
+//! - `ShellVm`: GPUI Entity sa jednim most taskom koji sluša `watch::Receiver<AppState>`.
+//! - `ui`: prikazi koji samo crtaju i zovu `AppHandle` / `ShellVm`.
+//!
+//! Javni ulaz je [`run`]. Jedan deljeni UI sa platformskim razlikama iz `duckify-theme`
+//! (macOS semafor i prozirna traka; Windows naslovna traka sa dugmadima desno, Mica,
+//! Segoe UI, Ctrl prečice).
+//!
+//! NE radi: ne sastavlja aplikaciju, ne bira adaptere i ne pokreće tokio runtime
+//! (to radi `bin/duckify`). Ne menja stanje mimo `AppHandle`.
+
+mod shell_vm;
+mod ui;
+pub mod vm;
+
+pub use shell_vm::{ShellVm, SEEK_STEP};
+pub use ui::shell::{bind_keys, Shell};
+
+use duckify_app::AppHandle;
+use duckify_components::IconAssets;
+use duckify_theme::{Appearance, Metrics, Platform, PlatformChrome, Theme};
+use gpui::{
+    point, px, size, App, AppContext, Bounds, TaskExt, TitlebarOptions, WindowBackgroundAppearance,
+    WindowBounds, WindowOptions,
+};
+
+/// Početna veličina prozora.
+const WINDOW_SIZE: (f32, f32) = (1280., 820.);
+const WINDOW_MIN: (f32, f32) = (880., 560.);
+
+/// Pokreće GPUI aplikaciju i otvara glavni prozor. Blokira do zatvaranja prozora.
+///
+/// Mora se zvati na glavnoj niti (macOS to zahteva), dok tokio runtime sa servisima
+/// aplikacije radi u pozadinskim nitima (`AppBuilder::build` u `rt.block_on`/`enter`).
+pub fn run(app: AppHandle) {
+    gpui_platform::application()
+        .with_assets(IconAssets)
+        .run(move |cx: &mut App| {
+            Theme::for_current_platform(Appearance::Dark).install(cx);
+            bind_keys(cx);
+            let options = window_options(Platform::current(), cx);
+            cx.open_window(options, move |window, cx| {
+                let vm = cx.new(|cx| ShellVm::new(app, cx));
+                cx.new(|cx| Shell::new(vm, window, cx))
+            })
+            .detach_and_log_err(cx);
+            cx.on_window_closed(|cx, _| {
+                if cx.windows().is_empty() {
+                    cx.quit();
+                }
+            })
+            .detach();
+            cx.activate(true);
+        });
+}
+
+/// Opcije prozora po platformi.
+pub fn window_options(platform: Platform, cx: &App) -> WindowOptions {
+    let m = Metrics::for_platform(platform);
+    let bounds = Bounds::centered(None, size(px(WINDOW_SIZE.0), px(WINDOW_SIZE.1)), cx);
+    let titlebar = match m.chrome {
+        PlatformChrome::MacTrafficLights => Some(TitlebarOptions {
+            title: Some("Duckify".into()),
+            appears_transparent: true,
+            // Semafor vertikalno centriran u traci od 52 px.
+            traffic_light_position: Some(point(px(18.), (m.titlebar_height - px(12.)) / 2.)),
+        }),
+        PlatformChrome::WindowsCaption => Some(TitlebarOptions {
+            title: Some("Duckify".into()),
+            appears_transparent: true,
+            traffic_light_position: None,
+        }),
+        PlatformChrome::System => Some(TitlebarOptions {
+            title: Some("Duckify".into()),
+            ..Default::default()
+        }),
+    };
+    WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        titlebar,
+        window_min_size: Some(size(px(WINDOW_MIN.0), px(WINDOW_MIN.1))),
+        window_background: match m.chrome {
+            PlatformChrome::WindowsCaption => WindowBackgroundAppearance::MicaBackdrop,
+            _ => WindowBackgroundAppearance::Opaque,
+        },
+        app_id: Some("duckify".into()),
+        ..Default::default()
+    }
+}

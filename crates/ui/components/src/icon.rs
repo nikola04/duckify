@@ -1,0 +1,153 @@
+//! Ikone: ugrađeni SVG-ovi (tanke linije, 24×24) i izvor sredstava za GPUI.
+//!
+//! GPUI crta SVG kao masku i boji ga sa `text_color`, pa boja u samom SVG-u nije bitna.
+
+use duckify_theme::ActiveTheme;
+use gpui::{prelude::*, svg, App, AssetSource, Hsla, Pixels, SharedString, Window};
+use std::borrow::Cow;
+
+macro_rules! icons {
+    ($($variant:ident => $file:literal, $body:literal;)*) => {
+        /// Sve ikone koje UI koristi.
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+        pub enum IconName { $($variant),* }
+
+        impl IconName {
+            pub const ALL: &'static [IconName] = &[$(IconName::$variant),*];
+
+            /// Putanja kroz [`IconAssets`].
+            pub const fn path(self) -> &'static str {
+                match self { $(Self::$variant => concat!("icons/", $file, ".svg")),* }
+            }
+
+            fn body(self) -> &'static str {
+                match self { $(Self::$variant => $body),* }
+            }
+        }
+    };
+}
+
+icons! {
+    Home => "home", r#"<path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z" fill="none" stroke="black" stroke-width="1.8" stroke-linejoin="round"/>"#;
+    Heart => "heart", r#"<path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z" fill="none" stroke="black" stroke-width="1.8"/>"#;
+    HeartFilled => "heart-filled", r#"<path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z" fill="black" stroke="black" stroke-width="1.8"/>"#;
+    Search => "search", r#"<circle cx="11" cy="11" r="7" fill="none" stroke="black" stroke-width="2"/><path d="M20 20l-4-4" stroke="black" stroke-width="2" stroke-linecap="round"/>"#;
+    Play => "play", r#"<path d="M7 4.5v15l13-7.5z" fill="black"/>"#;
+    Pause => "pause", r#"<path d="M6.5 4.5h3.5v15H6.5zM14 4.5h3.5v15H14z" fill="black"/>"#;
+    Previous => "previous", r#"<path d="M6 5h2v14H6zM20 5v14L9 12z" fill="black"/>"#;
+    Next => "next", r#"<path d="M16 5h2v14h-2zM4 5v14l11-7z" fill="black"/>"#;
+    Shuffle => "shuffle", r#"<path d="M3 7h3l9 10h6M3 17h3l3-3.5M14 7h7M18 4l3 3-3 3M18 14l3 3-3 3" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>"#;
+    Repeat => "repeat", r#"<path d="M17 2l3 3-3 3M4 11V9a4 4 0 0 1 4-4h12M7 22l-3-3 3-3M20 13v2a4 4 0 0 1-4 4H4" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>"#;
+    RepeatOne => "repeat-one", r#"<path d="M17 2l3 3-3 3M4 11V9a4 4 0 0 1 4-4h12M7 22l-3-3 3-3M20 13v2a4 4 0 0 1-4 4H4" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M11.5 10.5l1-0.5v4.5" fill="none" stroke="black" stroke-width="1.8" stroke-linecap="round"/>"#;
+    Volume => "volume", r#"<path d="M4 9h4l5-4v14l-5-4H4zM16.5 8.5a5 5 0 0 1 0 7" fill="none" stroke="black" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>"#;
+    VolumeMute => "volume-mute", r#"<path d="M4 9h4l5-4v14l-5-4H4zM17 10l4 4M21 10l-4 4" fill="none" stroke="black" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>"#;
+    Queue => "queue", r#"<path d="M4 6h12M4 12h12M4 18h7" stroke="black" stroke-width="1.8" stroke-linecap="round"/><path d="M17 15v6l4-3z" fill="black"/>"#;
+    Settings => "settings", r#"<circle cx="12" cy="12" r="3" fill="none" stroke="black" stroke-width="1.8"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1" stroke="black" stroke-width="1.8" stroke-linecap="round"/>"#;
+    Back => "back", r#"<path d="M15 5l-7 7 7 7" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>"#;
+    Forward => "forward", r#"<path d="M9 5l7 7-7 7" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>"#;
+    Close => "close", r#"<path d="M6 6l12 12M18 6L6 18" stroke="black" stroke-width="2" stroke-linecap="round"/>"#;
+    Plus => "plus", r#"<path d="M12 5v14M5 12h14" stroke="black" stroke-width="2" stroke-linecap="round"/>"#;
+    More => "more", r#"<circle cx="5" cy="12" r="1.8" fill="black"/><circle cx="12" cy="12" r="1.8" fill="black"/><circle cx="19" cy="12" r="1.8" fill="black"/>"#;
+    Clock => "clock", r#"<circle cx="12" cy="12" r="8" fill="none" stroke="black" stroke-width="1.8"/><path d="M12 8v4l3 2" fill="none" stroke="black" stroke-width="1.8" stroke-linecap="round"/>"#;
+    WinMinimize => "win-minimize", r#"<path d="M6 12h12" stroke="black" stroke-width="1.2"/>"#;
+    WinMaximize => "win-maximize", r#"<rect x="6.5" y="6.5" width="11" height="11" rx="1.5" fill="none" stroke="black" stroke-width="1.2"/>"#;
+    WinClose => "win-close", r#"<path d="M6.5 6.5l11 11M17.5 6.5l-11 11" stroke="black" stroke-width="1.2"/>"#;
+}
+
+impl IconName {
+    /// Ceo SVG dokument.
+    pub fn svg_source(self) -> String {
+        format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">{}</svg>"#,
+            self.body()
+        )
+    }
+
+    fn from_path(path: &str) -> Option<Self> {
+        Self::ALL.iter().copied().find(|i| i.path() == path)
+    }
+}
+
+/// Izvor sredstava za `Application::with_assets`: služi ugrađene ikone.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct IconAssets;
+
+impl AssetSource for IconAssets {
+    fn load(&self, path: &str) -> anyhow::Result<Option<Cow<'static, [u8]>>> {
+        Ok(IconName::from_path(path).map(|i| Cow::Owned(i.svg_source().into_bytes())))
+    }
+
+    fn list(&self, path: &str) -> anyhow::Result<Vec<SharedString>> {
+        Ok(IconName::ALL
+            .iter()
+            .map(|i| i.path())
+            .filter(|p| p.starts_with(path))
+            .map(SharedString::from)
+            .collect())
+    }
+}
+
+/// Ikona određene veličine i boje (podrazumevano sekundarni tekst).
+#[derive(IntoElement)]
+pub struct Icon {
+    name: IconName,
+    size: Option<Pixels>,
+    color: Option<Hsla>,
+}
+
+impl Icon {
+    pub fn new(name: IconName) -> Self {
+        Self {
+            name,
+            size: None,
+            color: None,
+        }
+    }
+
+    pub fn size(mut self, size: Pixels) -> Self {
+        self.size = Some(size);
+        self
+    }
+
+    pub fn color(mut self, color: Hsla) -> Self {
+        self.color = Some(color);
+        self
+    }
+}
+
+impl RenderOnce for Icon {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = cx.theme();
+        let size = self.size.unwrap_or(t.metrics.icon_md);
+        svg()
+            .path(self.name.path())
+            .flex_none()
+            .size(size)
+            .text_color(self.color.unwrap_or(t.colors.text_muted))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_icon_loads() {
+        let a = IconAssets;
+        for i in IconName::ALL {
+            let bytes = a.load(i.path()).unwrap().expect("ikona postoji");
+            let s = std::str::from_utf8(&bytes).unwrap();
+            assert!(s.starts_with("<svg") && s.ends_with("</svg>"));
+        }
+        assert!(a.load("icons/nepostoji.svg").unwrap().is_none());
+    }
+
+    #[test]
+    fn paths_are_unique() {
+        let mut paths: Vec<_> = IconName::ALL.iter().map(|i| i.path()).collect();
+        paths.sort_unstable();
+        let n = paths.len();
+        paths.dedup();
+        assert_eq!(n, paths.len());
+    }
+}

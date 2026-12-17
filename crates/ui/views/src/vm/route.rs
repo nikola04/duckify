@@ -1,0 +1,93 @@
+//! Navigacija između ekrana sa istorijom (nazad / napred).
+
+use duckify_domain::{AlbumId, PlaylistId};
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Route {
+    #[default]
+    Home,
+    Saved,
+    Playlist(PlaylistId),
+    Album(AlbumId),
+    Search,
+    Settings,
+}
+
+/// Istorija ekrana kao u pregledaču.
+#[derive(Clone, Debug, Default)]
+pub struct History {
+    back: Vec<Route>,
+    forward: Vec<Route>,
+    current: Route,
+}
+
+impl History {
+    pub fn current(&self) -> &Route {
+        &self.current
+    }
+
+    /// Ide na novi ekran. Vraća `false` ako smo već tu.
+    pub fn push(&mut self, route: Route) -> bool {
+        if route == self.current {
+            return false;
+        }
+        let prev = std::mem::replace(&mut self.current, route);
+        self.back.push(prev);
+        self.forward.clear();
+        true
+    }
+
+    pub fn back(&mut self) -> bool {
+        match self.back.pop() {
+            Some(r) => {
+                let cur = std::mem::replace(&mut self.current, r);
+                self.forward.push(cur);
+                true
+            }
+            None => false,
+        }
+    }
+
+    pub fn forward(&mut self) -> bool {
+        match self.forward.pop() {
+            Some(r) => {
+                let cur = std::mem::replace(&mut self.current, r);
+                self.back.push(cur);
+                true
+            }
+            None => false,
+        }
+    }
+
+    pub fn can_back(&self) -> bool {
+        !self.back.is_empty()
+    }
+
+    pub fn can_forward(&self) -> bool {
+        !self.forward.is_empty()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn back_and_forward() {
+        let mut h = History::default();
+        assert!(h.push(Route::Saved));
+        assert!(!h.push(Route::Saved));
+        assert!(h.push(Route::Search));
+        assert!(h.back());
+        assert_eq!(h.current(), &Route::Saved);
+        assert!(h.can_forward());
+        assert!(h.forward());
+        assert_eq!(h.current(), &Route::Search);
+        h.back();
+        h.push(Route::Settings);
+        assert!(!h.can_forward(), "novi ekran briše 'napred'");
+        assert!(h.back() && h.back());
+        assert_eq!(h.current(), &Route::Home);
+        assert!(!h.back());
+    }
+}

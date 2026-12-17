@@ -10,3 +10,5 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+# GPUI iz Zed repoa (izdanje 0.3.0 objavljeno na crates.io), zaključano na tačnu verziju.
+gpui = "=0.3.0"

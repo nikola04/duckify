@@ -11,3 +11,5 @@ workspace = true
 
 [dependencies]
 duckify-theme.workspace = true
+gpui = "=0.3.0"
+anyhow.workspace = true

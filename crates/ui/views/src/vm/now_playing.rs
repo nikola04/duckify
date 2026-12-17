@@ -1,0 +1,124 @@
+//! Tanka donja traka: šta svira i kontrole.
+
+use duckify_app::{AppState, PlaybackStatus, RepeatMode};
+use duckify_components::format_duration;
+use duckify_domain::TrackId;
+use std::collections::HashSet;
+use std::time::Duration;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct NowPlayingVm {
+    pub track: Option<TrackId>,
+    pub title: String,
+    pub artist: String,
+    pub cover_seed: String,
+    pub playing: bool,
+    pub liked: bool,
+    pub shuffle: bool,
+    pub repeat: RepeatMode,
+    /// 0..=1
+    pub progress: f32,
+    pub position_text: String,
+    pub duration_text: String,
+    pub duration: Option<Duration>,
+    pub volume: f32,
+    pub error: Option<String>,
+}
+
+impl NowPlayingVm {
+    pub fn from_state(s: &AppState, liked: &HashSet<TrackId>) -> Self {
+        let p = &s.playback;
+        let meta = s.current_track();
+        let duration = p.duration.or(meta.map(|t| t.duration));
+        let progress = match duration {
+            Some(d) if !d.is_zero() => (p.position.as_secs_f32() / d.as_secs_f32()).clamp(0.0, 1.0),
+            _ => 0.0,
+        };
+        let (title, artist, cover_seed) = match (meta, &p.track) {
+            (Some(t), _) => (
+                t.name.clone(),
+                t.artist_names(),
+                t.album
+                    .as_ref()
+                    .map_or_else(|| t.id.to_string(), |a| a.id.to_string()),
+            ),
+            (None, Some(id)) => (id.to_string(), String::new(), id.to_string()),
+            (None, None) => (
+                "Ništa ne svira".into(),
+                String::new(),
+                String::from("duckify"),
+            ),
+        };
+        Self {
+            track: p.track.clone(),
+            liked: p.track.as_ref().is_some_and(|id| liked.contains(id)),
+            title,
+            artist,
+            cover_seed,
+            playing: p.is_playing(),
+            shuffle: p.shuffle,
+            repeat: p.repeat,
+            progress,
+            position_text: format_duration(p.position),
+            duration_text: duration.map_or_else(|| "–:––".into(), format_duration),
+            duration,
+            volume: p.volume.clamp(0.0, 1.0),
+            error: match &p.status {
+                PlaybackStatus::Error(e) => Some(e.clone()),
+                _ => None,
+            },
+        }
+    }
+
+    /// Pozicija za seek iz udela 0..=1 na liniji napretka.
+    pub fn seek_target(&self, fraction: f32) -> Option<Duration> {
+        self.duration.map(|d| d.mul_f32(fraction.clamp(0.0, 1.0)))
+    }
+
+    pub fn has_track(&self) -> bool {
+        self.track.is_some()
+    }
+
+    pub fn play_label(&self) -> &'static str {
+        if self.playing {
+            "Pauziraj"
+        } else {
+            "Pusti"
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use duckify_domain::testing::fake_track;
+
+    #[test]
+    fn idle_state() {
+        let vm = NowPlayingVm::from_state(&AppState::default(), &HashSet::new());
+        assert!(!vm.has_track());
+        assert!(!vm.playing);
+        assert_eq!(vm.progress, 0.0);
+        assert_eq!(vm.seek_target(0.5), None);
+    }
+
+    #[test]
+    fn playing_track_progress() {
+        let mut s = AppState::default();
+        let mut t = fake_track("t1", "Prva", "Izvođač", "al1");
+        t.duration = Duration::from_secs(200);
+        s.tracks.insert(t.id.clone(), t.clone());
+        s.playback.track = Some(t.id.clone());
+        s.playback.status = PlaybackStatus::Playing;
+        s.playback.position = Duration::from_secs(50);
+        let liked: HashSet<_> = [t.id.clone()].into();
+        let vm = NowPlayingVm::from_state(&s, &liked);
+        assert_eq!(vm.title, "Prva");
+        assert!(vm.liked && vm.playing);
+        assert!((vm.progress - 0.25).abs() < 1e-6);
+        assert_eq!(vm.position_text, "0:50");
+        assert_eq!(vm.duration_text, "3:20");
+        assert_eq!(vm.seek_target(0.5), Some(Duration::from_secs(100)));
+        assert_eq!(vm.play_label(), "Pauziraj");
+    }
+}

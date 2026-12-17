@@ -1,1 +1,152 @@
 //! Tema: boje, razmaci, radijusi, tipografija. Bez magičnih brojeva u komponentama.
+//!
+//! Jedna deljena tema sa dve platformske varijante:
+//! - **macOS**: SF sistemski font 13 px, mekši radijusi (7/10/14 px), semafor dugmad levo,
+//!   prozirna donja traka.
+//! - **Windows**: Segoe UI 14 px, oštriji radijusi (4/8 px), dugmad prozora desno, naslovna
+//!   traka sa nazad + ime + pretraga, obojena traka levo kod izabrane stavke, Mica pozadina
+//!   i zaobljen panel sadržaja.
+//!
+//! Paleta je plavo-ljubičasta (indigo akcenat `#5E5CE6` tamno, `#5856D6` svetlo).
+//!
+//! NE radi: crtanje, raspored, logiku aplikacije. Samo vrednosti.
+
+mod metrics;
+mod palette;
+
+pub use metrics::{Metrics, PlatformChrome};
+pub use palette::{cover_gradient, Palette};
+
+use gpui::{App, Global};
+
+/// Platforma za koju se bira varijanta izgleda.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Platform {
+    MacOs,
+    Windows,
+    Linux,
+}
+
+impl Platform {
+    /// Platforma na kojoj je program preveden.
+    pub const fn current() -> Self {
+        if cfg!(target_os = "macos") {
+            Self::MacOs
+        } else if cfg!(target_os = "windows") {
+            Self::Windows
+        } else {
+            Self::Linux
+        }
+    }
+
+    /// Oznaka modifikatora za prečice u tekstu ("⌘" ili "Ctrl+").
+    pub const fn shortcut_prefix(self) -> &'static str {
+        match self {
+            Self::MacOs => "⌘",
+            Self::Windows | Self::Linux => "Ctrl+",
+        }
+    }
+}
+
+/// Svetla ili tamna šema.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Appearance {
+    #[default]
+    Dark,
+    Light,
+}
+
+impl Appearance {
+    pub const fn toggled(self) -> Self {
+        match self {
+            Self::Dark => Self::Light,
+            Self::Light => Self::Dark,
+        }
+    }
+}
+
+/// Kompletna tema: boje + mere za jednu platformu i šemu.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Theme {
+    pub platform: Platform,
+    pub appearance: Appearance,
+    pub colors: Palette,
+    pub metrics: Metrics,
+}
+
+impl Theme {
+    pub fn new(platform: Platform, appearance: Appearance) -> Self {
+        Self {
+            platform,
+            appearance,
+            colors: Palette::new(platform, appearance),
+            metrics: Metrics::for_platform(platform),
+        }
+    }
+
+    /// Tema za trenutnu platformu.
+    pub fn for_current_platform(appearance: Appearance) -> Self {
+        Self::new(Platform::current(), appearance)
+    }
+
+    pub fn is_windows(&self) -> bool {
+        self.platform == Platform::Windows
+    }
+
+    /// Postavlja temu kao globalnu vrednost GPUI aplikacije.
+    pub fn install(self, cx: &mut App) {
+        cx.set_global(self);
+    }
+
+    /// Menja šemu (svetla/tamna) u globalnoj temi.
+    pub fn set_appearance(cx: &mut App, appearance: Appearance) {
+        let platform = cx.global::<Theme>().platform;
+        cx.set_global(Theme::new(platform, appearance));
+    }
+}
+
+impl Default for Theme {
+    fn default() -> Self {
+        Self::for_current_platform(Appearance::Dark)
+    }
+}
+
+impl Global for Theme {}
+
+/// Kratak pristup temi iz bilo kog konteksta: `cx.theme()`.
+pub trait ActiveTheme {
+    fn theme(&self) -> &Theme;
+}
+
+impl ActiveTheme for App {
+    fn theme(&self) -> &Theme {
+        self.global::<Theme>()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn platform_variants_differ() {
+        let mac = Theme::new(Platform::MacOs, Appearance::Dark);
+        let win = Theme::new(Platform::Windows, Appearance::Dark);
+        assert_ne!(mac.metrics.font_family, win.metrics.font_family);
+        assert!(win.metrics.radius_md < mac.metrics.radius_md);
+        assert_eq!(mac.metrics.chrome, PlatformChrome::MacTrafficLights);
+        assert_eq!(win.metrics.chrome, PlatformChrome::WindowsCaption);
+    }
+
+    #[test]
+    fn appearance_toggles() {
+        assert_eq!(Appearance::Dark.toggled(), Appearance::Light);
+        assert_eq!(Appearance::Light.toggled(), Appearance::Dark);
+    }
+
+    #[test]
+    fn shortcut_prefix() {
+        assert_eq!(Platform::MacOs.shortcut_prefix(), "⌘");
+        assert_eq!(Platform::Windows.shortcut_prefix(), "Ctrl+");
+    }
+}

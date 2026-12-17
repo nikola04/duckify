@@ -1,0 +1,179 @@
+//! Red u listi pesama: broj, omot, naslov + izvođač, album, srce, trajanje.
+
+use crate::{Cover, IconButton, IconName};
+use duckify_theme::ActiveTheme;
+use gpui::{div, prelude::*, App, ElementId, FontWeight, Pixels, SharedString, Window};
+use std::rc::Rc;
+
+/// Podaci za prikaz jednog reda (view model ih pravi iz domena).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TrackRowData {
+    /// Redni broj od 1.
+    pub number: usize,
+    /// Seme za omot (ID pesme ili albuma).
+    pub cover_seed: SharedString,
+    pub title: SharedString,
+    pub artist: SharedString,
+    pub album: SharedString,
+    pub duration: SharedString,
+    /// Ova pesma trenutno svira.
+    pub active: bool,
+    pub liked: bool,
+    pub playable: bool,
+}
+
+type RowHandler = Rc<dyn Fn(&mut Window, &mut App)>;
+
+#[derive(IntoElement)]
+pub struct TrackRow {
+    id: ElementId,
+    data: TrackRowData,
+    show_album: bool,
+    on_play: Option<RowHandler>,
+    on_like: Option<RowHandler>,
+}
+
+impl TrackRow {
+    pub fn new(id: impl Into<ElementId>, data: TrackRowData) -> Self {
+        Self {
+            id: id.into(),
+            data,
+            show_album: true,
+            on_play: None,
+            on_like: None,
+        }
+    }
+
+    pub fn show_album(mut self, show: bool) -> Self {
+        self.show_album = show;
+        self
+    }
+
+    /// Dupli klik na red ili klik na naslov.
+    pub fn on_play(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.on_play = Some(Rc::new(f));
+        self
+    }
+
+    pub fn on_like(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.on_like = Some(Rc::new(f));
+        self
+    }
+}
+
+/// Širine kolona; zaglavlje liste koristi iste vrednosti.
+pub mod columns {
+    use gpui::{px, Pixels};
+    pub const NUMBER: Pixels = px(28.);
+    pub const LIKE: Pixels = px(28.);
+    pub const DURATION: Pixels = px(52.);
+    /// Udeo naslova naspram albuma (3 : 2).
+    pub const TITLE_GROW: f32 = 3.;
+    pub const ALBUM_GROW: f32 = 2.;
+}
+
+impl RenderOnce for TrackRow {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = cx.theme();
+        let (c, m) = (t.colors, t.metrics.clone());
+        let d = self.data;
+        let title_color = if d.active { c.accent_text } else { c.text };
+        let muted = if d.playable {
+            c.text_muted
+        } else {
+            c.text_muted.opacity(0.5)
+        };
+        let hover = c.hover;
+        let number: SharedString = if d.active {
+            "♪".into()
+        } else {
+            d.number.to_string().into()
+        };
+
+        let mut row = div()
+            .id(self.id)
+            .flex()
+            .items_center()
+            .gap(m.space_3)
+            .h(m.row_height)
+            .px(m.space_3)
+            .rounded(m.radius_md)
+            .text_size(m.text_base)
+            .text_color(muted)
+            .hover(move |s| s.bg(hover))
+            .when(d.active, |r| r.bg(c.selected))
+            .child(
+                div()
+                    .w(columns::NUMBER)
+                    .flex_none()
+                    .flex()
+                    .justify_end()
+                    .text_color(if d.active { c.accent_text } else { muted })
+                    .child(number),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_grow(columns::TITLE_GROW)
+                    .flex_basis(Pixels::ZERO)
+                    .min_w(Pixels::ZERO)
+                    .items_center()
+                    .gap(m.space_4 - m.space_1)
+                    .child(Cover::new(d.cover_seed, m.row_cover))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .min_w(Pixels::ZERO)
+                            .child(
+                                div()
+                                    .truncate()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(if d.playable { title_color } else { muted })
+                                    .child(d.title),
+                            )
+                            .child(div().truncate().text_size(m.text_small).child(d.artist)),
+                    ),
+            );
+        if self.show_album {
+            row = row.child(
+                div()
+                    .flex_grow(columns::ALBUM_GROW)
+                    .flex_basis(Pixels::ZERO)
+                    .min_w(Pixels::ZERO)
+                    .truncate()
+                    .child(d.album),
+            );
+        }
+        let mut like = IconButton::new(
+            "like",
+            if d.liked {
+                IconName::HeartFilled
+            } else {
+                IconName::Heart
+            },
+        )
+        .size(columns::LIKE)
+        .icon_size(m.icon_sm)
+        .pressed(d.liked);
+        if let Some(f) = self.on_like {
+            like = like.on_click(move |w, cx| f(w, cx));
+        }
+        row = row.child(div().flex_none().child(like)).child(
+            div()
+                .w(columns::DURATION)
+                .flex_none()
+                .flex()
+                .justify_end()
+                .child(d.duration),
+        );
+        if let Some(f) = self.on_play {
+            row = row.on_click(move |e, w, cx| {
+                if e.click_count() >= 2 {
+                    f(w, cx)
+                }
+            });
+        }
+        row
+    }
+}

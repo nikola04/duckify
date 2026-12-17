@@ -14,3 +14,10 @@ duckify-app.workspace = true
 duckify-domain.workspace = true
 duckify-components.workspace = true
 duckify-theme.workspace = true
+gpui = "=0.3.0"
+gpui_platform = { version = "=0.3.0", features = ["font-kit"] }
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+duckify-domain = { workspace = true, features = ["fakes"] }

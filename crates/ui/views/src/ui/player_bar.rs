@@ -1,0 +1,226 @@
+//! Tanka donja traka (52 px, jedan red, prozirna). Kontrole su u sredini, levo i desno
+//! su jednako široki, a napredak ima ograničenu širinu.
+
+use crate::shell_vm::ShellVm;
+use crate::vm::NowPlayingVm;
+use duckify_app::{AppHandle, RepeatMode};
+use duckify_components::{Cover, Icon, IconButton, IconName, ThinSlider};
+use duckify_theme::Theme;
+use gpui::{div, point, prelude::*, px, BoxShadow, Entity, FontWeight, Pixels};
+
+pub fn render(
+    vm: &NowPlayingVm,
+    shell: &Entity<ShellVm>,
+    app: &AppHandle,
+    t: &Theme,
+    queue_open: bool,
+) -> impl IntoElement {
+    let (c, m) = (t.colors, t.metrics.clone());
+
+    // --- levo: omot, naslov, srce ---
+    let like_id = vm.track.clone();
+    let left = div()
+        .flex()
+        .flex_1()
+        .flex_basis(Pixels::ZERO)
+        .min_w(Pixels::ZERO)
+        .items_center()
+        .gap(m.space_3 + m.space_1)
+        .child(Cover::new(vm.cover_seed.clone(), m.bar_cover).radius(m.radius_sm + px(1.)))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .min_w(Pixels::ZERO)
+                .line_height(px(15.))
+                .child(
+                    div()
+                        .truncate()
+                        .text_size(m.text_small)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(c.text)
+                        .child(vm.title.clone()),
+                )
+                .child(
+                    div()
+                        .truncate()
+                        .text_size(m.text_xs)
+                        .text_color(c.text_muted)
+                        .child(vm.artist.clone()),
+                ),
+        )
+        .when_some(like_id, |d, id| {
+            let shell = shell.clone();
+            d.child(
+                IconButton::new(
+                    "bar-like",
+                    if vm.liked {
+                        IconName::HeartFilled
+                    } else {
+                        IconName::Heart
+                    },
+                )
+                .size(m.bar_button - px(2.))
+                .icon_size(m.bar_icon)
+                .pressed(vm.liked)
+                .on_click(move |_, cx| shell.update(cx, |s, cx| s.toggle_like(id.clone(), cx))),
+            )
+        });
+
+    // --- sredina: kontrole + napredak ---
+    let a = app.clone();
+    let shuffle = IconButton::new("bar-shuffle", IconName::Shuffle)
+        .size(m.bar_button)
+        .icon_size(m.bar_icon)
+        .pressed(vm.shuffle)
+        .on_click(move |_, _| a.toggle_shuffle());
+    let a = app.clone();
+    let prev = IconButton::new("bar-prev", IconName::Previous)
+        .size(m.bar_button)
+        .icon_size(m.icon_sm)
+        .color(c.text)
+        .on_click(move |_, _| a.previous());
+    let a = app.clone();
+    let play = IconButton::new(
+        "bar-play",
+        if vm.playing {
+            IconName::Pause
+        } else {
+            IconName::Play
+        },
+    )
+    .size(m.bar_play_button)
+    .icon_size(m.bar_play_icon)
+    .color(c.text)
+    .on_click(move |_, _| a.toggle_pause());
+    let a = app.clone();
+    let next = IconButton::new("bar-next", IconName::Next)
+        .size(m.bar_button)
+        .icon_size(m.icon_sm)
+        .color(c.text)
+        .on_click(move |_, _| a.next());
+    let a = app.clone();
+    let repeat = IconButton::new(
+        "bar-repeat",
+        if vm.repeat == RepeatMode::One {
+            IconName::RepeatOne
+        } else {
+            IconName::Repeat
+        },
+    )
+    .size(m.bar_button)
+    .icon_size(m.bar_icon)
+    .pressed(vm.repeat != RepeatMode::Off)
+    .on_click(move |_, _| a.cycle_repeat());
+
+    let a = app.clone();
+    let seek_vm = vm.clone();
+    let progress = ThinSlider::new("bar-progress", vm.progress).on_change(move |f, _, _| {
+        if let Some(pos) = seek_vm.seek_target(f) {
+            a.seek(pos);
+        }
+    });
+    let time = |s: String| {
+        div()
+            .flex_none()
+            .min_w(px(30.))
+            .text_size(m.text_xs)
+            .text_color(c.text_muted)
+            .child(s)
+    };
+    let center = div()
+        .flex()
+        .flex_grow(2.)
+        .flex_basis(Pixels::ZERO)
+        .min_w(Pixels::ZERO)
+        .max_w(m.bar_center_max_width)
+        .items_center()
+        .gap(m.space_1)
+        .child(shuffle)
+        .child(prev)
+        .child(play)
+        .child(next)
+        .child(repeat)
+        .child(
+            div()
+                .flex()
+                .flex_1()
+                .min_w(Pixels::ZERO)
+                .items_center()
+                .gap(m.space_3)
+                .ml(m.space_4 - m.space_1)
+                .child(time(vm.position_text.clone()).flex().justify_end())
+                .child(progress)
+                .child(time(vm.duration_text.clone())),
+        );
+
+    // --- desno: jačina (+ red na Windows-u) ---
+    let a = app.clone();
+    let s2 = shell.clone();
+    let right = div()
+        .flex()
+        .flex_1()
+        .flex_basis(Pixels::ZERO)
+        .min_w(Pixels::ZERO)
+        .items_center()
+        .justify_end()
+        .gap(m.space_2)
+        .when(t.is_windows(), |d| {
+            let s3 = shell.clone();
+            d.child(
+                IconButton::new("bar-queue", IconName::Queue)
+                    .size(m.bar_button)
+                    .icon_size(m.bar_icon)
+                    .pressed(queue_open)
+                    .on_click(move |_, cx| s3.update(cx, |s, cx| s.toggle_queue(cx))),
+            )
+        })
+        .child(
+            div()
+                .id("bar-mute")
+                .cursor_pointer()
+                .on_click(move |_, _, cx| s2.update(cx, |s, cx| s.toggle_mute(cx)))
+                .child(
+                    Icon::new(if vm.volume <= 0.0 {
+                        IconName::VolumeMute
+                    } else {
+                        IconName::Volume
+                    })
+                    .size(m.icon_sm),
+                ),
+        )
+        .child(
+            ThinSlider::new("bar-volume", vm.volume)
+                .width(m.bar_volume_width)
+                .on_change(move |v, _, _| a.set_volume(v)),
+        );
+
+    div()
+        .id("player-bar")
+        .absolute()
+        .left(m.bar_margin_x)
+        .right(m.bar_margin_x)
+        .bottom(m.bar_margin_bottom)
+        .h(m.bar_height)
+        .flex()
+        .items_center()
+        .gap(m.space_4)
+        .pl(m.space_3)
+        .pr(m.space_4 - m.space_1)
+        .rounded(m.radius_bar)
+        .bg(c.bar)
+        .border(px(0.5))
+        .border_color(c.bar_border)
+        .shadow(vec![BoxShadow {
+            color: c.bar_shadow,
+            offset: point(px(0.), px(4.)),
+            blur_radius: px(16.),
+            spread_radius: px(0.),
+            inset: false,
+        }])
+        // Klikovi kroz traku ne idu na sadržaj ispod nje.
+        .occlude()
+        .child(left)
+        .child(center)
+        .child(right)
+}
