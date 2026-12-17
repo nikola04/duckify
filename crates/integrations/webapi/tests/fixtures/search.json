@@ -1,0 +1,121 @@
+{
+  "tracks": {
+    "href": "https://api.spotify.com/v1/search?offset=0&limit=2&query=daft%20punk&type=track",
+    "items": [
+      {
+        "album": {
+          "album_type": "album",
+          "artists": [{"external_urls": {"spotify": "https://open.spotify.com/artist/4tZwfgrHOc3mvqYlEYSvVi"}, "href": "https://api.spotify.com/v1/artists/4tZwfgrHOc3mvqYlEYSvVi", "id": "4tZwfgrHOc3mvqYlEYSvVi", "name": "Daft Punk", "type": "artist", "uri": "spotify:artist:4tZwfgrHOc3mvqYlEYSvVi"}],
+          "href": "https://api.spotify.com/v1/albums/2noRn2Aes5aoNVsU6iWThc",
+          "id": "2noRn2Aes5aoNVsU6iWThc",
+          "images": [
+            {"height": 640, "url": "https://i.scdn.co/image/ab67616d0000b273b33d46dfa2635a47eebf63b2", "width": 640},
+            {"height": 300, "url": "https://i.scdn.co/image/ab67616d00001e02b33d46dfa2635a47eebf63b2", "width": 300},
+            {"height": 64, "url": "https://i.scdn.co/image/ab67616d00004851b33d46dfa2635a47eebf63b2", "width": 64}
+          ],
+          "is_playable": true,
+          "name": "Discovery",
+          "release_date": "2001-03-12",
+          "release_date_precision": "day",
+          "total_tracks": 14,
+          "type": "album",
+          "uri": "spotify:album:2noRn2Aes5aoNVsU6iWThc"
+        },
+        "artists": [{"href": "https://api.spotify.com/v1/artists/4tZwfgrHOc3mvqYlEYSvVi", "id": "4tZwfgrHOc3mvqYlEYSvVi", "name": "Daft Punk", "type": "artist", "uri": "spotify:artist:4tZwfgrHOc3mvqYlEYSvVi"}],
+        "disc_number": 1,
+        "duration_ms": 320357,
+        "explicit": false,
+        "external_ids": {"isrc": "GBDUW0000053"},
+        "href": "https://api.spotify.com/v1/tracks/0DiWol3AO6WpXZgp0goxAV",
+        "id": "0DiWol3AO6WpXZgp0goxAV",
+        "is_local": false,
+        "is_playable": true,
+        "name": "One More Time",
+        "track_number": 1,
+        "type": "track",
+        "uri": "spotify:track:0DiWol3AO6WpXZgp0goxAV"
+      },
+      {
+        "album": {
+          "album_type": "single",
+          "artists": [{"id": "4tZwfgrHOc3mvqYlEYSvVi", "name": "Daft Punk", "type": "artist"}],
+          "id": "5lJqux7orBlA1QzyiBGti1",
+          "images": [],
+          "name": "Get Lucky (Radio Edit)",
+          "release_date": "2013",
+          "release_date_precision": "year",
+          "total_tracks": 1,
+          "type": "album"
+        },
+        "artists": [
+          {"id": "4tZwfgrHOc3mvqYlEYSvVi", "name": "Daft Punk", "type": "artist"},
+          {"id": "2RdwBSPQiwcmiDo9kixcl8", "name": "Pharrell Williams", "type": "artist"}
+        ],
+        "disc_number": 1,
+        "duration_ms": 248413,
+        "explicit": false,
+        "id": "69kOkLUCkxIZYexIgSG8rq",
+        "is_local": false,
+        "is_playable": false,
+        "restrictions": {"reason": "market"},
+        "name": "Get Lucky (Radio Edit)",
+        "track_number": 1,
+        "type": "track",
+        "uri": "spotify:track:69kOkLUCkxIZYexIgSG8rq"
+      }
+    ],
+    "limit": 2,
+    "next": "https://api.spotify.com/v1/search?offset=2&limit=2&query=daft%20punk&type=track",
+    "offset": 0,
+    "previous": null,
+    "total": 800
+  },
+  "albums": {
+    "items": [
+      {
+        "album_type": "compilation",
+        "artists": [{"id": "4tZwfgrHOc3mvqYlEYSvVi", "name": "Daft Punk", "type": "artist"}],
+        "id": "1A2GTWGtFfWp7KSQTwWOyo",
+        "images": [{"height": 640, "url": "https://i.scdn.co/image/alive", "width": 640}],
+        "name": "Alive 2007",
+        "release_date": "2007-11-19",
+        "release_date_precision": "day",
+        "total_tracks": 12,
+        "type": "album"
+      }
+    ],
+    "limit": 2, "offset": 0, "total": 120
+  },
+  "artists": {
+    "items": [
+      {
+        "external_urls": {"spotify": "https://open.spotify.com/artist/4tZwfgrHOc3mvqYlEYSvVi"},
+        "genres": ["electro", "filter house", "french house"],
+        "id": "4tZwfgrHOc3mvqYlEYSvVi",
+        "images": [{"height": 640, "url": "https://i.scdn.co/image/dp640", "width": 640}],
+        "name": "Daft Punk",
+        "type": "artist",
+        "uri": "spotify:artist:4tZwfgrHOc3mvqYlEYSvVi"
+      }
+    ],
+    "limit": 2, "offset": 0, "total": 50
+  },
+  "playlists": {
+    "items": [
+      null,
+      {
+        "collaborative": false,
+        "description": "The best of Daft Punk",
+        "id": "37i9dQZF1DZ06evO1IPOOk",
+        "images": null,
+        "name": "This Is Daft Punk",
+        "owner": {"display_name": "Spotify", "id": "spotify", "type": "user"},
+        "public": true,
+        "snapshot_id": "ZzAAAAAAAA==",
+        "items": {"href": "https://api.spotify.com/v1/playlists/37i9dQZF1DZ06evO1IPOOk/items", "total": 54},
+        "type": "playlist"
+      }
+    ],
+    "limit": 2, "offset": 0, "total": 900
+  }
+}

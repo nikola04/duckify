@@ -1,0 +1,10 @@
+{
+  "external_urls": {"spotify": "https://open.spotify.com/artist/4tZwfgrHOc3mvqYlEYSvVi"},
+  "genres": ["french house"],
+  "href": "https://api.spotify.com/v1/artists/4tZwfgrHOc3mvqYlEYSvVi",
+  "id": "4tZwfgrHOc3mvqYlEYSvVi",
+  "images": [{"url": "https://i.scdn.co/image/dp640", "height": 640, "width": 640}],
+  "name": "Daft Punk",
+  "type": "artist",
+  "uri": "spotify:artist:4tZwfgrHOc3mvqYlEYSvVi"
+}

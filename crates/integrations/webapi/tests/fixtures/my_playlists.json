@@ -1,0 +1,29 @@
+{
+  "href": "https://api.spotify.com/v1/me/playlists?offset=0&limit=50",
+  "items": [
+    {
+      "collaborative": true,
+      "description": "",
+      "id": "3cEYpjA9oz9GiPac4AsH4n",
+      "images": [{"url": "https://mosaic.scdn.co/640/abc", "height": 640, "width": 640}],
+      "name": "Vožnja",
+      "owner": {"display_name": "Nikola", "id": "nikola", "type": "user"},
+      "public": false,
+      "snapshot_id": "MTYsMDAwMDAwMDA=",
+      "items": {"href": "https://api.spotify.com/v1/playlists/3cEYpjA9oz9GiPac4AsH4n/items", "total": 42},
+      "type": "playlist"
+    },
+    {
+      "collaborative": false,
+      "description": "Stara plejlista u starom formatu",
+      "id": "1oldFormatPlaylist00000",
+      "images": [],
+      "name": "Legacy",
+      "owner": {"display_name": null, "id": "nikola"},
+      "snapshot_id": "AAA=",
+      "tracks": {"href": "https://api.spotify.com/v1/playlists/1oldFormatPlaylist00000/tracks", "total": 7},
+      "type": "playlist"
+    }
+  ],
+  "limit": 50, "next": null, "offset": 0, "previous": null, "total": 2
+}

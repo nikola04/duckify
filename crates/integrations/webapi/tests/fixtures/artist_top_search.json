@@ -1,0 +1,9 @@
+{
+  "tracks": {
+    "items": [
+      {"artists": [{"id": "4tZwfgrHOc3mvqYlEYSvVi", "name": "Daft Punk"}], "duration_ms": 320357, "id": "0DiWol3AO6WpXZgp0goxAV", "name": "One More Time", "type": "track", "disc_number": 1, "track_number": 1},
+      {"artists": [{"id": "0aaaaaaaaaaaaaaaaaaaaa", "name": "Daft Punk Tribute Band"}], "duration_ms": 200000, "id": "1bbbbbbbbbbbbbbbbbbbbb", "name": "Around the World (Cover)", "type": "track", "disc_number": 1, "track_number": 3}
+    ],
+    "limit": 10, "offset": 0, "total": 2
+  }
+}

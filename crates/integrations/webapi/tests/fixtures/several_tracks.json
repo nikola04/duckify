@@ -1,0 +1,12 @@
+{
+  "tracks": [
+    {
+      "album": {"album_type": "album", "id": "2noRn2Aes5aoNVsU6iWThc", "name": "Discovery", "images": [], "artists": []},
+      "artists": [{"id": "4tZwfgrHOc3mvqYlEYSvVi", "name": "Daft Punk"}],
+      "disc_number": 1, "duration_ms": 320357, "explicit": false,
+      "id": "0DiWol3AO6WpXZgp0goxAV", "is_local": false, "is_playable": true,
+      "name": "One More Time", "track_number": 1, "type": "track"
+    },
+    null
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "href": "https://api.spotify.com/v1/me/tracks?offset=0&limit=1",
+  "items": [
+    {
+      "added_at": "2026-12-01T19:00:00Z",
+      "track": {
+        "album": {"id": "4m2880jivSbbyEGAKfITCa", "name": "Random Access Memories", "images": []},
+        "artists": [{"id": "4tZwfgrHOc3mvqYlEYSvVi", "name": "Daft Punk"}],
+        "disc_number": 1, "duration_ms": 369626, "explicit": false,
+        "id": "2Foc5Q5nqNiosCNqttzHof", "is_local": false, "is_playable": true,
+        "name": "Get Lucky", "track_number": 8, "type": "track"
+      }
+    }
+  ],
+  "limit": 1, "offset": 0, "total": 321
+}

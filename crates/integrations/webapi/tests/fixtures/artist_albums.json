@@ -1,0 +1,7 @@
+{
+  "items": [
+    {"album_type": "album", "album_group": "album", "artists": [{"id": "4tZwfgrHOc3mvqYlEYSvVi", "name": "Daft Punk"}], "id": "4m2880jivSbbyEGAKfITCa", "images": [], "name": "Random Access Memories", "release_date": "2013-05-17", "total_tracks": 13, "type": "album"},
+    {"album_type": "single", "album_group": "single", "artists": [{"id": "4tZwfgrHOc3mvqYlEYSvVi", "name": "Daft Punk"}], "id": "5lJqux7orBlA1QzyiBGti1", "images": [], "name": "Get Lucky", "release_date": "2013-04", "total_tracks": 1, "type": "album"}
+  ],
+  "limit": 2, "offset": 0, "total": 30
+}

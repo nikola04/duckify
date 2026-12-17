@@ -1,0 +1,19 @@
+{
+  "href": "https://api.spotify.com/v1/albums/2noRn2Aes5aoNVsU6iWThc/tracks?offset=0&limit=2",
+  "items": [
+    {
+      "artists": [{"id": "4tZwfgrHOc3mvqYlEYSvVi", "name": "Daft Punk", "type": "artist"}],
+      "disc_number": 1, "duration_ms": 320357, "explicit": false,
+      "id": "0DiWol3AO6WpXZgp0goxAV", "is_local": false, "is_playable": true,
+      "name": "One More Time", "track_number": 1, "type": "track", "uri": "spotify:track:0DiWol3AO6WpXZgp0goxAV"
+    },
+    {
+      "artists": [{"id": "4tZwfgrHOc3mvqYlEYSvVi", "name": "Daft Punk", "type": "artist"}],
+      "disc_number": 1, "duration_ms": 212546, "explicit": false,
+      "id": "2VEZx7NWsZ1D0eJ4uv5Fym", "is_local": false, "is_playable": true,
+      "name": "Aerodynamic", "track_number": 2, "type": "track", "uri": "spotify:track:2VEZx7NWsZ1D0eJ4uv5Fym"
+    }
+  ],
+  "limit": 2, "next": "https://api.spotify.com/v1/albums/2noRn2Aes5aoNVsU6iWThc/tracks?offset=2&limit=2",
+  "offset": 0, "previous": null, "total": 14
+}

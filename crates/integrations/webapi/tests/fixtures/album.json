@@ -1,0 +1,22 @@
+{
+  "album_type": "album",
+  "total_tracks": 14,
+  "available_markets": ["RS", "US"],
+  "external_urls": {"spotify": "https://open.spotify.com/album/2noRn2Aes5aoNVsU6iWThc"},
+  "id": "2noRn2Aes5aoNVsU6iWThc",
+  "images": [
+    {"url": "https://i.scdn.co/image/disc640", "height": 640, "width": 640},
+    {"url": "https://i.scdn.co/image/disc300", "height": 300, "width": 300}
+  ],
+  "name": "Discovery",
+  "release_date": "2001-03-12",
+  "release_date_precision": "day",
+  "type": "album",
+  "uri": "spotify:album:2noRn2Aes5aoNVsU6iWThc",
+  "artists": [{"id": "4tZwfgrHOc3mvqYlEYSvVi", "name": "Daft Punk", "type": "artist"}],
+  "tracks": {"items": [], "limit": 50, "offset": 0, "total": 14},
+  "copyrights": [{"text": "(P) 2001 Daft Life Ltd.", "type": "P"}],
+  "external_ids": {"upc": "724384960650"},
+  "genres": [],
+  "label": "Parlophone (France)"
+}

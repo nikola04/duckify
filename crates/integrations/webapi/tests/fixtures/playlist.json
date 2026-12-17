@@ -1,0 +1,13 @@
+{
+  "collaborative": true,
+  "description": "Za put",
+  "followers": {"href": null, "total": 0},
+  "id": "3cEYpjA9oz9GiPac4AsH4n",
+  "images": [{"url": "https://mosaic.scdn.co/640/abc", "height": 640, "width": 640}],
+  "name": "Vožnja",
+  "owner": {"display_name": "Nikola", "id": "nikola", "type": "user"},
+  "public": false,
+  "snapshot_id": "MTYsMDAwMDAwMDA=",
+  "items": {"href": "https://api.spotify.com/v1/playlists/3cEYpjA9oz9GiPac4AsH4n/items", "items": [], "limit": 100, "offset": 0, "total": 42},
+  "type": "playlist"
+}

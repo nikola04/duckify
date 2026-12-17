@@ -1,0 +1,49 @@
+{
+  "href": "https://api.spotify.com/v1/playlists/3cEYpjA9oz9GiPac4AsH4n/items?offset=0&limit=5",
+  "items": [
+    {
+      "added_at": "2026-03-01T10:00:00Z",
+      "added_by": {"id": "nikola", "type": "user"},
+      "is_local": false,
+      "item": {
+        "album": {"album_type": "album", "id": "2noRn2Aes5aoNVsU6iWThc", "name": "Discovery", "images": [{"url": "https://i.scdn.co/image/disc64", "height": 64, "width": 64}]},
+        "artists": [{"id": "4tZwfgrHOc3mvqYlEYSvVi", "name": "Daft Punk"}],
+        "disc_number": 1, "duration_ms": 320357, "explicit": false,
+        "id": "0DiWol3AO6WpXZgp0goxAV", "is_local": false, "is_playable": true,
+        "name": "One More Time", "track_number": 1, "type": "track", "uri": "spotify:track:0DiWol3AO6WpXZgp0goxAV"
+      },
+      "track": {
+        "artists": [], "duration_ms": 1, "id": "0DiWol3AO6WpXZgp0goxAV", "name": "STARO POLJE (ne sme da se koristi kad postoji item)", "type": "track"
+      }
+    },
+    {
+      "added_at": "2019-01-01T10:00:00Z",
+      "is_local": false,
+      "track": {
+        "artists": [{"id": "1vCWHaC5f2uS3yhpwWbIA6", "name": "Avicii"}],
+        "disc_number": 1, "duration_ms": 247426, "explicit": false,
+        "id": "0nrRP2bk19rLc0orkWPQk2", "is_local": false,
+        "name": "Wake Me Up", "track_number": 1, "type": "track", "uri": "spotify:track:0nrRP2bk19rLc0orkWPQk2"
+      }
+    },
+    {
+      "added_at": "2020-05-05T10:00:00Z",
+      "is_local": true,
+      "item": {
+        "album": {"id": null, "name": "Kućni snimci", "images": []},
+        "artists": [{"id": null, "name": "Bend iz garaže"}],
+        "disc_number": 0, "duration_ms": 180000, "explicit": false,
+        "id": null, "is_local": true,
+        "name": "Demo 1", "track_number": 0, "type": "track", "uri": "spotify:local:Bend+iz+gara%C5%BEe:Ku%C4%87ni+snimci:Demo+1:180"
+      }
+    },
+    {"added_at": null, "is_local": false, "item": null},
+    {
+      "added_at": "2021-01-01T10:00:00Z",
+      "is_local": false,
+      "item": {"id": "512ojhOuo1ktJprKbVcKyQ", "name": "Neka epizoda podkasta", "duration_ms": 3600000, "type": "episode"}
+    }
+  ],
+  "limit": 5, "next": "https://api.spotify.com/v1/playlists/3cEYpjA9oz9GiPac4AsH4n/items?offset=5&limit=5",
+  "offset": 0, "previous": null, "total": 42
+}

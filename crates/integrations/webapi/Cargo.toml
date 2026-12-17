@@ -11,5 +11,12 @@ workspace = true
 
 [dependencies]
 duckify-domain.workspace = true
-thiserror.workspace = true
 tracing.workspace = true
+serde.workspace = true
+tokio = { workspace = true, features = ["time", "sync"] }
+serde_json = "1.0"
+url = "2.5"
+reqwest = "0.13"
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt", "macros", "time", "test-util"] }
