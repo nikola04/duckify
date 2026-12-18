@@ -8,26 +8,26 @@ use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, BufReader};
 
 const HELP: &str = "\
-Commands:
+Komande:
   login | logout
-  playlists                 list playlists
-  open <n|id>               open a playlist (number from `playlists`)
-  saved                     liked songs
-  list                      show the open list
-  play [n]                  play the open list from track <n> (default 1)
-  search <query>            search; `play s<n>` plays a result
-  pause | resume | p        pause / resume / toggle
+  playlists                 lista plejlista
+  open <broj|id>            otvori plejlistu (broj iz `playlists`)
+  saved                     omiljene pesme
+  list                      prikaži otvorenu listu
+  play [broj]               pusti otvorenu listu od pesme <broj> (podrazumevano 1)
+  search <upit>             pretraga; `play s<broj>` pušta rezultat
+  pause | resume | p        pauza / nastavak / prekidač
   next | prev | stop
-  seek <seconds>            e.g. seek 30
+  seek <sekunde>            npr. seek 30
   vol <0-100>
   shuffle on|off
   repeat off|all|one
-  queue                     playback queue
+  queue                     red za puštanje
   status
   help | quit";
 
 pub async fn run(app: AppHandle) -> anyhow::Result<()> {
-    println!("Duckify (terminal). Type `help` for commands.");
+    println!("Duckify (terminal). Upiši `help` za komande.");
     app.login();
     let printer = tokio::spawn(print_changes(app.clone()));
     let mut lines = BufReader::new(tokio::io::stdin()).lines();
@@ -60,7 +60,7 @@ fn command(app: &AppHandle, line: &str) -> Result<(), String> {
             Loadable::Loaded(list) => {
                 for (i, p) in list.iter().enumerate() {
                     println!(
-                        "{:>3}. {} ({} tracks)  [{}]",
+                        "{:>3}. {} ({} pesama)  [{}]",
                         i + 1,
                         p.name,
                         p.total_tracks,
@@ -68,10 +68,10 @@ fn command(app: &AppHandle, line: &str) -> Result<(), String> {
                     );
                 }
             }
-            Loadable::Loading => println!("Loading..."),
-            Loadable::Failed(e) => println!("Error: {e}"),
+            Loadable::Loading => println!("Učitavam..."),
+            Loadable::Failed(e) => println!("Greška: {e}"),
             Loadable::NotLoaded => {
-                println!("Loading playlists...");
+                println!("Učitavam plejliste...");
                 app.load_playlists();
             }
         },
@@ -80,9 +80,9 @@ fn command(app: &AppHandle, line: &str) -> Result<(), String> {
                 (Ok(n), Some(list)) => list
                     .get(n.wrapping_sub(1))
                     .map(|p| p.id.clone())
-                    .ok_or("no such playlist")?,
+                    .ok_or("nema te plejliste")?,
                 _ if !rest.is_empty() => rest.into(),
-                _ => return Err("open <n|id>".into()),
+                _ => return Err("open <broj|id>".into()),
             };
             app.open_playlist(id);
         }
@@ -90,7 +90,7 @@ fn command(app: &AppHandle, line: &str) -> Result<(), String> {
         "list" | "ls" => print_list(&state),
         "play" => {
             if let Some(n) = rest.strip_prefix('s') {
-                let n: usize = n.parse().map_err(|_| "play s<n>")?;
+                let n: usize = n.parse().map_err(|_| "play s<broj>")?;
                 let tracks = state
                     .search
                     .results
@@ -98,7 +98,7 @@ fn command(app: &AppHandle, line: &str) -> Result<(), String> {
                     .map(|r| r.tracks.items.clone())
                     .unwrap_or_default();
                 if n == 0 || n > tracks.len() {
-                    return Err("no such result".into());
+                    return Err("nema tog rezultata".into());
                 }
                 app.play(&tracks, n - 1, PlayContext::None);
             } else {
@@ -106,14 +106,14 @@ fn command(app: &AppHandle, line: &str) -> Result<(), String> {
                     .library
                     .open
                     .as_ref()
-                    .ok_or("open a list first (open / saved)")?;
+                    .ok_or("prvo otvori listu (open / saved)")?;
                 let n: usize = if rest.is_empty() {
                     1
                 } else {
-                    rest.parse().map_err(|_| "play [n]")?
+                    rest.parse().map_err(|_| "play [broj]")?
                 };
                 if n == 0 || n > list.tracks.len() {
-                    return Err("no such track".into());
+                    return Err("nema te pesme".into());
                 }
                 let ctx = match &list.source {
                     ListSource::Playlist(id) => PlayContext::Playlist(id.clone()),
@@ -131,7 +131,7 @@ fn command(app: &AppHandle, line: &str) -> Result<(), String> {
         "prev" | "previous" => app.previous(),
         "stop" => app.stop(),
         "seek" => {
-            let s: f64 = rest.parse().map_err(|_| "seek <seconds>")?;
+            let s: f64 = rest.parse().map_err(|_| "seek <sekunde>")?;
             app.seek(Duration::from_secs_f64(s.max(0.0)));
         }
         "vol" | "volume" => {
@@ -153,7 +153,7 @@ fn command(app: &AppHandle, line: &str) -> Result<(), String> {
         },
         "queue" => print_queue(&state),
         "status" => print_status(&state),
-        other => return Err(format!("unknown command `{other}` (help)")),
+        other => return Err(format!("nepoznata komanda `{other}` (help)")),
     }
     Ok(())
 }
@@ -175,10 +175,10 @@ fn print_status(state: &AppState) {
     let what = pb
         .track
         .as_ref()
-        .map_or_else(|| "nothing".to_string(), |t| name(state, t));
+        .map_or_else(|| "ništa".to_string(), |t| name(state, t));
     let dur = pb.duration.map_or_else(|| "?".into(), fmt_time);
     println!(
-        "{:?}: {what}  {}/{dur}  volume {:.0}%  shuffle {}  repeat {:?}",
+        "{:?}: {what}  {}/{dur}  jačina {:.0}%  shuffle {}  repeat {:?}",
         pb.status,
         fmt_time(pb.position),
         pb.volume * 100.0,
@@ -189,12 +189,12 @@ fn print_status(state: &AppState) {
 
 fn print_list(state: &AppState) {
     let Some(list) = &state.library.open else {
-        println!("No list is open.");
+        println!("Nijedna lista nije otvorena.");
         return;
     };
     println!(
         "{} ({}/{})",
-        list.title.as_deref().unwrap_or("List"),
+        list.title.as_deref().unwrap_or("Lista"),
         list.tracks.len(),
         list.total
     );
@@ -208,14 +208,14 @@ fn print_list(state: &AppState) {
         );
     }
     if let Some(e) = &list.error {
-        println!("Error: {e}");
+        println!("Greška: {e}");
     }
 }
 
 fn print_queue(state: &AppState) {
     let q = &state.queue;
     if let Some(c) = &q.current {
-        println!("Now: {}", name(state, c));
+        println!("Sada: {}", name(state, c));
     }
     for (i, id) in q.up_next.iter().enumerate() {
         println!("  R{}. {}", i + 1, name(state, id));
@@ -236,7 +236,7 @@ async fn print_changes(app: AppHandle) {
                 (PlaybackStatus::Playing, Some(t)) => println!("▶ {}", name(&s, t)),
                 (PlaybackStatus::Paused, Some(t)) => println!("⏸ {}", name(&s, t)),
                 (PlaybackStatus::Idle, _) if last.playback.status != PlaybackStatus::Idle => {
-                    println!("■ end")
+                    println!("■ kraj")
                 }
                 _ => {}
             }
@@ -245,17 +245,17 @@ async fn print_changes(app: AppHandle) {
             match &s.session {
                 SessionStatus::LoggedIn(p) => {
                     println!(
-                        "Logged in as {}",
+                        "Prijavljen kao {}",
                         p.display_name.as_deref().unwrap_or(p.id.as_str())
                     )
                 }
-                SessionStatus::LoggedOut => println!("Logged out"),
+                SessionStatus::LoggedOut => println!("Odjavljen"),
                 _ => {}
             }
         }
         if s.library.playlists != last.library.playlists {
             if let Loadable::Loaded(p) = &s.library.playlists {
-                println!("Loaded playlists: {} (command `playlists`)", p.len());
+                println!("Učitano plejlista: {} (komanda `playlists`)", p.len());
             }
         }
         if let (Some(l), Some(old)) = (
@@ -264,7 +264,7 @@ async fn print_changes(app: AppHandle) {
         ) {
             if l.complete && !old {
                 println!(
-                    "List \"{}\": {} tracks (command `list`)",
+                    "Lista „{}“: {} pesama (komanda `list`)",
                     l.title.as_deref().unwrap_or(""),
                     l.tracks.len()
                 );
@@ -272,7 +272,7 @@ async fn print_changes(app: AppHandle) {
         } else if let (Some(l), None) = (&s.library.open, &last.library.open) {
             if l.complete {
                 println!(
-                    "List \"{}\": {} tracks (command `list`)",
+                    "Lista „{}“: {} pesama (komanda `list`)",
                     l.title.as_deref().unwrap_or(""),
                     l.tracks.len()
                 );

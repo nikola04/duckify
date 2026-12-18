@@ -20,10 +20,8 @@ pub enum Action {
     ListOpened {
         source: ListSource,
         title: Option<String>,
-        /// Poslednja cela verzija liste: prikazuje se odmah.
+        /// Poslednja cela verzija liste: prikazuje se odmah, sveža stiže iza nje.
         cached: Option<CachedList>,
-        /// Da li sveža verzija stiže iza keširane (keš je stariji od roka).
-        refresh: bool,
     },
     /// Naslov liste stigao posle otvaranja.
     ListTitle {
@@ -39,11 +37,6 @@ pub enum Action {
         track: duckify_domain::TrackId,
         position: std::time::Duration,
     },
-    /// Da li su pesme omiljene: posle izmene (odmah, pre odgovora servera),
-    /// provere na serveru ili vraćanja izmene koja nije uspela.
-    LikedState(Vec<(duckify_domain::TrackId, bool)>),
-    /// Ceo skup omiljenih (iz liste omiljenih); zamenjuje dosadašnji.
-    LikedAll(Vec<duckify_domain::TrackId>),
     /// Novi metapodaci pesama (za keš u stanju).
     TracksKnown(Vec<Track>),
     Notice(String),

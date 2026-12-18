@@ -12,7 +12,7 @@ pub fn spawn(app: AppHandle) -> tokio::task::JoinHandle<()> {
     let mut controls = system_or_noop(SouvlakiConfig::default());
     let keys = app.clone();
     if let Err(e) = controls.attach(Box::new(move |k| on_key(&keys, k))) {
-        tracing::warn!(error = %e, "media keys not connected");
+        tracing::warn!(error = %e, "medijski tasteri nisu povezani");
     }
     tokio::spawn(follow_state(app, controls))
 }
@@ -50,7 +50,7 @@ async fn follow_state(app: AppHandle, mut controls: Box<dyn MediaControls>) {
         if let Some(t) = &track {
             if shown_track.as_ref() != Some(&t.id) {
                 if let Err(e) = controls.set_metadata(&now_playing_info(t)) {
-                    tracing::debug!(error = %e, "now playing not set");
+                    tracing::debug!(error = %e, "now playing nije postavljen");
                 }
                 shown_track = Some(t.id.clone());
             }
@@ -59,7 +59,7 @@ async fn follow_state(app: AppHandle, mut controls: Box<dyn MediaControls>) {
         let kind = std::mem::discriminant(&status);
         if shown_status != Some(kind) {
             if let Err(e) = controls.set_status(status) {
-                tracing::debug!(error = %e, "playback status not set");
+                tracing::debug!(error = %e, "status nije postavljen");
             }
             shown_status = Some(kind);
         }

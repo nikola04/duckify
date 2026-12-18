@@ -6,17 +6,17 @@ use thiserror::Error;
 /// Greška izvora zvuka (`TrackSource` / `PcmStream`).
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum SourceError {
-    #[error("track not found")]
+    #[error("pesma nije pronađena")]
     NotFound,
-    #[error("track unavailable: {0}")]
+    #[error("pesma nije dostupna: {0}")]
     Unavailable(String),
-    #[error("not logged in")]
+    #[error("nije prijavljen")]
     NotAuthenticated,
-    #[error("network error: {0}")]
+    #[error("mrežna greška: {0}")]
     Network(String),
-    #[error("decode error: {0}")]
+    #[error("greška dekodiranja: {0}")]
     Decode(String),
-    #[error("seek not supported")]
+    #[error("seek nije podržan")]
     SeekUnsupported,
     #[error("{0}")]
     Other(String),
@@ -25,51 +25,35 @@ pub enum SourceError {
 /// Greška izlaza zvuka (`AudioSink` / `DeviceWatcher`).
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum OutputError {
-    #[error("no output device")]
+    #[error("nema izlaznog uređaja")]
     NoDevice,
-    #[error("unsupported format: {0}")]
+    #[error("format nije podržan: {0}")]
     UnsupportedFormat(String),
-    #[error("output device disappeared")]
+    #[error("uređaj je nestao")]
     DeviceLost,
-    #[error("output error: {0}")]
+    #[error("greška izlaza: {0}")]
     Backend(String),
 }
 
 /// Greška kataloga / biblioteke (Web API).
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum CatalogError {
-    #[error("not found")]
+    #[error("nije pronađeno")]
     NotFound,
-    #[error("not logged in or token expired")]
+    #[error("nije prijavljen ili je token istekao")]
     Unauthorized,
-    #[error("forbidden")]
+    #[error("zabranjeno")]
     Forbidden,
-    #[error("Spotify rate limit reached{}", wait_text(*retry_after))]
+    #[error("previše zahteva (retry posle {retry_after:?})")]
     RateLimited { retry_after: Option<Duration> },
-    #[error("network error: {0}")]
+    #[error("mrežna greška: {0}")]
     Network(String),
-    #[error("server error ({status})")]
+    #[error("greška servera ({status})")]
     Server { status: u16 },
-    #[error("invalid response: {0}")]
+    #[error("neispravan odgovor: {0}")]
     Decode(String),
     #[error("{0}")]
     Other(String),
-}
-
-/// ", try again in 18 h 42 min" (readable wait time).
-fn wait_text(d: Option<Duration>) -> String {
-    let Some(d) = d else {
-        return ", try again a bit later".into();
-    };
-    let s = d.as_secs();
-    let t = if s >= 3600 {
-        format!("{} h {} min", s / 3600, (s % 3600) / 60)
-    } else if s >= 60 {
-        format!("{} min", s.div_ceil(60))
-    } else {
-        format!("{} s", s.max(1))
-    };
-    format!(", try again in {t}")
 }
 
 impl CatalogError {
@@ -85,13 +69,13 @@ impl CatalogError {
 /// Greška prijave.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum AuthError {
-    #[error("login cancelled")]
+    #[error("prijava je otkazana")]
     Cancelled,
-    #[error("invalid or expired credentials")]
+    #[error("pogrešni ili istekli kredencijali")]
     InvalidCredentials,
-    #[error("a Premium account is required")]
+    #[error("potreban je Premium nalog")]
     PremiumRequired,
-    #[error("network error: {0}")]
+    #[error("mrežna greška: {0}")]
     Network(String),
     #[error("{0}")]
     Other(String),
@@ -100,39 +84,19 @@ pub enum AuthError {
 /// Greška skladišta (keš, tajne).
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum StorageError {
-    #[error("I/O error: {0}")]
+    #[error("I/O greška: {0}")]
     Io(String),
-    #[error("invalid data: {0}")]
+    #[error("neispravni podaci: {0}")]
     Corrupt(String),
-    #[error("secret store unavailable: {0}")]
+    #[error("skladište tajni nije dostupno: {0}")]
     SecretsUnavailable(String),
 }
 
 /// Greška sistemskih integracija (medijski tasteri, obaveštenja).
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum SystemError {
-    #[error("not supported on this platform")]
+    #[error("nije podržano na ovoj platformi")]
     Unsupported,
     #[error("{0}")]
     Backend(String),
-}
-
-#[cfg(test)]
-mod wait_tests {
-    use super::*;
-
-    #[test]
-    fn rate_limit_message_is_readable() {
-        let e = CatalogError::RateLimited {
-            retry_after: Some(Duration::from_secs_f64(67350.3)),
-        };
-        assert_eq!(
-            e.to_string(),
-            "Spotify rate limit reached, try again in 18 h 42 min"
-        );
-        let e = CatalogError::RateLimited {
-            retry_after: Some(Duration::from_secs(90)),
-        };
-        assert!(e.to_string().ends_with("in 2 min"));
-    }
 }

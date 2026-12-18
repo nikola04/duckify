@@ -153,7 +153,7 @@ impl App {
             catalog,
             auth,
             player: PlayerConfig::default(),
-            search_debounce: Duration::from_millis(450),
+            search_debounce: Duration::from_millis(250),
             store: None,
         }
     }

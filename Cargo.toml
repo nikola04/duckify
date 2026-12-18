@@ -9,9 +9,7 @@ members = [
     "crates/integrations/webapi",
     "crates/integrations/media-keys",
     "crates/integrations/storage",
-    "crates/integrations/images",
     "crates/app",
-    "crates/i18n",
     "crates/ui/theme",
     "crates/ui/components",
     "crates/ui/views",
@@ -35,9 +33,7 @@ duckify-librespot = { path = "crates/integrations/librespot" }
 duckify-webapi = { path = "crates/integrations/webapi" }
 duckify-media-keys = { path = "crates/integrations/media-keys" }
 duckify-storage = { path = "crates/integrations/storage" }
-duckify-images = { path = "crates/integrations/images" }
 duckify-app = { path = "crates/app" }
-duckify-i18n = { path = "crates/i18n" }
 duckify-theme = { path = "crates/ui/theme" }
 duckify-components = { path = "crates/ui/components" }
 duckify-views = { path = "crates/ui/views" }

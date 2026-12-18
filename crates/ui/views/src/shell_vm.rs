@@ -2,7 +2,7 @@
 //! omiljene, šema). Jedan most task sluša `watch::Receiver<AppState>` i javlja promene.
 
 use crate::vm::{History, Route};
-use duckify_app::{AppHandle, AppState, PlayContext};
+use duckify_app::{AppHandle, AppState, ListSource, PlayContext};
 use duckify_domain::{Track, TrackId};
 use duckify_theme::{Appearance, Theme};
 use gpui::{Context, Task};
@@ -17,15 +17,33 @@ pub struct ShellVm {
     state: AppState,
     history: History,
     queue_open: bool,
-    /// Language dropdown in Settings is open.
-    lang_menu_open: bool,
+    liked: HashSet<TrackId>,
     /// Jačina pre utišavanja (za vraćanje klikom na ikonu).
     volume_before_mute: Option<f32>,
     _bridge: Task<()>,
 }
 
-/// Koliko dugo poruka stoji pre nego što se sama skloni.
-const NOTICE_TTL: std::time::Duration = std::time::Duration::from_secs(6);
+/// Usklađuje lokalni skup omiljenih sa otvorenom listom "Omiljene pesme".
+pub(crate) fn sync_liked(liked: &mut HashSet<TrackId>, state: &AppState) {
+    if let Some(list) = state
+        .library
+        .open
+        .as_ref()
+        .filter(|l| l.source == ListSource::Saved)
+    {
+        liked.extend(list.tracks.iter().map(|t| t.id.clone()));
+    }
+}
+
+/// Uključuje/isključuje omiljenu pesmu lokalno. Vraća novo stanje (`true` = omiljena).
+pub(crate) fn toggle_in(liked: &mut HashSet<TrackId>, id: &TrackId) -> bool {
+    if liked.remove(id) {
+        false
+    } else {
+        liked.insert(id.clone());
+        true
+    }
+}
 
 impl ShellVm {
     pub fn new(app: AppHandle, cx: &mut Context<Self>) -> Self {
@@ -35,7 +53,7 @@ impl ShellVm {
             while rx.changed().await.is_ok() {
                 let next = rx.borrow_and_update().clone();
                 let alive = this.update(cx, |vm, cx| {
-                    vm.apply(next, cx);
+                    vm.apply(next);
                     cx.notify();
                 });
                 if alive.is_err() {
@@ -44,28 +62,21 @@ impl ShellVm {
             }
         });
         app.load_playlists();
+        let mut liked = HashSet::new();
+        sync_liked(&mut liked, &state);
         Self {
             app,
             state,
             history: History::default(),
             queue_open: true,
-            lang_menu_open: false,
+            liked,
             volume_before_mute: None,
             _bridge: bridge,
         }
     }
 
-    fn apply(&mut self, state: AppState, cx: &mut Context<Self>) {
-        // Nove poruke se same sklanjaju posle nekoliko sekundi.
-        let newest = self.state.notice_seq;
-        for n in state.notices.iter().filter(|n| n.id > newest) {
-            let (app, id) = (self.app.clone(), n.id);
-            cx.spawn(async move |_, cx| {
-                cx.background_executor().timer(NOTICE_TTL).await;
-                app.dismiss_notice(id);
-            })
-            .detach();
-        }
+    fn apply(&mut self, state: AppState) {
+        sync_liked(&mut self.liked, &state);
         self.state = state;
     }
 
@@ -87,9 +98,8 @@ impl ShellVm {
         &self.history
     }
 
-    /// Omiljene pesme; izvor istine je stanje aplikacije (server + izmene).
     pub fn liked(&self) -> &HashSet<TrackId> {
-        &self.state.library.liked
+        &self.liked
     }
 
     pub fn queue_open(&self) -> bool {
@@ -148,36 +158,11 @@ impl ShellVm {
     }
 
     pub fn toggle_like(&mut self, id: TrackId, cx: &mut Context<Self>) {
-        // Prikaz menja servis (odmah, pa vraća ako server odbije); ovde samo šaljemo.
-        if self.liked().contains(&id) {
-            self.app.unsave_tracks(vec![id]);
-        } else {
+        if toggle_in(&mut self.liked, &id) {
             self.app.save_tracks(vec![id]);
+        } else {
+            self.app.unsave_tracks(vec![id]);
         }
-        cx.notify();
-    }
-
-    /// Menja jezik UI-ja odmah i pamti izbor (ako je sastavljač dao gde).
-    pub fn lang_menu_open(&self) -> bool {
-        self.lang_menu_open
-    }
-
-    pub fn set_lang_menu(&mut self, open: bool, cx: &mut Context<Self>) {
-        if self.lang_menu_open != open {
-            self.lang_menu_open = open;
-            cx.notify();
-        }
-    }
-
-    pub fn set_language(&mut self, lang: duckify_i18n::Lang, cx: &mut Context<Self>) {
-        self.lang_menu_open = false;
-        duckify_i18n::set_lang(lang);
-        if let Some(hooks) = cx.try_global::<crate::Hooks>() {
-            if let Some(save) = &hooks.save_language {
-                save(lang);
-            }
-        }
-        cx.refresh_windows();
         cx.notify();
     }
 
@@ -203,5 +188,39 @@ impl ShellVm {
     pub fn set_appearance(&mut self, appearance: Appearance, cx: &mut Context<Self>) {
         Theme::set_appearance(cx, appearance);
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use duckify_app::TrackList;
+    use duckify_domain::testing::fake_track;
+
+    #[test]
+    fn liked_syncs_from_saved_list() {
+        let mut liked = HashSet::new();
+        let mut s = AppState::default();
+        s.library.open = Some(TrackList {
+            source: ListSource::Saved,
+            title: None,
+            tracks: vec![fake_track("t1", "A", "a", "al")],
+            total: 1,
+            complete: true,
+            error: None,
+            refreshing: false,
+            pending: Vec::new(),
+        });
+        sync_liked(&mut liked, &s);
+        assert!(liked.contains(&TrackId::new("t1")));
+    }
+
+    #[test]
+    fn toggle_like_locally() {
+        let mut liked = HashSet::new();
+        let id = TrackId::new("t1");
+        assert!(toggle_in(&mut liked, &id));
+        assert!(!toggle_in(&mut liked, &id));
+        assert!(liked.is_empty());
     }
 }

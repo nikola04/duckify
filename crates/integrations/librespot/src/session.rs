@@ -133,7 +133,7 @@ impl SessionManager {
         })?;
         match self.start(&token).await {
             Ok(s) => {
-                tracing::info!("librespot session reconnected");
+                tracing::info!("librespot sesija ponovo povezana");
                 Ok(s)
             }
             Err(e) => {

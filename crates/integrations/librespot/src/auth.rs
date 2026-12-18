@@ -54,11 +54,11 @@ impl AuthProvider for LibrespotAuth {
             let premium = match self.sessions.account_type(Duration::from_secs(3)).await {
                 Some(t) if t == "premium" => true,
                 Some(t) => {
-                    tracing::warn!(account_type = %t, "account is not Premium");
+                    tracing::warn!(account_type = %t, "nalog nije Premium");
                     return Err(AuthError::PremiumRequired);
                 }
                 None => {
-                    tracing::warn!("account type not received, continuing");
+                    tracing::warn!("tip naloga nije stigao, nastavljam");
                     true
                 }
             };

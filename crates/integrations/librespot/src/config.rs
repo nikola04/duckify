@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 /// Client ID Duckify aplikacije za Web API (javni podatak; PKCE prijava nema tajnu).
 /// Redirect URI aplikacije na developer.spotify.com: `http://127.0.0.1:8898/login`.
-pub const DEFAULT_WEB_API_CLIENT_ID: &str = "f1e2f91437d743998b5940ac8a1ece2c";
+pub const DEFAULT_WEB_API_CLIENT_ID: &str = "beca1a41b4e44c50b02aa476a2192edf";
 
 /// Kvalitet strima (kbps).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

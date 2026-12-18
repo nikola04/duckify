@@ -14,7 +14,6 @@ duckify-app.workspace = true
 duckify-domain.workspace = true
 duckify-components.workspace = true
 duckify-theme.workspace = true
-duckify-i18n.workspace = true
 gpui = "=0.3.0"
 # runtime_shaders: Metal šejderi se kompajliraju pri pokretanju, pa za build ne treba Xcode.
 gpui_platform = { version = "=0.3.0", features = ["font-kit", "runtime_shaders"] }

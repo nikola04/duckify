@@ -44,7 +44,6 @@ icons! {
     Queue => "queue", r#"<path d="M4 6h12M4 12h12M4 18h7" stroke="black" stroke-width="1.8" stroke-linecap="round"/><path d="M17 15v6l4-3z" fill="black"/>"#;
     Settings => "settings", r#"<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" fill="none" stroke="black" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><circle cx="12" cy="12" r="3" fill="none" stroke="black" stroke-width="1.8"/>"#;
     Quality => "quality", r#"<path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 11v2" stroke="black" stroke-width="2" stroke-linecap="round"/>"#;
-    ChevronDown => "chevron-down", r#"<path d="M6 9l6 6 6-6" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>"#;
     Back => "back", r#"<path d="M15 5l-7 7 7 7" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>"#;
     Forward => "forward", r#"<path d="M9 5l7 7-7 7" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>"#;
     Close => "close", r#"<path d="M6 6l12 12M18 6L6 18" stroke="black" stroke-width="2" stroke-linecap="round"/>"#;
@@ -70,21 +69,12 @@ impl IconName {
     }
 }
 
-/// Official Spotify icon, served unchanged (see `assets/brand/README.md`).
-/// Used only as content attribution; GPUI draws it as a mask, so the colour
-/// comes from `text_color` (pure white or black, as the guidelines allow).
-pub const SPOTIFY_ICON_PATH: &str = "brand/spotify-icon.svg";
-const SPOTIFY_ICON_SVG: &[u8] = include_bytes!("../assets/brand/spotify-icon.svg");
-
 /// Izvor sredstava za `Application::with_assets`: služi ugrađene ikone.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct IconAssets;
 
 impl AssetSource for IconAssets {
     fn load(&self, path: &str) -> anyhow::Result<Option<Cow<'static, [u8]>>> {
-        if path == SPOTIFY_ICON_PATH {
-            return Ok(Some(Cow::Borrowed(SPOTIFY_ICON_SVG)));
-        }
         Ok(IconName::from_path(path).map(|i| Cow::Owned(i.svg_source().into_bytes())))
     }
 

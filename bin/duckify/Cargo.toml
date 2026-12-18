@@ -18,11 +18,9 @@ duckify-app.workspace = true
 duckify-librespot.workspace = true
 duckify-webapi.workspace = true
 duckify-storage.workspace = true
-duckify-images.workspace = true
 duckify-media-keys.workspace = true
 # GPUI interfejs.
 duckify-views.workspace = true
-duckify-i18n.workspace = true
 anyhow.workspace = true
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs"] }
 tracing.workspace = true

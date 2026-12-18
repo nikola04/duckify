@@ -24,7 +24,7 @@ fn entry_row(e: &QueueEntry, app: &AppHandle, t: &Theme) -> Stateful<Div> {
         .px(m.space_3)
         .py(m.space_2)
         .rounded(m.radius_md)
-        .child(Cover::new(e.cover_seed.clone(), m.row_cover).url(e.cover_url.clone()))
+        .child(Cover::new(e.cover_seed.clone(), m.row_cover))
         .child(
             div()
                 .flex()
@@ -63,7 +63,7 @@ pub fn render(vm: &QueueVm, shell: &Entity<ShellVm>, t: &Theme, cx: &App) -> imp
         .gap(m.space_4)
         .px(m.space_6)
         .pt(m.space_6)
-        .pb(m.bar_clearance())
+        .pb(m.space_6)
         .border_l_1()
         .border_color(c.separator)
         .overflow_y_scroll()
@@ -77,7 +77,7 @@ pub fn render(vm: &QueueVm, shell: &Entity<ShellVm>, t: &Theme, cx: &App) -> imp
                         .text_size(m.text_title - gpui::px(2.))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(c.text)
-                        .child(duckify_i18n::t("queue.now_playing")),
+                        .child("Sada svira"),
                 )
                 .child(
                     IconButton::new("queue-close", IconName::Close)
@@ -87,11 +87,7 @@ pub fn render(vm: &QueueVm, shell: &Entity<ShellVm>, t: &Theme, cx: &App) -> imp
     match &vm.current {
         Some(cur) => {
             col = col
-                .child(
-                    Cover::new(cur.cover_seed.clone(), inner)
-                        .url(cur.cover_url_large.clone())
-                        .radius(m.radius_lg),
-                )
+                .child(Cover::new(cur.cover_seed.clone(), inner).radius(m.radius_lg))
                 .child(
                     div()
                         .flex()
@@ -117,18 +113,18 @@ pub fn render(vm: &QueueVm, shell: &Entity<ShellVm>, t: &Theme, cx: &App) -> imp
                 div()
                     .text_size(m.text_base)
                     .text_color(c.text_muted)
-                    .child(duckify_i18n::t("queue.empty")),
+                    .child("Pusti pesmu da bi se pojavila ovde."),
             );
         }
     }
     if !vm.up_next.is_empty() {
         col = col
-            .child(section_label(t, duckify_i18n::t("queue.up_next_manual")).mt(m.space_3))
+            .child(section_label(t, "Sledeće u redu").mt(m.space_3))
             .children(vm.up_next.iter().map(|e| entry_row(e, &app, t)));
     }
     if !vm.next_in_context.is_empty() {
         col = col
-            .child(section_label(t, duckify_i18n::t("queue.up_next")).mt(m.space_3))
+            .child(section_label(t, "Sledeće").mt(m.space_3))
             .children(vm.next_in_context.iter().map(|e| entry_row(e, &app, t)));
     }
     col

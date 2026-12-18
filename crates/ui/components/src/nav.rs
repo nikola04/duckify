@@ -8,8 +8,8 @@ use std::rc::Rc;
 /// Šta stoji levo od naziva.
 pub enum NavLeading {
     Icon(IconName),
-    /// Mali omot plejliste: seme za gradijent i URL slike.
-    Cover(SharedString, Option<SharedString>),
+    /// Mali omot plejliste (seme za gradijent).
+    Cover(SharedString),
 }
 
 #[derive(IntoElement)]
@@ -57,8 +57,7 @@ impl RenderOnce for NavItem {
                 .size(m.icon_md)
                 .color(c.accent_text)
                 .into_any_element(),
-            NavLeading::Cover(seed, url) => Cover::new(seed, m.nav_cover)
-                .url(url)
+            NavLeading::Cover(seed) => Cover::new(seed, m.nav_cover)
                 .radius(m.radius_sm)
                 .into_any_element(),
         };

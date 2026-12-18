@@ -22,13 +22,13 @@ impl NavSection {
         }
     }
 
-    pub fn label(self) -> String {
-        duckify_i18n::t(match self {
-            Self::Home => "nav.home",
-            Self::Saved => "nav.saved",
-            Self::Search => "nav.search",
-            Self::Settings => "nav.settings",
-        })
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Home => "Početna",
+            Self::Saved => "Omiljene pesme",
+            Self::Search => "Pretraga",
+            Self::Settings => "Podešavanja",
+        }
     }
 }
 
@@ -43,8 +43,6 @@ pub struct PlaylistEntry {
     pub id: PlaylistId,
     pub name: String,
     pub selected: bool,
-    pub cover_url: Option<String>,
-    pub cover_url_large: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -76,8 +74,6 @@ impl SidebarVm {
                         id: p.id.clone(),
                         name: p.name.clone(),
                         selected: matches!(route, Route::Playlist(id) if *id == p.id),
-                        cover_url: super::image_url(&p.images, super::COVER_SMALL),
-                        cover_url_large: super::image_url(&p.images, super::COVER_MEDIUM),
                     })
                     .collect(),
                 false,

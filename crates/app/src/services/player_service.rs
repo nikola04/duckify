@@ -157,10 +157,10 @@ impl SessionStore {
         match serde_json::to_vec(&self.session) {
             Ok(b) => {
                 if let Err(e) = store.put(SESSION_KEY, &b, None) {
-                    tracing::debug!(error = %e, "player session not saved");
+                    tracing::debug!(error = %e, "sesija plejera nije sačuvana");
                 }
             }
-            Err(e) => tracing::debug!(error = %e, "player session not serialized"),
+            Err(e) => tracing::debug!(error = %e, "sesija plejera nije serijalizovana"),
         }
     }
 }
@@ -318,7 +318,7 @@ impl<T: TrackReader + 'static> PlayerService<T> {
                 cmd = self.inbox.recv() => match cmd {
                     Some(cmd) => {
                         if !self.command(cmd) {
-                            tracing::error!("player is not running");
+                            tracing::error!("plejer ne radi");
                             break;
                         }
                     }
@@ -374,7 +374,7 @@ impl<T: TrackReader + 'static> PlayerService<T> {
                     self.known.extend(chunk.iter().cloned());
                     self.bus.publish(Action::TracksKnown(tracks));
                 }
-                Err(e) => tracing::debug!(error = %e, "failed to fetch track metadata"),
+                Err(e) => tracing::debug!(error = %e, "metapodaci pesama nisu dohvaćeni"),
             }
         }
     }

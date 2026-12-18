@@ -14,10 +14,7 @@ pub fn reduce(state: &mut AppState, action: Action) {
                 state.library = LibraryState::default();
             }
             if let SessionStatus::Failed(msg) = &s {
-                push_notice(
-                    state,
-                    duckify_i18n::tf("settings.login_failed", &[("error", &msg)]),
-                );
+                push_notice(state, format!("Prijava nije uspela: {msg}"));
             }
             state.session = s;
         }
@@ -52,18 +49,13 @@ pub fn reduce(state: &mut AppState, action: Action) {
             source,
             title,
             cached,
-            refresh,
         } => match cached {
             Some(c) => {
                 let mut list = TrackList::empty(source, title.or(c.title));
                 list.tracks = c.tracks;
                 list.total = c.total;
                 list.complete = true;
-                list.refreshing = refresh;
-                if list.source == ListSource::Saved {
-                    let ids = list.tracks.iter().map(|t| t.id.clone());
-                    state.library.liked.extend(ids);
-                }
+                list.refreshing = true;
                 let known = list.tracks.clone();
                 state.library.open = Some(list);
                 remember_tracks(state, known);
@@ -96,25 +88,11 @@ pub fn reduce(state: &mut AppState, action: Action) {
                         list.complete = last;
                         list.tracks.extend(new.iter().cloned());
                     }
-                    let fresh_saved = last && list.source == ListSource::Saved && !list.refreshing;
-                    let saved_ids: Vec<_> = if fresh_saved {
-                        list.tracks.iter().map(|t| t.id.clone()).collect()
-                    } else if list.source == ListSource::Saved {
-                        new.iter().map(|t| t.id.clone()).collect()
-                    } else {
-                        Vec::new()
-                    };
-                    if fresh_saved {
-                        // Cela sveža lista omiljenih je merodavna.
-                        state.library.liked = saved_ids.into_iter().collect();
-                    } else {
-                        state.library.liked.extend(saved_ids);
-                    }
                     remember_tracks(state, new);
                 }
                 Err(e) if list.refreshing => {
                     // Osvežavanje nije uspelo: ostaje keširana verzija.
-                    tracing::warn!(error = %e, "list refresh failed");
+                    tracing::warn!(error = %e, "osvežavanje liste nije uspelo");
                     list.refreshing = false;
                     list.pending.clear();
                 }
@@ -129,16 +107,6 @@ pub fn reduce(state: &mut AppState, action: Action) {
             state.playback.position = position;
             state.playback.status = PlaybackStatus::Paused;
         }
-        Action::LikedState(ids) => {
-            for (id, liked) in ids {
-                if liked {
-                    state.library.liked.insert(id);
-                } else {
-                    state.library.liked.remove(&id);
-                }
-            }
-        }
-        Action::LikedAll(ids) => state.library.liked = ids.into_iter().collect(),
         Action::TracksKnown(tracks) => remember_tracks(state, tracks),
         Action::Notice(text) => push_notice(state, text),
         Action::DismissNotice(id) => state.notices.retain(|n| n.id != id),
@@ -191,10 +159,7 @@ fn reduce_player(state: &mut AppState, e: PlayerEvent) {
                 .tracks
                 .get(&track)
                 .map_or_else(|| track.to_string(), |t| t.name.clone());
-            push_notice(
-                state,
-                duckify_i18n::tf("notice.cannot_play", &[("name", &name), ("error", &error)]),
-            );
+            push_notice(state, format!("Ne mogu da pustim „{name}“: {error}"));
         }
         PlayerEvent::Underrun => {}
         PlayerEvent::DeviceChanged { name } => pb.device = name,
@@ -212,10 +177,7 @@ fn remember_tracks(state: &mut AppState, tracks: impl IntoIterator<Item = duckif
 }
 
 fn push_notice(state: &mut AppState, text: String) {
-    // Ista poruka dvaput: ostaje samo nova (ne gomilaju se iste greške).
-    state.notices.retain(|n| n.text != text);
-    state.notice_seq += 1;
-    let id = state.notice_seq;
+    let id = state.notices.last().map_or(1, |n| n.id + 1);
     state.notices.push(Notice { id, text });
     if state.notices.len() > MAX_NOTICES {
         state.notices.remove(0);
@@ -262,7 +224,6 @@ mod tests {
                 source: src.clone(),
                 title: None,
                 cached: None,
-                refresh: true,
             },
         );
         let p1 = Page {
@@ -311,9 +272,7 @@ mod tests {
                     title: Some("Omiljene".into()),
                     tracks: vec![fake_track("old", "a", "x", "y")],
                     total: 1,
-                    fetched_at_ms: 0,
                 }),
-                refresh: true,
             },
         );
         let list = s.library.open.as_ref().unwrap();
@@ -360,7 +319,6 @@ mod tests {
                 source: ListSource::Saved,
                 title: None,
                 cached: None,
-                refresh: true,
             },
         );
         let page = Err(CatalogError::NotFound);

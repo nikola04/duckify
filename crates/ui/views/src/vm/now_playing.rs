@@ -12,7 +12,6 @@ pub struct NowPlayingVm {
     pub title: String,
     pub artist: String,
     pub cover_seed: String,
-    pub cover_url: Option<String>,
     pub playing: bool,
     pub liked: bool,
     pub shuffle: bool,
@@ -47,7 +46,7 @@ impl NowPlayingVm {
             ),
             (None, Some(id)) => (id.to_string(), String::new(), id.to_string()),
             (None, None) => (
-                duckify_i18n::t("player.nothing_playing"),
+                "Ništa ne svira".into(),
                 String::new(),
                 String::from("duckify"),
             ),
@@ -58,7 +57,6 @@ impl NowPlayingVm {
             title,
             artist,
             cover_seed,
-            cover_url: meta.and_then(|t| super::track_cover(t, super::COVER_SMALL)),
             playing: p.is_playing(),
             shuffle: p.shuffle,
             repeat: p.repeat,
@@ -84,12 +82,12 @@ impl NowPlayingVm {
         self.track.is_some()
     }
 
-    pub fn play_label(&self) -> String {
-        duckify_i18n::t(if self.playing {
-            "player.pause"
+    pub fn play_label(&self) -> &'static str {
+        if self.playing {
+            "Pauziraj"
         } else {
-            "player.play"
-        })
+            "Pusti"
+        }
     }
 }
 
@@ -124,6 +122,6 @@ mod tests {
         assert_eq!(vm.position_text, "0:50");
         assert_eq!(vm.duration_text, "3:20");
         assert_eq!(vm.seek_target(0.5), Some(Duration::from_secs(100)));
-        assert_eq!(vm.play_label(), duckify_i18n::t("player.pause"));
+        assert_eq!(vm.play_label(), "Pauziraj");
     }
 }

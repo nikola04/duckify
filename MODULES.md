@@ -15,7 +15,6 @@ crate-ovi su `duckify-*`). Ovaj fajl kaže ko šta radi i kako se radi paralelno
 | `duckify-app` | `crates/app` | domain, player | 3 (gotovo) |
 | `duckify-webapi` | `crates/integrations/webapi` | domain | 4 (gotovo) |
 | `duckify-storage` | `crates/integrations/storage` | domain | 6 (gotovo) |
-| `duckify-images` | `crates/integrations/images` | — | omoti: preuzimanje sa CDN-a + keš na disku (gotovo) |
 | `duckify-media-keys` | `crates/integrations/media-keys` | domain | 6 (gotovo) |
 | `duckify-theme/components/views` | `crates/ui/*` | app, domain, gpui | 5 (gotovo) |
 | `duckify` (bin) | `bin/duckify` | sve | svaka |

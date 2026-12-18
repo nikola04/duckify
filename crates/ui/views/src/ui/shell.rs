@@ -123,8 +123,7 @@ pub struct Shell {
 impl Shell {
     pub fn new(vm: Entity<ShellVm>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let hint = format!("{}F", cx.theme().platform.shortcut_prefix());
-        let search =
-            cx.new(|cx| TextField::new(cx, duckify_i18n::t("search.placeholder")).with_hint(hint));
+        let search = cx.new(|cx| TextField::new(cx, "Pesme, albumi, izvođači").with_hint(hint));
         let vm_for_search = vm.clone();
         let subs = vec![
             cx.observe(&vm, |_, _, cx| cx.notify()),
@@ -233,15 +232,15 @@ impl Shell {
             .child(div().flex_1())
             .child(
                 IconButton::new("toggle-queue", IconName::Queue)
-                    .size(m.icon_button)
-                    .icon_size(m.icon_md)
+                    .size(m.icon_button + gpui::px(6.))
+                    .icon_size(m.icon_md + gpui::px(2.))
                     .pressed(queue_open)
                     .on_click(move |_, cx| v3.update(cx, |s, cx| s.toggle_queue(cx))),
             )
             .child(
                 IconButton::new("open-settings", IconName::Settings)
-                    .size(m.icon_button)
-                    .icon_size(m.icon_md)
+                    .size(m.icon_button + gpui::px(6.))
+                    .icon_size(m.icon_md + gpui::px(2.))
                     .on_click(move |_, cx| v4.update(cx, |s, cx| s.navigate(Route::Settings, cx))),
             )
     }
@@ -320,24 +319,16 @@ impl Render for Shell {
                     duckify_app::SessionStatus::LoggedIn(u) => u.display_name.clone(),
                     _ => None,
                 };
-                let greeting = name.map_or_else(
-                    || duckify_i18n::t("home.welcome"),
-                    |n| duckify_i18n::tf("home.greeting", &[("name", &n)]),
-                );
+                let greeting =
+                    name.map_or_else(|| "Dobro došao".to_string(), |n| format!("Zdravo, {n}"));
                 home::render(&sidebar_vm, &greeting, &self.vm, &t).into_any_element()
             }
             Route::Search => {
                 search::render(&SearchVm::from_state(state, liked), &self.vm, &t).into_any_element()
             }
             Route::Settings => {
-                let lang_open = self.vm.read(cx).lang_menu_open();
-                settings::render(
-                    &SettingsVm::from_state(state, t.appearance),
-                    &self.vm,
-                    &t,
-                    lang_open,
-                )
-                .into_any_element()
+                settings::render(&SettingsVm::from_state(state, t.appearance), &self.vm, &t)
+                    .into_any_element()
             }
             Route::Saved | Route::Playlist(_) | Route::Album(_) => div().into_any_element(),
         };
@@ -372,7 +363,7 @@ impl Render for Shell {
                 .min_w(Pixels::ZERO)
                 .h_full()
                 .overflow_y_scroll()
-                .child(div().pb(m.bar_clearance()).child(content))
+                .child(div().pb(m.space_6).child(content))
                 .into_any_element(),
         };
 

@@ -141,7 +141,7 @@ async fn audio_item(session: &Session, id: SpotifyId) -> Result<AudioItem, Sourc
             }
         }
     }
-    Err(SourceError::Unavailable("no files available".into()))
+    Err(SourceError::Unavailable("nema dostupnih fajlova".into()))
 }
 
 async fn load(
@@ -155,7 +155,7 @@ async fn load(
     let (format, file_id) = preferred_formats(bitrate)
         .into_iter()
         .find_map(|f| item.files.get(&f).map(|fid| (f, *fid)))
-        .ok_or_else(|| SourceError::Unavailable("no supported format".into()))?;
+        .ok_or_else(|| SourceError::Unavailable("nijedan podržan format".into()))?;
 
     let encrypted = AudioFile::open(&session, file_id, bytes_per_second(format))
         .await
@@ -166,7 +166,7 @@ async fn load(
     let key = match session.audio_key().request(spotify_id, file_id).await {
         Ok(k) => Some(k),
         Err(e) => {
-            tracing::warn!(error = %e, "no key, trying without decryption");
+            tracing::warn!(error = %e, "nema ključa, pokušavam bez dešifrovanja");
             None
         }
     };
@@ -195,7 +195,7 @@ async fn load(
     .map_err(|e| SourceError::Other(e.to_string()))??;
     controller.set_stream_mode();
 
-    tracing::info!(name = %item.name, ms = item.duration_ms, "track opened");
+    tracing::info!(name = %item.name, ms = item.duration_ms, "pesma otvorena");
     Ok(LibrespotPcm::new(
         Box::new(decoder),
         controller,

@@ -16,8 +16,6 @@ pub struct AppState {
     pub tracks: HashMap<TrackId, Track>,
     /// Poruke za korisnika (najnovije na kraju, najviše `MAX_NOTICES`).
     pub notices: Vec<Notice>,
-    /// Brojač za ID poruka (raste stalno, i kad se sve poruke uklone).
-    pub notice_seq: u64,
 }
 
 impl AppState {
@@ -168,15 +166,10 @@ pub struct CachedList {
     pub title: Option<String>,
     pub tracks: Vec<Track>,
     pub total: u32,
-    /// Kad je lista poslednji put cela preuzeta (ms od UNIX epohe); 0 = zastarela.
-    #[serde(default)]
-    pub fetched_at_ms: u64,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct LibraryState {
     pub playlists: Loadable<Vec<Playlist>>,
     pub open: Option<TrackList>,
-    /// Omiljene pesme za koje znamo (iz liste omiljenih, provere ili izmene).
-    pub liked: std::collections::HashSet<TrackId>,
 }

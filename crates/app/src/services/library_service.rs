@@ -49,20 +49,12 @@ impl ListCache {
         }
         let bytes = self.disk.as_ref()?.get(&key).ok()??;
         let list: CachedList = serde_json::from_slice(&bytes)
-            .map_err(|e| tracing::debug!(error = %e, "list cache unreadable"))
+            .map_err(|e| tracing::debug!(error = %e, "keš liste nečitljiv"))
             .ok()?;
         if let Ok(mut m) = self.memory.lock() {
             m.insert(key, list.clone());
         }
         Some(list)
-    }
-
-    /// Označava listu zastarelom (posle izmene), pa se sledeći put preuzima ponovo.
-    pub fn mark_stale(&self, source: &ListSource) {
-        if let Some(mut l) = self.get(source) {
-            l.fetched_at_ms = 0;
-            self.put(source, l);
-        }
     }
 
     pub fn put(&self, source: &ListSource, list: CachedList) {
@@ -71,10 +63,10 @@ impl ListCache {
             match serde_json::to_vec(&list) {
                 Ok(bytes) => {
                     if let Err(e) = disk.put(&key, &bytes, Some(LIST_CACHE_TTL)) {
-                        tracing::warn!(error = %e, "list cache not saved");
+                        tracing::warn!(error = %e, "keš liste nije sačuvan");
                     }
                 }
-                Err(e) => tracing::warn!(error = %e, "list cache not serialized"),
+                Err(e) => tracing::warn!(error = %e, "keš liste nije serijalizovan"),
             }
         }
         if let Ok(mut m) = self.memory.lock() {
@@ -144,11 +136,6 @@ where
                     // Posle prijave odmah učitaj plejliste.
                     Ok(Action::Session(SessionStatus::LoggedIn(_))) => {
                         self.handle(LibraryRequest::LoadPlaylists).await;
-                        self.sync_liked();
-                    }
-                    // Srce u traci: proveri pesmu koja je upravo krenula.
-                    Ok(Action::Player(duckify_player::PlayerEvent::TrackChanged { track, .. })) => {
-                        self.check_liked(vec![track]);
                     }
                     Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
@@ -196,7 +183,7 @@ where
                 let c = self.catalog.clone();
                 self.open(
                     ListSource::Saved,
-                    None,
+                    Some("Omiljene pesme".into()),
                     None::<std::future::Ready<Option<String>>>,
                     move |p| {
                         let c = c.clone();
@@ -204,94 +191,25 @@ where
                     },
                 );
             }
-            LibraryRequest::Save(ids) => self.set_liked(ids, true).await,
-            LibraryRequest::Unsave(ids) => self.set_liked(ids, false).await,
+            LibraryRequest::Save(ids) => self.report(self.catalog.save(&ids).await, "Čuvanje"),
+            LibraryRequest::Unsave(ids) => {
+                self.report(self.catalog.unsave(&ids).await, "Uklanjanje")
+            }
             LibraryRequest::AddToPlaylist { playlist, tracks } => self.report(
                 self.catalog.add(&playlist, &tracks).await,
-                "notice.action_add_to_playlist",
+                "Dodavanje u plejlistu",
             ),
             LibraryRequest::RemoveFromPlaylist { playlist, tracks } => self.report(
                 self.catalog.remove(&playlist, &tracks).await,
-                "notice.action_remove_from_playlist",
+                "Uklanjanje iz plejliste",
             ),
         }
-    }
-
-    /// Omiljene: prikaz se menja odmah, a ako server odbije, vraća se nazad.
-    async fn set_liked(&self, ids: Vec<TrackId>, liked: bool) {
-        let state = |v: bool| ids.iter().map(|id| (id.clone(), v)).collect::<Vec<_>>();
-        self.bus.publish(Action::LikedState(state(liked)));
-        let r = if liked {
-            self.catalog.save(&ids).await
-        } else {
-            self.catalog.unsave(&ids).await
-        };
-        self.cache.mark_stale(&ListSource::Saved);
-        if let Err(e) = r {
-            self.bus.publish(Action::LikedState(state(!liked)));
-            let what = if liked {
-                "notice.action_save"
-            } else {
-                "notice.action_remove"
-            };
-            self.bus.publish(Action::Notice(duckify_i18n::tf(
-                "notice.failed",
-                &[("action", &duckify_i18n::t(what)), ("error", &e)],
-            )));
-        }
-    }
-
-    /// Skup omiljenih iz liste omiljenih: iz keša ako je svež, inače jedno
-    /// preuzimanje cele liste u pozadini (umesto provere svake pesme posebno).
-    fn sync_liked(&self) {
-        if let Some(c) = self.cache.get(&ListSource::Saved) {
-            self.bus.publish(Action::LikedAll(
-                c.tracks.iter().map(|t| t.id.clone()).collect(),
-            ));
-            if is_fresh(&c) {
-                return;
-            }
-        }
-        let (catalog, bus, cache) = (self.catalog.clone(), self.bus.clone(), self.cache.clone());
-        tokio::spawn(async move {
-            let c = catalog.clone();
-            let all = collect_pages(|p| {
-                let c = c.clone();
-                async move { c.saved(p).await }
-            })
-            .await;
-            match all {
-                Ok(tracks) => {
-                    bus.publish(Action::LikedAll(
-                        tracks.iter().map(|t| t.id.clone()).collect(),
-                    ));
-                    let total = tracks.len() as u32;
-                    cache.put(
-                        &ListSource::Saved,
-                        CachedList {
-                            title: None,
-                            tracks,
-                            total,
-                            fetched_at_ms: now_ms(),
-                        },
-                    );
-                }
-                Err(e) => tracing::warn!(error = %e, "failed to load liked tracks"),
-            }
-        });
-    }
-
-    /// Pita server koje od ovih pesama su omiljene (u pozadini, po 50).
-    fn check_liked(&self, ids: Vec<TrackId>) {
-        check_liked(self.catalog.clone(), self.bus.clone(), ids);
     }
 
     fn report(&self, r: Result<(), CatalogError>, what: &str) {
         if let Err(e) = r {
-            self.bus.publish(Action::Notice(duckify_i18n::tf(
-                "notice.failed",
-                &[("action", &duckify_i18n::t(what)), ("error", &e)],
-            )));
+            self.bus
+                .publish(Action::Notice(format!("{what} nije uspelo: {e}")));
         }
     }
 
@@ -312,18 +230,11 @@ where
             t.abort();
         }
         let cached = self.cache.get(&source);
-        // Sveža keširana lista se ne preuzima ponovo: svako otvaranje plejliste od
-        // 800 pesama bilo bi ~17 zahteva, a Spotify kažnjava nalet zahteva satima.
-        let refresh = !cached.as_ref().is_some_and(is_fresh);
         self.bus.publish(Action::ListOpened {
             source: source.clone(),
             title: title.clone(),
             cached,
-            refresh,
         });
-        if !refresh {
-            return;
-        }
         let bus = self.bus.clone();
         let cache = self.cache.clone();
         self.open_task = Some(tokio::spawn(async move {
@@ -361,7 +272,6 @@ where
                                     title,
                                     tracks: all,
                                     total,
-                                    fetched_at_ms: now_ms(),
                                 },
                             );
                         }
@@ -371,39 +281,6 @@ where
             }
         }));
     }
-}
-
-/// Koliko dugo se keširana lista smatra svežom (bez ponovnog preuzimanja).
-const LIST_FRESH: std::time::Duration = std::time::Duration::from_secs(15 * 60);
-
-fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as u64)
-}
-
-fn is_fresh(c: &CachedList) -> bool {
-    c.fetched_at_ms > 0 && now_ms().saturating_sub(c.fetched_at_ms) < LIST_FRESH.as_millis() as u64
-}
-
-/// Proverava na serveru da li su pesme omiljene i javlja rezultat.
-fn check_liked<C: SavedTracks + 'static>(catalog: Arc<C>, bus: EventBus, ids: Vec<TrackId>) {
-    if ids.is_empty() {
-        return;
-    }
-    tokio::spawn(async move {
-        for chunk in ids.chunks(50) {
-            match catalog.contains(chunk).await {
-                Ok(flags) => bus.publish(Action::LikedState(
-                    chunk.iter().cloned().zip(flags).collect(),
-                )),
-                Err(e) => {
-                    tracing::debug!(error = %e, "liked check failed");
-                    break;
-                }
-            }
-        }
-    });
 }
 
 /// Učitava sve stranice i spaja ih.

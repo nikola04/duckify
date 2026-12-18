@@ -41,15 +41,15 @@ impl Args {
                 "--crossfade" => {
                     let secs: f64 = args
                         .next()
-                        .context("--crossfade expects a number of seconds")?
+                        .context("--crossfade traži broj sekundi")?
                         .parse()?;
                     out.crossfade = Some(Duration::from_secs_f64(secs));
                 }
                 "-h" | "--help" => {
-                    println!("duckify [--cli] [--demo] [--no-audio] [--crossfade SECONDS] [-v]");
+                    println!("duckify [--cli] [--demo] [--no-audio] [--crossfade SEKUNDE] [-v]");
                     std::process::exit(0);
                 }
-                other => bail!("unknown argument: {other}"),
+                other => bail!("nepoznat argument: {other}"),
             }
         }
         Ok(out)
@@ -80,8 +80,8 @@ fn demo_catalog() -> FakeCatalog {
             };
             let mut t = fake_track(
                 &format!("demo{}", i + 1),
-                &format!("{n} tone"),
-                "Duck",
+                &format!("{n} ton"),
+                "Patka",
                 album,
             );
             t.duration = Duration::from_secs(20);
@@ -90,7 +90,7 @@ fn demo_catalog() -> FakeCatalog {
         })
         .collect();
     let c = FakeCatalog::with_tracks(tracks);
-    let mut all = fake_playlist("demo-sve", "All demo tracks");
+    let mut all = fake_playlist("demo-sve", "Sve demo pesme");
     all.total_tracks = 6;
     c.add_playlist(
         all,
@@ -110,7 +110,7 @@ fn make_output(args: &Args, cfg: &Config) -> anyhow::Result<Box<dyn AudioSink>> 
         buffer,
         device: cfg.audio.device.clone(),
     };
-    let out = AudioOutput::open(format, out_cfg).context("cannot open audio output")?;
+    let out = AudioOutput::open(format, out_cfg).context("ne mogu da otvorim izlaz zvuka")?;
     Ok(Box::new(out))
 }
 
@@ -133,16 +133,19 @@ fn player_config(args: &Args, cfg: &Config) -> PlayerConfig {
 /// Učitava `config.toml`; ako ne može, radi sa podrazumevanim vrednostima.
 pub fn load_config() -> (Config, Option<AppPaths>) {
     let paths = AppPaths::system()
-        .map_err(|e| tracing::warn!(error = %e, "no system directories"))
+        .map_err(|e| tracing::warn!(error = %e, "nema sistemskih foldera"))
         .ok();
     let cfg = ConfigStore::system()
         .and_then(|s| s.load())
-        .map_err(|e| tracing::warn!(error = %e, "config not loaded, using defaults"))
+        .map_err(
+            |e| tracing::warn!(error = %e, "konfiguracija nije učitana, koristim podrazumevanu"),
+        )
         .unwrap_or_default();
     (cfg, paths)
 }
 
-pub fn build(args: &Args, cfg: Config, paths: Option<AppPaths>) -> anyhow::Result<App> {
+pub fn build(args: &Args) -> anyhow::Result<App> {
+    let (cfg, paths) = load_config();
     let output = make_output(args, &cfg)?;
     let player = player_config(args, &cfg);
     if args.demo {
@@ -181,43 +184,9 @@ pub fn build(args: &Args, cfg: Config, paths: Option<AppPaths>) -> anyhow::Resul
     if let Some(p) = &paths {
         match RedbStore::open(p.cache_file()) {
             Ok(store) => builder = builder.store(Arc::new(store)),
-            Err(e) => tracing::warn!(error = %e, "disk cache unavailable"),
+            Err(e) => tracing::warn!(error = %e, "keš na disku nije dostupan"),
         }
     }
     let app = builder.build()?;
     Ok(app)
-}
-
-/// Links from the UI to the rest of the app: covers, saving the language, cache folder.
-pub fn ui_hooks(args: &Args, rt: tokio::runtime::Handle) -> duckify_views::Hooks {
-    let save_language: Arc<dyn Fn(duckify_i18n::Lang) + Send + Sync> = Arc::new(|lang| {
-        let r = ConfigStore::system()
-            .and_then(|s| s.update(|c| c.ui.language = Some(lang.code().to_string())));
-        if let Err(e) = r {
-            tracing::warn!(error = %e, "language not saved");
-        }
-    });
-    duckify_views::Hooks {
-        covers: covers(args, rt),
-        save_language: Some(save_language),
-        cache_dir: AppPaths::system().ok().map(|p| p.cache_dir),
-        clear_cache: None,
-    }
-}
-
-/// Omoti sa diska (preuzimaju se u pozadini). U demo režimu nema slika.
-fn covers(
-    args: &Args,
-    rt: tokio::runtime::Handle,
-) -> Option<(
-    duckify_views::Covers,
-    tokio::sync::mpsc::UnboundedReceiver<()>,
-)> {
-    if args.demo {
-        return None;
-    }
-    let dir = AppPaths::system().ok()?.cache_dir.join("covers");
-    let (store, ready) = duckify_images::CoverStore::new(dir, rt);
-    let lookup = move |url: &str| store.local(url);
-    Some((duckify_views::Covers(Arc::new(lookup)), ready))
 }
