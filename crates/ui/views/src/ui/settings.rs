@@ -18,10 +18,7 @@ fn row(t: &Theme, label: &str, value: impl IntoElement) -> Div {
         .items_center()
         .justify_between()
         .gap(m.space_4)
-        .min_h(m.row_height)
-        .py(m.space_2)
-        .border_b_1()
-        .border_color(c.separator)
+        .py(m.space_1)
         .text_size(m.text_base)
         .child(div().text_color(c.text).child(label.to_string()))
         .child(value)
@@ -81,7 +78,7 @@ pub fn render(
             .justify_between()
             .px(m.space_3)
             .py(m.space_1 + px(2.))
-            .rounded(m.radius_sm)
+            .rounded(m.radius_md)
             .border_1()
             .border_color(c.separator)
             .bg(c.hover)
@@ -96,7 +93,7 @@ pub fn render(
             .mt(m.space_1)
             .min_w(px(160.))
             .p(m.space_1)
-            .rounded(m.radius_sm)
+            .rounded(m.radius_md)
             .border_1()
             .border_color(c.separator)
             .bg(c.panel)
@@ -168,26 +165,39 @@ pub fn render(
                 })
                 .child(account_action),
         ))
-        .child(section_label(t, t_("settings.appearance")).mt(m.space_4))
+        .child(section_label(t, t_("settings.appearance")).mt(m.space_8))
         .child(row(t, &t_("settings.dark_mode"), theme_switch))
         .child(row(t, &t_("settings.language"), lang_select))
-        .child(section_label(t, t_("settings.sound")).mt(m.space_4))
+        .child(section_label(t, t_("settings.sound")).mt(m.space_8))
         .child(row(
             t,
             &t_("settings.output_device"),
             muted(vm.device.clone()),
         ))
-        .child(section_label(t, t_("settings.storage")).mt(m.space_4))
+        .child(section_label(t, t_("settings.storage")).mt(m.space_8))
         .child(row(
             t,
             &t_("settings.cache_folder"),
-            muted(cache_dir.as_ref().map_or_else(
-                || t_("settings.cache_unavailable"),
-                |d| d.display().to_string(),
-            ))
-            .text_size(m.text_xs)
-            .min_w(gpui::Pixels::ZERO)
-            .truncate(),
+            div()
+                .flex()
+                .flex_1()
+                .min_w(gpui::Pixels::ZERO)
+                .items_center()
+                .justify_end()
+                .gap(m.space_3)
+                .child(
+                    muted(cache_dir.as_ref().map_or_else(
+                        || t_("settings.cache_unavailable"),
+                        |d| d.display().to_string(),
+                    ))
+                    .text_size(m.text_xs)
+                    .min_w(gpui::Pixels::ZERO)
+                    .truncate(),
+                )
+                .child(muted(cache_dir.as_ref().map_or_else(
+                    || t_("settings.cache_unavailable"),
+                    |dir| format_size(cache_size(dir)),
+                ))),
         ))
         .when_some(cache_dir, |d, dir| {
             let open_dir = dir.clone();
@@ -195,8 +205,10 @@ pub fn render(
             d.child(
                 div()
                     .flex()
+                    .w_full()
+                    .justify_end()
                     .gap(m.space_3)
-                    .py(m.space_3)
+                    .py(m.space_2)
                     .child(
                         PillButton::new("cache-open", t_("settings.open_folder"))
                             .style(PillStyle::Secondary)
@@ -212,10 +224,43 @@ pub fn render(
                     ),
             )
         })
-        .child(section_label(t, t_("settings.shortcuts")).mt(m.space_4))
+        .child(section_label(t, t_("settings.shortcuts")).mt(m.space_8))
         .children(
             shortcuts
                 .into_iter()
                 .map(|(k, v)| row(t, &v, muted(k.to_string()))),
         )
+}
+
+fn cache_size(path: &std::path::Path) -> u64 {
+    let Ok(entries) = std::fs::read_dir(path) else {
+        return 0;
+    };
+
+    entries
+        .filter_map(Result::ok)
+        .map(|entry| {
+            let path = entry.path();
+            match entry.file_type() {
+                Ok(kind) if kind.is_file() => entry.metadata().map_or(0, |meta| meta.len()),
+                Ok(kind) if kind.is_dir() => cache_size(&path),
+                _ => 0,
+            }
+        })
+        .sum()
+}
+
+fn format_size(bytes: u64) -> String {
+    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
+    let mut size = bytes as f64;
+    let mut unit = 0;
+    while size >= 1024.0 && unit < UNITS.len() - 1 {
+        size /= 1024.0;
+        unit += 1;
+    }
+    if unit == 0 {
+        format!("{bytes} {}", UNITS[unit])
+    } else {
+        format!("{size:.1} {}", UNITS[unit])
+    }
 }
