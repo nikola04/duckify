@@ -250,7 +250,7 @@ pub fn build(
     // Refresh token ide u sistemski keyring, nikad u fajl.
     let secrets: Arc<dyn SecretStore> = Arc::new(KeyringSecretStore::new());
     let ls_cfg = LibrespotConfig {
-        // config.toml može da ga zameni; inače Duckify-jev podrazumevani.
+        // config.toml may name another app; otherwise Duckify's.
         web_api_client_id: cfg
             .spotify
             .web_api_client_id

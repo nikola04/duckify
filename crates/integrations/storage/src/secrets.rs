@@ -15,8 +15,15 @@ const BLOB_ACCOUNT: &str = "secrets";
 /// Linux Secret Service), servis [`SECRET_SERVICE`].
 ///
 /// Sve tajne su u **jednom** unosu i čitaju se najviše jednom po pokretanju, a upis
-/// se radi samo kad se vrednost promeni. Na macOS-u svaki pristup unosu iz nepotpisanog
-/// (razvojnog) binarnog fajla može da traži lozinku, pa je broj pristupa sveden na minimum.
+/// se radi samo kad se vrednost promeni.
+///
+/// macOS: the Keychain item's access list names the binary that created it, by its
+/// signature, and every build or release without a stable certificate is a new
+/// signature. For such an item, reading the password asks once, and updating it in
+/// place asks twice more (keyring's `set` first reads the item, then changes it).
+/// Deleting an item and adding a new one asks nothing, and the new item belongs to
+/// the running binary. So writes are delete + add, and after the one read at start
+/// the item is re-added right away: at most one prompt per new build, never more.
 #[derive(Debug)]
 pub struct KeyringSecretStore {
     service: String,
@@ -69,6 +76,13 @@ impl KeyringSecretStore {
                 Err(keyring::Error::NoEntry) => HashMap::new(),
                 Err(e) => return Err(map_keyring_err(e)),
             };
+            #[cfg(target_os = "macos")]
+            if !map.is_empty() {
+                // Take the item over, so this build's later writes and next start ask nothing.
+                if let Err(e) = self.write(&map) {
+                    tracing::warn!(error = %e, "keychain item not re-added");
+                }
+            }
             *guard = Some(map);
         }
         let map = guard.get_or_insert_with(HashMap::new);
@@ -84,6 +98,12 @@ impl KeyringSecretStore {
             };
         }
         let json = serde_json::to_string(map).map_err(|e| StorageError::Corrupt(e.to_string()))?;
+        // macOS: delete + add instead of an update (see the type's docs).
+        #[cfg(target_os = "macos")]
+        match entry.delete_credential() {
+            Ok(()) | Err(keyring::Error::NoEntry) => {}
+            Err(e) => tracing::warn!(error = %e, "old keychain item not deleted, updating it"),
+        }
         entry.set_password(&json).map_err(map_keyring_err)
     }
 }

@@ -14,6 +14,10 @@ pub(crate) const REFRESH_TOKEN_KEY: &str = "spotify-refresh-token";
 /// The `-v2` suffix asks for one new login when scopes change (Connect control).
 pub(crate) const WEB_REFRESH_TOKEN_KEY: &str = "spotify-webapi-refresh-token-v2";
 
+/// Stored instead of a refresh token when this account may not use the app (403),
+/// so later starts skip its browser consent. Logout removes it.
+const FORBIDDEN_MARK: &str = "forbidden";
+
 /// Token se osvežava ovoliko pre isteka.
 const REFRESH_MARGIN: Duration = Duration::from_secs(60);
 
@@ -40,6 +44,9 @@ pub(crate) struct TokenManager {
     redirect_uri: String,
     secrets: Arc<dyn SecretStore>,
     current: Mutex<Option<OAuthToken>>,
+    /// Only one refresh or login at a time. Spotify rotates refresh tokens, so two
+    /// parallel refreshes with the same token can revoke the login.
+    flight: Mutex<()>,
 }
 
 impl TokenManager {
@@ -73,6 +80,7 @@ impl TokenManager {
             redirect_uri: config.redirect_uri(),
             secrets,
             current: Mutex::new(None),
+            flight: Mutex::new(()),
         }
     }
 
@@ -86,13 +94,27 @@ impl TokenManager {
         b.build().map_err(map_oauth)
     }
 
-    /// Prvo sačuvani refresh token, pa (ako ga nema ili ne važi) prijava u pregledaču.
+    /// The current token, else the saved refresh token, else a browser login.
+    ///
+    /// The browser opens only when there is no saved login or Spotify rejected it.
+    /// A network error is returned as is, so starting offline does not open the browser.
     pub(crate) async fn obtain(&self) -> Result<OAuthToken, AuthError> {
+        let _flight = self.flight.lock().await;
+        if let Some(t) = self.fresh().await {
+            return Ok(t);
+        }
         match self.restore().await {
             Ok(Some(t)) => return Ok(t),
             Ok(None) => tracing::info!(key = self.secret_key, "no saved login, opening browser"),
+            Err(AuthError::InvalidCredentials) => {
+                tracing::warn!(
+                    key = self.secret_key,
+                    "saved login was rejected, opening browser"
+                )
+            }
             Err(e) => {
-                tracing::warn!(key = self.secret_key, error = %e, "saved login is invalid, opening browser")
+                tracing::warn!(key = self.secret_key, error = %e, "saved login not refreshed");
+                return Err(e);
             }
         }
         let token = self
@@ -100,42 +122,58 @@ impl TokenManager {
             .get_access_token_async()
             .await
             .map_err(map_oauth)?;
+        tracing::info!(key = self.secret_key, "browser login done");
         self.store(token.clone()).await;
         Ok(token)
     }
 
+    /// The token in memory, if it is not about to expire.
+    async fn fresh(&self) -> Option<OAuthToken> {
+        self.current
+            .lock()
+            .await
+            .clone()
+            .filter(|t| t.expires_at > Instant::now() + REFRESH_MARGIN)
+    }
+
     async fn restore(&self) -> Result<Option<OAuthToken>, AuthError> {
-        let refresh = self
-            .secrets
-            .get(self.secret_key)
-            .map_err(|e| AuthError::Other(e.to_string()))?;
-        let Some(refresh) = refresh else {
+        // An unreadable keyring must not lock the user out: log in again instead.
+        let refresh = self.secrets.get(self.secret_key).unwrap_or_else(|e| {
+            tracing::warn!(key = self.secret_key, error = %e, "saved login not readable");
+            None
+        });
+        let Some(refresh) = refresh.filter(|r| r != FORBIDDEN_MARK) else {
             return Ok(None);
         };
-        let token = self
-            .client(false)?
-            .refresh_token_async(&refresh)
-            .await
-            .map_err(map_oauth)?;
-        self.store(token.clone()).await;
+        let token = self.refresh(&refresh).await?;
         Ok(Some(token))
     }
 
-    /// Važeći token; osvežava ga ako ističe.
+    async fn refresh(&self, refresh_token: &str) -> Result<OAuthToken, AuthError> {
+        let token = self
+            .client(false)?
+            .refresh_token_async(refresh_token)
+            .await
+            .map_err(map_refresh)?;
+        tracing::debug!(key = self.secret_key, "token refreshed");
+        self.store(token.clone()).await;
+        Ok(token)
+    }
+
+    /// A valid token; refreshes it if it is about to expire.
     pub(crate) async fn valid(&self) -> Result<OAuthToken, AuthError> {
+        if let Some(t) = self.fresh().await {
+            return Ok(t);
+        }
+        let _flight = self.flight.lock().await;
+        // Another caller may have refreshed it while this one waited.
+        if let Some(t) = self.fresh().await {
+            return Ok(t);
+        }
         let current = self.current.lock().await.clone();
         match current {
-            Some(t) if t.expires_at > Instant::now() + REFRESH_MARGIN => Ok(t),
-            Some(t) => {
-                let fresh = self
-                    .client(false)?
-                    .refresh_token_async(&t.refresh_token)
-                    .await
-                    .map_err(map_oauth)?;
-                self.store(fresh.clone()).await;
-                Ok(fresh)
-            }
-            None => self.restore().await?.ok_or(AuthError::InvalidCredentials),
+            Some(t) if !t.refresh_token.is_empty() => self.refresh(&t.refresh_token).await,
+            _ => self.restore().await?.ok_or(AuthError::InvalidCredentials),
         }
     }
 
@@ -154,6 +192,19 @@ impl TokenManager {
         *self.current.lock().await = Some(token);
     }
 
+    /// Whether an earlier login found that this account may not use the app.
+    pub(crate) fn is_forbidden(&self) -> bool {
+        matches!(self.secrets.get(self.secret_key), Ok(Some(v)) if v == FORBIDDEN_MARK)
+    }
+
+    /// Remembers that this account may not use the app (one keyring write).
+    pub(crate) async fn mark_forbidden(&self) {
+        *self.current.lock().await = None;
+        if let Err(e) = self.secrets.set(self.secret_key, FORBIDDEN_MARK) {
+            tracing::warn!(error = %e, "403 not remembered; the next login will check again");
+        }
+    }
+
     pub(crate) async fn clear(&self) -> Result<(), AuthError> {
         *self.current.lock().await = None;
         self.secrets
@@ -168,6 +219,19 @@ pub(crate) fn to_access_token(t: &OAuthToken) -> AccessToken {
     AccessToken {
         value: t.access_token.clone(),
         expires_at: SystemTime::now() + left,
+    }
+}
+
+/// A refresh error: Spotify's answer means the login is no longer valid; anything
+/// else (no network, timeout) is a network error and the saved login stays.
+fn map_refresh(e: OAuthError) -> AuthError {
+    match e {
+        OAuthError::ExchangeCode { e } if e.starts_with("Server returned error response") => {
+            tracing::warn!(error = %e, "Spotify rejected the refresh token");
+            AuthError::InvalidCredentials
+        }
+        OAuthError::ExchangeCode { e } => AuthError::Network(e),
+        other => AuthError::Other(other.to_string()),
     }
 }
 
@@ -230,6 +294,32 @@ mod tests {
         web.clear().await.unwrap();
         assert_eq!(store.get(REFRESH_TOKEN_KEY).unwrap().as_deref(), Some("s"));
         assert_eq!(store.get(WEB_REFRESH_TOKEN_KEY).unwrap(), None);
+    }
+
+    #[test]
+    fn refresh_errors_keep_the_login_when_offline() {
+        let rejected = OAuthError::ExchangeCode {
+            e: "Server returned error response: invalid_grant: Refresh token revoked".into(),
+        };
+        assert_eq!(map_refresh(rejected), AuthError::InvalidCredentials);
+        let offline = OAuthError::ExchangeCode {
+            e: "Request failed".into(),
+        };
+        assert!(matches!(map_refresh(offline), AuthError::Network(_)));
+    }
+
+    #[tokio::test]
+    async fn forbidden_mark_is_not_a_refresh_token() {
+        let store: Arc<dyn SecretStore> = Arc::new(Mem::default());
+        let web = TokenManager::for_web_api(&LibrespotConfig::default(), store.clone()).unwrap();
+        assert!(!web.is_forbidden());
+        web.store(token("w")).await;
+        web.mark_forbidden().await;
+        assert!(web.is_forbidden());
+        assert!(web.current.lock().await.is_none());
+        assert!(web.restore().await.unwrap().is_none());
+        web.clear().await.unwrap();
+        assert!(!web.is_forbidden());
     }
 
     #[tokio::test]
