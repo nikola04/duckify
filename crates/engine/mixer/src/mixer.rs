@@ -522,8 +522,14 @@ impl Mixer {
         self.current.as_ref()?.stream.duration()
     }
 
+    /// Ramps to `volume` while playing; with nothing playing it applies at once,
+    /// so the first samples of the next track are never louder than the setting.
     pub fn set_volume(&mut self, volume: f32) {
-        self.gain.set_target(volume);
+        if self.current.is_none() {
+            self.gain.jump(volume);
+        } else {
+            self.gain.set_target(volume);
+        }
     }
 
     pub fn volume(&self) -> f32 {

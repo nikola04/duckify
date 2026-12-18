@@ -38,6 +38,12 @@ impl Gain {
         self.target = sanitize(volume);
     }
 
+    /// Sets the volume at once, without a ramp (nothing is playing yet).
+    pub fn jump(&mut self, volume: f32) {
+        self.target = sanitize(volume);
+        self.current = self.target;
+    }
+
     pub fn target(&self) -> f32 {
         self.target
     }
@@ -88,6 +94,15 @@ fn sanitize(v: f32) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn jump_applies_without_ramp() {
+        let mut g = Gain::new(1.0, Duration::from_millis(50), 1000, 1);
+        g.jump(0.2);
+        let mut s = [1.0f32; 4];
+        g.apply(&mut s);
+        assert!(s.iter().all(|v| (*v - 0.2).abs() < 1e-6), "{s:?}");
+    }
+
     use super::*;
 
     #[test]

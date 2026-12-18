@@ -7,8 +7,7 @@ use duckify_app::{AppHandle, RepeatMode};
 use duckify_components::{Cover, Icon, IconButton, IconName, ThinSlider, SPOTIFY_ICON_PATH};
 use duckify_theme::{Appearance, Theme};
 use gpui::{
-    anchored, deferred, div, point, prelude::*, px, svg, BoxShadow, Div, Entity, FontWeight, Hsla,
-    Pixels, SharedString,
+    div, point, prelude::*, px, svg, BoxShadow, Div, Entity, FontWeight, Hsla, Pixels, SharedString,
 };
 
 /// Oznaka kvaliteta (npr. „Ogg Vorbis · 320 kbps“).
@@ -158,8 +157,9 @@ fn devices_button(
     let close = shell.clone();
     let list = div()
         .id("devices-menu")
-        .mb(m.space_2)
         .w(px(300.))
+        .max_h(px(420.))
+        .overflow_y_scroll()
         .p(m.space_2)
         .rounded(m.radius_md)
         .border_1()
@@ -197,21 +197,15 @@ fn devices_button(
                 Some(name.clone()),
             )
         }));
-    div()
-        .flex_none()
-        .flex()
-        .flex_col()
-        .items_end()
-        .child(
-            deferred(
-                anchored()
-                    .anchor(gpui::Anchor::BottomRight)
-                    .snap_to_window_with_margin(px(8.))
-                    .child(list),
-            )
-            .with_priority(2),
-        )
-        .child(button)
+    // Above the button, right-aligned with it (same as the quality tooltip);
+    // the bar floats over the content, so the menu does too.
+    div().relative().flex_none().child(button).child(
+        div()
+            .absolute()
+            .bottom(m.bar_button + m.space_3)
+            .right(-m.space_2)
+            .child(list),
+    )
 }
 
 /// Najmanja širina trake na kojoj se prikazuje kvalitet zvuka.
