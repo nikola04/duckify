@@ -22,6 +22,9 @@ pub struct ShellVm {
     _bridge: Task<()>,
 }
 
+/// Koliko dugo poruka stoji pre nego što se sama skloni.
+const NOTICE_TTL: std::time::Duration = std::time::Duration::from_secs(6);
+
 impl ShellVm {
     pub fn new(app: AppHandle, cx: &mut Context<Self>) -> Self {
         let mut rx = app.subscribe();
@@ -30,7 +33,7 @@ impl ShellVm {
             while rx.changed().await.is_ok() {
                 let next = rx.borrow_and_update().clone();
                 let alive = this.update(cx, |vm, cx| {
-                    vm.apply(next);
+                    vm.apply(next, cx);
                     cx.notify();
                 });
                 if alive.is_err() {
@@ -49,7 +52,17 @@ impl ShellVm {
         }
     }
 
-    fn apply(&mut self, state: AppState) {
+    fn apply(&mut self, state: AppState, cx: &mut Context<Self>) {
+        // Nove poruke se same sklanjaju posle nekoliko sekundi.
+        let newest = self.state.notice_seq;
+        for n in state.notices.iter().filter(|n| n.id > newest) {
+            let (app, id) = (self.app.clone(), n.id);
+            cx.spawn(async move |_, cx| {
+                cx.background_executor().timer(NOTICE_TTL).await;
+                app.dismiss_notice(id);
+            })
+            .detach();
+        }
         self.state = state;
     }
 
