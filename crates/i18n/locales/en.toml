@@ -1,0 +1,95 @@
+# Duckify UI strings (English, default). Keys are shared by all languages.
+# Placeholders: {name}. Plurals: .one / .other (other languages may add .few).
+
+[nav]
+home = "Home"
+saved = "Liked Songs"
+search = "Search"
+settings = "Settings"
+
+[common]
+loading = "Loading…"
+error = "Error: {error}"
+
+[search]
+placeholder = "Songs, albums, artists"
+hint = "Type the name of a song, album or artist."
+no_results = "No results for “{query}”."
+searching = "Searching…"
+tracks = "Songs"
+albums_playlists = "Albums and playlists"
+artists = "Artists"
+
+[list]
+kind_saved = "Liked Songs"
+kind_playlist = "Playlist"
+kind_album = "Album"
+saved_title = "Liked Songs"
+empty = "This list is empty."
+play = "Play"
+shuffle = "Shuffle"
+col_title = "Title"
+col_album = "Album"
+col_duration = "Duration"
+
+[list.tracks]
+one = "{n} song"
+other = "{n} songs"
+
+[home]
+greeting = "Hi, {name}"
+welcome = "Welcome"
+your_playlists = "Your playlists"
+no_playlists = "No playlists yet."
+
+[sidebar]
+playlists = "Playlists"
+
+[queue]
+now_playing = "Now playing"
+empty = "Play a song and it will show up here."
+up_next_manual = "Next in queue"
+up_next = "Next up"
+
+[player]
+nothing_playing = "Nothing playing"
+play = "Play"
+pause = "Pause"
+
+[settings]
+title = "Settings"
+account = "Account"
+appearance = "Appearance"
+theme = "Theme"
+dark = "Dark"
+light = "Light"
+language = "Language"
+sound = "Sound"
+output_device = "Output device"
+default_output = "Default output"
+shortcuts = "Shortcuts"
+logout = "Log out"
+login = "Log in"
+logging_in = "Logging in…"
+logged_out = "Not logged in"
+login_failed = "Sign-in failed: {error}"
+premium = "Premium"
+free = "Free"
+
+[shortcuts]
+space = "Space"
+play_pause = "Play / pause"
+seek = "Seek 5 s"
+search = "Search"
+saved = "Liked Songs"
+next_prev = "Next / previous"
+back_forward = "Back / forward"
+
+[notice]
+logout_failed = "Log out failed: {error}"
+cannot_play = "Can't play “{name}”: {error}"
+failed = "{action} failed: {error}"
+action_save = "Saving"
+action_remove = "Removing"
+action_add_to_playlist = "Adding to playlist"
+action_remove_from_playlist = "Removing from playlist"

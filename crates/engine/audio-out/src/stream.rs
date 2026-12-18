@@ -60,7 +60,7 @@ impl Backend for CpalBackend {
             other => Err(OutputError::UnsupportedFormat(other.to_string())),
         }?;
         tracing::info!(
-            "otvoren izlaz {:?}: {} Hz, {} kanala, {sample_format}",
+            "opened output {:?}: {} Hz, {} channels, {sample_format}",
             device_name,
             format.sample_rate.get(),
             format.channels.get()

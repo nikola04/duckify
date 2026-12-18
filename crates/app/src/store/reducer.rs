@@ -14,7 +14,10 @@ pub fn reduce(state: &mut AppState, action: Action) {
                 state.library = LibraryState::default();
             }
             if let SessionStatus::Failed(msg) = &s {
-                push_notice(state, format!("Prijava nije uspela: {msg}"));
+                push_notice(
+                    state,
+                    duckify_i18n::tf("settings.login_failed", &[("error", &msg)]),
+                );
             }
             state.session = s;
         }
@@ -111,7 +114,7 @@ pub fn reduce(state: &mut AppState, action: Action) {
                 }
                 Err(e) if list.refreshing => {
                     // Osvežavanje nije uspelo: ostaje keširana verzija.
-                    tracing::warn!(error = %e, "osvežavanje liste nije uspelo");
+                    tracing::warn!(error = %e, "list refresh failed");
                     list.refreshing = false;
                     list.pending.clear();
                 }
@@ -188,7 +191,10 @@ fn reduce_player(state: &mut AppState, e: PlayerEvent) {
                 .tracks
                 .get(&track)
                 .map_or_else(|| track.to_string(), |t| t.name.clone());
-            push_notice(state, format!("Ne mogu da pustim „{name}“: {error}"));
+            push_notice(
+                state,
+                duckify_i18n::tf("notice.cannot_play", &[("name", &name), ("error", &error)]),
+            );
         }
         PlayerEvent::Underrun => {}
         PlayerEvent::DeviceChanged { name } => pb.device = name,

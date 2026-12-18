@@ -63,14 +63,17 @@ pub fn render(
                 .text_color(c.text)
                 .child(greeting.to_string()),
         )
-        .child(section_label(t, "Tvoje plejliste"))
+        .child(section_label(t, duckify_i18n::t("home.your_playlists")))
         .map(|d| {
             if vm.loading {
-                d.child(message(t, "Učitavanje…"))
+                d.child(message(t, duckify_i18n::t("common.loading")))
             } else if let Some(e) = &vm.error {
-                d.child(message(t, format!("Greška: {e}")))
+                d.child(message(
+                    t,
+                    duckify_i18n::tf("common.error", &[("error", e)]),
+                ))
             } else if vm.playlists.is_empty() {
-                d.child(message(t, "Još nema plejlista."))
+                d.child(message(t, duckify_i18n::t("home.no_playlists")))
             } else {
                 d.child(cards)
             }

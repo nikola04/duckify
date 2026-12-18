@@ -42,12 +42,12 @@ impl Default for MixerConfig {
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
 pub enum MixerError {
     /// Tok nije u formatu miksera (resampling radi audio-out, ne mikser).
-    #[error("format toka {got:?} ne odgovara mikseru {expected:?}")]
+    #[error("stream format {got:?} does not match mixer {expected:?}")]
     FormatMismatch {
         expected: AudioFormat,
         got: AudioFormat,
     },
-    #[error("nema trenutne pesme")]
+    #[error("no current track")]
     NothingPlaying,
     #[error(transparent)]
     Source(#[from] SourceError),

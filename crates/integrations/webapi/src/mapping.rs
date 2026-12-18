@@ -43,7 +43,7 @@ pub(crate) fn check_status(resp: &HttpResponse) -> Result<(), CatalogError> {
             let msg = serde_json::from_str::<ErrorEnvelope>(&resp.body)
                 .ok()
                 .and_then(|e| e.error.message)
-                .unwrap_or_else(|| "nepoznata greška".to_owned());
+                .unwrap_or_else(|| "unknown error".to_owned());
             Err(CatalogError::Other(format!("HTTP {s}: {msg}")))
         }
     }
@@ -325,7 +325,7 @@ fn map_track(t: TrackDto, album_override: Option<&AlbumRef>) -> Option<Track> {
     });
     let playable = !t.is_local && t.is_playable.unwrap_or(true) && t.restrictions.is_none();
     if let Some(r) = &t.restrictions {
-        tracing::trace!(reason = ?r.reason, "pesma ima ograničenja");
+        tracing::trace!(reason = ?r.reason, "track has restrictions");
     }
     Some(Track {
         id,
@@ -499,7 +499,7 @@ pub(crate) fn contains(body: &str, expected: usize) -> Result<Vec<bool>, Catalog
     let v: Vec<bool> = parse(body)?;
     if v.len() != expected {
         return Err(CatalogError::Decode(format!(
-            "očekivano {expected} vrednosti, stiglo {}",
+            "expected {expected} values, got {}",
             v.len()
         )));
     }

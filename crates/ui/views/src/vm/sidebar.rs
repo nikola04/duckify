@@ -22,13 +22,13 @@ impl NavSection {
         }
     }
 
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Home => "Početna",
-            Self::Saved => "Omiljene pesme",
-            Self::Search => "Pretraga",
-            Self::Settings => "Podešavanja",
-        }
+    pub fn label(self) -> String {
+        duckify_i18n::t(match self {
+            Self::Home => "nav.home",
+            Self::Saved => "nav.saved",
+            Self::Search => "nav.search",
+            Self::Settings => "nav.settings",
+        })
     }
 }
 

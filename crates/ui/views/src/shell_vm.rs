@@ -154,6 +154,18 @@ impl ShellVm {
         cx.notify();
     }
 
+    /// Menja jezik UI-ja odmah i pamti izbor (ako je sastavljač dao gde).
+    pub fn set_language(&mut self, lang: duckify_i18n::Lang, cx: &mut Context<Self>) {
+        duckify_i18n::set_lang(lang);
+        if let Some(hooks) = cx.try_global::<crate::Hooks>() {
+            if let Some(save) = &hooks.save_language {
+                save(lang);
+            }
+        }
+        cx.refresh_windows();
+        cx.notify();
+    }
+
     pub fn toggle_mute(&mut self, cx: &mut Context<Self>) {
         let vol = self.state.playback.volume;
         if vol > 0.0 {

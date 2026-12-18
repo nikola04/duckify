@@ -89,7 +89,7 @@ impl KeyValueStore for RedbStore {
             let raw = guard.value();
             if raw.len() < HEADER {
                 return Err(StorageError::Corrupt(format!(
-                    "unos '{key}' je kraći od zaglavlja"
+                    "entry '{key}' is shorter than its header"
                 )));
             }
             if !is_expired(raw, now) {
@@ -159,7 +159,7 @@ fn db_err(e: impl Into<redb::Error>) -> StorageError {
     match e.into() {
         redb::Error::Io(e) => StorageError::Io(e.to_string()),
         redb::Error::DatabaseAlreadyOpen => {
-            StorageError::Io("keš je već otvoren u drugom procesu".into())
+            StorageError::Io("cache is already open in another process".into())
         }
         other => StorageError::Corrupt(other.to_string()),
     }

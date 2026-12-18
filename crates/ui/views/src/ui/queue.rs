@@ -77,7 +77,7 @@ pub fn render(vm: &QueueVm, shell: &Entity<ShellVm>, t: &Theme, cx: &App) -> imp
                         .text_size(m.text_title - gpui::px(2.))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(c.text)
-                        .child("Sada svira"),
+                        .child(duckify_i18n::t("queue.now_playing")),
                 )
                 .child(
                     IconButton::new("queue-close", IconName::Close)
@@ -117,18 +117,18 @@ pub fn render(vm: &QueueVm, shell: &Entity<ShellVm>, t: &Theme, cx: &App) -> imp
                 div()
                     .text_size(m.text_base)
                     .text_color(c.text_muted)
-                    .child("Pusti pesmu da bi se pojavila ovde."),
+                    .child(duckify_i18n::t("queue.empty")),
             );
         }
     }
     if !vm.up_next.is_empty() {
         col = col
-            .child(section_label(t, "Sledeće u redu").mt(m.space_3))
+            .child(section_label(t, duckify_i18n::t("queue.up_next_manual")).mt(m.space_3))
             .children(vm.up_next.iter().map(|e| entry_row(e, &app, t)));
     }
     if !vm.next_in_context.is_empty() {
         col = col
-            .child(section_label(t, "Sledeće").mt(m.space_3))
+            .child(section_label(t, duckify_i18n::t("queue.up_next")).mt(m.space_3))
             .children(vm.next_in_context.iter().map(|e| entry_row(e, &app, t)));
     }
     col

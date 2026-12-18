@@ -9,9 +9,9 @@ use thiserror::Error;
 
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
 pub enum PlaybackError {
-    #[error("izvor: {0}")]
+    #[error("source: {0}")]
     Source(#[from] SourceError),
-    #[error("izlaz: {0}")]
+    #[error("output: {0}")]
     Output(#[from] OutputError),
     #[error("{0}")]
     Other(String),

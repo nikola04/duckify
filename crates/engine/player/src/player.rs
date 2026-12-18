@@ -337,7 +337,7 @@ impl<O: AudioSink> Engine<O> {
                     .chain(snap.next_in_context.iter())
                     .position(|id| *id == target)
                 else {
-                    tracing::warn!(%target, "pesma nije u redu");
+                    tracing::warn!(%target, "track not in queue");
                     return;
                 };
                 self.failures = 0;
@@ -457,7 +457,7 @@ impl<O: AudioSink> Engine<O> {
                 });
             }
             Err(error) => {
-                tracing::warn!(%track, %error, "pesma nije otvorena");
+                tracing::warn!(%track, %error, "failed to open track");
                 self.failures += 1;
                 self.emit(PlayerEvent::TrackFailed {
                     track: track.clone(),
@@ -504,11 +504,11 @@ impl<O: AudioSink> Engine<O> {
                 };
                 let plan = self.fade.decide(FadeContext { same_album });
                 if let Err(e) = self.mixer.preload(track.clone(), stream, plan) {
-                    tracing::warn!(%track, error = %e, "preload odbijen");
+                    tracing::warn!(%track, error = %e, "preload rejected");
                 }
             }
             // Pokušaće ponovo kao obično otvaranje kad trenutna pesma završi.
-            Err(e) => tracing::warn!(%track, error = %e, "preload nije uspeo"),
+            Err(e) => tracing::warn!(%track, error = %e, "preload failed"),
         }
     }
 
@@ -560,7 +560,7 @@ impl<O: AudioSink> Engine<O> {
                         });
                     }
                 }
-                Err(e) => tracing::warn!(error = %e, "seek nije uspeo"),
+                Err(e) => tracing::warn!(error = %e, "seek failed"),
             },
             Effect::Advance => self.advance_naturally(),
         }
@@ -597,7 +597,7 @@ impl<O: AudioSink> Engine<O> {
             if written < info.written {
                 tracing::warn!(
                     lost = info.written - written,
-                    "izlaz je primio manje nego što je javio"
+                    "output accepted fewer samples than reported"
                 );
             }
             let mut drained = false;
@@ -620,7 +620,7 @@ impl<O: AudioSink> Engine<O> {
             MixerEvent::TrackStarted(track) => {
                 let advanced = self.queue.advance(false).map(|i| i.id.clone());
                 if advanced.as_ref() != Some(&track) {
-                    tracing::warn!(%track, ?advanced, "red i mikser se ne slažu");
+                    tracing::warn!(%track, ?advanced, "queue and mixer disagree");
                 }
                 self.preload_wanted = false;
                 self.preload_pending = None;
@@ -647,7 +647,7 @@ impl<O: AudioSink> Engine<O> {
                     self.emit(PlayerEvent::Underrun);
                 }
                 SinkEvent::DeviceChanged { name } => self.emit(PlayerEvent::DeviceChanged { name }),
-                SinkEvent::Error(error) => tracing::warn!(%error, "greška izlaza"),
+                SinkEvent::Error(error) => tracing::warn!(%error, "output error"),
             }
         }
     }

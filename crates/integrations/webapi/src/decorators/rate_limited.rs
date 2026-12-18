@@ -138,7 +138,7 @@ impl<T> RateLimited<T> {
                     if retries >= self.config.max_retries || wait > self.config.max_wait {
                         return Err(CatalogError::RateLimited { retry_after });
                     }
-                    tracing::warn!(?wait, "web api: 429, čekam");
+                    tracing::warn!(?wait, "web api: 429, waiting");
                     retries += 1;
                 }
                 r => return r,

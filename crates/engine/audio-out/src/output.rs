@@ -163,7 +163,7 @@ impl AudioOutput {
             return Err(OutputError::UnsupportedFormat(format!("{input:?}")));
         }
         if config.buffer.is_zero() {
-            return Err(OutputError::Backend("bafer ne može biti 0 ms".into()));
+            return Err(OutputError::Backend("buffer cannot be 0 ms".into()));
         }
         let ch = usize::from(input.channels.get());
         let capacity = AudioFormat {

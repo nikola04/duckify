@@ -60,7 +60,7 @@ pub fn system_or_noop(config: SouvlakiConfig) -> Box<dyn MediaControls> {
     match SouvlakiMediaControls::new(config) {
         Ok(c) => Box::new(c),
         Err(e) => {
-            tracing::warn!(error = %e, "medijski tasteri nisu dostupni");
+            tracing::warn!(error = %e, "media keys unavailable");
             Box::new(NoopMediaControls)
         }
     }

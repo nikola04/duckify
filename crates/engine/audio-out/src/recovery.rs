@@ -102,7 +102,7 @@ impl Control {
             let _ = tx.send(Msg::Device(ev));
         }));
         if let Err(e) = result {
-            tracing::warn!("praćenje uređaja nije pokrenuto: {e}");
+            tracing::warn!("device watcher not started: {e}");
         }
     }
 
@@ -130,10 +130,10 @@ impl Control {
                         continue;
                     }
                     if error == OutputError::DeviceLost {
-                        tracing::warn!("uređaj {:?} je nestao; ponovo otvaram", self.current);
+                        tracing::warn!("device {:?} disappeared; reopening", self.current);
                         let _ = self.reopen(true);
                     } else {
-                        tracing::warn!("greška streama: {error}");
+                        tracing::warn!("stream error: {error}");
                     }
                 }
                 Some(Msg::Device(ev)) => self.on_device(ev),
@@ -196,7 +196,7 @@ impl Control {
                 .backend
                 .open(Some(name), render.clone(), on_error.clone())
                 .or_else(|e| {
-                    tracing::warn!("uređaj {name:?} nije dostupan ({e}); koristim podrazumevani");
+                    tracing::warn!("device {name:?} unavailable ({e}); using default");
                     self.backend.open(None, render, on_error)
                 }),
             None => self.backend.open(None, render, on_error),
@@ -220,7 +220,7 @@ impl Control {
                 self.broken = false;
                 self.failures = 0;
                 if announce {
-                    tracing::info!("izlaz ponovo otvoren na {name:?}");
+                    tracing::info!("output reopened on {name:?}");
                     let _ = self.events.send(SinkEvent::DeviceChanged { name });
                 }
                 Ok(())
@@ -231,10 +231,7 @@ impl Control {
                 if self.failures == 1 && announce {
                     let _ = self.events.send(SinkEvent::Error(e.clone()));
                 }
-                tracing::warn!(
-                    "otvaranje izlaza nije uspelo ({e}); pokušaj {}",
-                    self.failures
-                );
+                tracing::warn!("opening output failed ({e}); attempt {}", self.failures);
                 Err(e)
             }
         }

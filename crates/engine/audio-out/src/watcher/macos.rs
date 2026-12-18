@@ -158,7 +158,7 @@ impl DeviceWatcher for CoreAudioWatcher {
                     }
                 }
                 return Err(OutputError::Backend(format!(
-                    "CoreAudio listener nije registrovan (status {status})"
+                    "CoreAudio listener not registered (status {status})"
                 )));
             }
         }

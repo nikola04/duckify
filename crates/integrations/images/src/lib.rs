@@ -75,7 +75,7 @@ impl CoverStore {
                     }
                     let _ = this.ready.send(());
                 }
-                Err(e) => tracing::debug!(%url, error = %e, "omot nije preuzet"),
+                Err(e) => tracing::debug!(%url, error = %e, "cover not downloaded"),
             }
         });
         None

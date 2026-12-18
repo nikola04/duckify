@@ -87,7 +87,7 @@ impl<A: AuthProvider, H: HttpTransport> WebApiCatalog<A, H> {
             bearer: token.value,
             body,
         };
-        tracing::debug!(method = ?req.method, url = %req.url, "web api zahtev");
+        tracing::debug!(method = ?req.method, url = %req.url, "web api request");
         let resp = self.http.send(req).await?;
         mapping::check_status(&resp)?;
         Ok(resp)

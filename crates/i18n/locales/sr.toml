@@ -1,0 +1,96 @@
+# Duckify tekstovi (srpski). Ključevi su isti kao u en.toml.
+# Množina: .one (1, 21…) / .few (2–4, 22–24…) / .other.
+
+[nav]
+home = "Početna"
+saved = "Omiljene pesme"
+search = "Pretraga"
+settings = "Podešavanja"
+
+[common]
+loading = "Učitavanje…"
+error = "Greška: {error}"
+
+[search]
+placeholder = "Pesme, albumi, izvođači"
+hint = "Upiši naziv pesme, albuma ili izvođača."
+no_results = "Nema rezultata za „{query}“."
+searching = "Tražim…"
+tracks = "Pesme"
+albums_playlists = "Albumi i plejliste"
+artists = "Izvođači"
+
+[list]
+kind_saved = "Omiljene pesme"
+kind_playlist = "Plejlista"
+kind_album = "Album"
+saved_title = "Omiljene pesme"
+empty = "Lista je prazna."
+play = "Pusti"
+shuffle = "Nasumično"
+col_title = "Naslov"
+col_album = "Album"
+col_duration = "Trajanje"
+
+[list.tracks]
+one = "{n} pesma"
+few = "{n} pesme"
+other = "{n} pesama"
+
+[home]
+greeting = "Zdravo, {name}"
+welcome = "Dobro došao"
+your_playlists = "Tvoje plejliste"
+no_playlists = "Još nema plejlista."
+
+[sidebar]
+playlists = "Plejliste"
+
+[queue]
+now_playing = "Sada svira"
+empty = "Pusti pesmu da bi se pojavila ovde."
+up_next_manual = "Sledeće u redu"
+up_next = "Sledeće"
+
+[player]
+nothing_playing = "Ništa ne svira"
+play = "Pusti"
+pause = "Pauziraj"
+
+[settings]
+title = "Podešavanja"
+account = "Nalog"
+appearance = "Izgled"
+theme = "Tema"
+dark = "Tamna"
+light = "Svetla"
+language = "Jezik"
+sound = "Zvuk"
+output_device = "Izlazni uređaj"
+default_output = "Podrazumevani izlaz"
+shortcuts = "Prečice"
+logout = "Odjavi se"
+login = "Prijavi se"
+logging_in = "Prijavljivanje…"
+logged_out = "Nisi prijavljen"
+login_failed = "Prijava nije uspela: {error}"
+premium = "Premium"
+free = "Besplatan"
+
+[shortcuts]
+space = "Razmak"
+play_pause = "Pusti / pauziraj"
+seek = "Premotaj 5 s"
+search = "Pretraga"
+saved = "Omiljene pesme"
+next_prev = "Sledeća / prethodna"
+back_forward = "Nazad / napred"
+
+[notice]
+logout_failed = "Odjava nije uspela: {error}"
+cannot_play = "Ne mogu da pustim „{name}“: {error}"
+failed = "{action} nije uspelo: {error}"
+action_save = "Čuvanje"
+action_remove = "Uklanjanje"
+action_add_to_playlist = "Dodavanje u plejlistu"
+action_remove_from_playlist = "Uklanjanje iz plejliste"

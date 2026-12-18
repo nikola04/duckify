@@ -110,6 +110,9 @@ pub struct SpotifyConfig {
 #[serde(default)]
 pub struct UiConfig {
     pub theme: Theme,
+    /// UI language code (`en`, `sr`); missing means English.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
 }
 
 /// Cela konfiguracija. `version` se ne čuva ovde: dodaje ga [`ConfigStore`] pri upisu.
@@ -187,7 +190,7 @@ impl ConfigStore {
         };
         let (config, migrated_from) = parse(&text)?;
         if let Some(from) = migrated_from {
-            tracing::info!(from, to = CONFIG_VERSION, "konfiguracija migrirana");
+            tracing::info!(from, to = CONFIG_VERSION, "config migrated");
             self.save(&config)?;
         }
         Ok(config)
@@ -246,7 +249,7 @@ fn parse(text: &str) -> Result<(Config, Option<u32>), StorageError> {
     };
     if version > CONFIG_VERSION {
         return Err(StorageError::Corrupt(format!(
-            "konfiguracija je verzije {version}, a ova aplikacija zna najviše {CONFIG_VERSION}"
+            "config is version {version}, but this app supports at most {CONFIG_VERSION}"
         )));
     }
     let mut v = version;
@@ -340,7 +343,10 @@ mod tests {
             spotify: SpotifyConfig {
                 web_api_client_id: Some("abc123".into()),
             },
-            ui: UiConfig { theme: Theme::Dark },
+            ui: UiConfig {
+                theme: Theme::Dark,
+                language: Some("sr".into()),
+            },
             backend: Backend::Librespot,
         };
         s.save(&c).unwrap();

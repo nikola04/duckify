@@ -4,6 +4,7 @@ use super::section_label;
 use crate::shell_vm::ShellVm;
 use crate::vm::SettingsVm;
 use duckify_components::{PillButton, PillStyle};
+use duckify_i18n::{t as t_, Lang};
 use duckify_theme::{Appearance, Theme};
 use gpui::{div, prelude::*, Div, Entity, FontWeight, SharedString};
 
@@ -29,23 +30,24 @@ pub fn render(vm: &SettingsVm, shell: &Entity<ShellVm>, t: &Theme) -> impl IntoE
 
     let s1 = shell.clone();
     let account_action = if vm.logged_in {
-        PillButton::new("logout", "Odjavi se").on_click(move |_, cx| s1.read(cx).app().logout())
+        PillButton::new("logout", t_("settings.logout"))
+            .on_click(move |_, cx| s1.read(cx).app().logout())
     } else {
         PillButton::new(
             "login",
-            if vm.busy {
-                "Prijavljivanje…"
+            t_(if vm.busy {
+                "settings.logging_in"
             } else {
-                "Prijavi se"
-            },
+                "settings.login"
+            }),
         )
         .style(PillStyle::Primary)
         .on_click(move |_, cx| s1.read(cx).app().login())
     };
 
-    let theme_btn = |ap: Appearance, label: &'static str| {
+    let theme_btn = |ap: Appearance, key: &'static str| {
         let shell = shell.clone();
-        PillButton::new(label, label)
+        PillButton::new(key, t_(key))
             .style(if vm.appearance == ap {
                 PillStyle::Primary
             } else {
@@ -54,14 +56,25 @@ pub fn render(vm: &SettingsVm, shell: &Entity<ShellVm>, t: &Theme) -> impl IntoE
             .on_click(move |_, cx| shell.update(cx, |s, cx| s.set_appearance(ap, cx)))
     };
 
+    let lang_btn = |lang: Lang| {
+        let shell = shell.clone();
+        PillButton::new(lang.code(), lang.native_name())
+            .style(if duckify_i18n::lang() == lang {
+                PillStyle::Primary
+            } else {
+                PillStyle::Secondary
+            })
+            .on_click(move |_, cx| shell.update(cx, |s, cx| s.set_language(lang, cx)))
+    };
+
     let p = t.platform.shortcut_prefix();
-    let shortcuts: [(SharedString, &str); 6] = [
-        ("Razmak".into(), "Pusti / pauziraj"),
-        ("← / →".into(), "Premotaj 5 s"),
-        (format!("{p}F").into(), "Pretraga"),
-        (format!("{p}L").into(), "Omiljene pesme"),
-        (format!("{p}→ / {p}←").into(), "Sledeća / prethodna"),
-        (format!("{p}[ / {p}]").into(), "Nazad / napred"),
+    let shortcuts: [(SharedString, String); 6] = [
+        (t_("shortcuts.space").into(), t_("shortcuts.play_pause")),
+        ("← / →".into(), t_("shortcuts.seek")),
+        (format!("{p}F").into(), t_("shortcuts.search")),
+        (format!("{p}L").into(), t_("shortcuts.saved")),
+        (format!("{p}→ / {p}←").into(), t_("shortcuts.next_prev")),
+        (format!("{p}[ / {p}]").into(), t_("shortcuts.back_forward")),
     ];
 
     div()
@@ -75,9 +88,9 @@ pub fn render(vm: &SettingsVm, shell: &Entity<ShellVm>, t: &Theme) -> impl IntoE
                 .text_size(m.text_display * 0.7)
                 .font_weight(FontWeight::BOLD)
                 .text_color(c.text)
-                .child("Podešavanja"),
+                .child(t_("settings.title")),
         )
-        .child(section_label(t, "Nalog").mt(m.space_4))
+        .child(section_label(t, t_("settings.account")).mt(m.space_4))
         .child(row(
             t,
             &vm.account,
@@ -86,30 +99,42 @@ pub fn render(vm: &SettingsVm, shell: &Entity<ShellVm>, t: &Theme) -> impl IntoE
                 .items_center()
                 .gap(m.space_3)
                 .when_some(vm.premium, |d, p| {
-                    d.child(muted(if p {
-                        "Premium".into()
+                    d.child(muted(t_(if p {
+                        "settings.premium"
                     } else {
-                        "Besplatan".into()
-                    }))
+                        "settings.free"
+                    })))
                 })
                 .child(account_action),
         ))
-        .child(section_label(t, "Izgled").mt(m.space_4))
+        .child(section_label(t, t_("settings.appearance")).mt(m.space_4))
         .child(row(
             t,
-            "Tema",
+            &t_("settings.theme"),
             div()
                 .flex()
                 .gap(m.space_3)
-                .child(theme_btn(Appearance::Dark, "Tamna"))
-                .child(theme_btn(Appearance::Light, "Svetla")),
+                .child(theme_btn(Appearance::Dark, "settings.dark"))
+                .child(theme_btn(Appearance::Light, "settings.light")),
         ))
-        .child(section_label(t, "Zvuk").mt(m.space_4))
-        .child(row(t, "Izlazni uređaj", muted(vm.device.clone())))
-        .child(section_label(t, "Prečice").mt(m.space_4))
+        .child(row(
+            t,
+            &t_("settings.language"),
+            div()
+                .flex()
+                .gap(m.space_3)
+                .children(Lang::ALL.iter().map(|&l| lang_btn(l))),
+        ))
+        .child(section_label(t, t_("settings.sound")).mt(m.space_4))
+        .child(row(
+            t,
+            &t_("settings.output_device"),
+            muted(vm.device.clone()),
+        ))
+        .child(section_label(t, t_("settings.shortcuts")).mt(m.space_4))
         .children(
             shortcuts
                 .into_iter()
-                .map(|(k, v)| row(t, v, muted(k.to_string()))),
+                .map(|(k, v)| row(t, &v, muted(k.to_string()))),
         )
 }

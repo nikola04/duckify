@@ -62,7 +62,7 @@ pub fn render(vm: &SidebarVm, shell: &Entity<ShellVm>, t: &Theme) -> impl IntoEl
                     .px(m.space_3)
                     .text_size(m.text_small)
                     .text_color(c.text_muted)
-                    .child("Učitavanje…"),
+                    .child(duckify_i18n::t("common.loading")),
             )
         })
         .when_some(vm.error.clone(), |d, e| {
@@ -114,7 +114,7 @@ pub fn render(vm: &SidebarVm, shell: &Entity<ShellVm>, t: &Theme) -> impl IntoEl
                 .pt(m.space_6)
                 .pb(m.space_2)
                 .px(m.space_6)
-                .child(section_label(t, "Plejliste")),
+                .child(section_label(t, duckify_i18n::t("sidebar.playlists"))),
         )
         .child(playlists)
         .when(!bottom_nav.is_empty(), |d| {

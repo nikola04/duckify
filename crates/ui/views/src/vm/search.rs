@@ -91,9 +91,12 @@ impl SearchVm {
             return None;
         }
         if self.query.trim().is_empty() {
-            Some("Upiši naziv pesme, albuma ili izvođača.".into())
+            Some(duckify_i18n::t("search.hint"))
         } else if self.rows.is_empty() && self.items.is_empty() && self.artists.is_empty() {
-            Some(format!("Nema rezultata za „{}“.", self.query.trim()))
+            Some(duckify_i18n::tf(
+                "search.no_results",
+                &[("query", &self.query.trim())],
+            ))
         } else {
             None
         }
@@ -134,6 +137,9 @@ mod tests {
         assert!(vm.empty_message().is_none());
         s.search.results = Some(SearchResults::default());
         let vm = SearchVm::from_state(&s, &HashSet::new());
-        assert_eq!(vm.empty_message().unwrap(), "Nema rezultata za „pr“.");
+        assert_eq!(
+            vm.empty_message().unwrap(),
+            duckify_i18n::tf("search.no_results", &[("query", &"pr")])
+        );
     }
 }

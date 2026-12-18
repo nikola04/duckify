@@ -37,13 +37,13 @@ fn column_header(t: &Theme) -> Div {
             div()
                 .flex_grow(columns::TITLE_GROW)
                 .flex_basis(Pixels::ZERO)
-                .child("Naslov"),
+                .child(duckify_i18n::t("list.col_title")),
         )
         .child(
             div()
                 .flex_grow(columns::ALBUM_GROW)
                 .flex_basis(Pixels::ZERO)
-                .child("Album"),
+                .child(duckify_i18n::t("list.col_album")),
         )
         .child(div().w(columns::LIKE).flex_none())
         .child(
@@ -52,7 +52,7 @@ fn column_header(t: &Theme) -> Div {
                 .flex_none()
                 .flex()
                 .justify_end()
-                .child("Trajanje"),
+                .child(duckify_i18n::t("list.col_duration")),
         )
 }
 
@@ -130,7 +130,7 @@ fn hero(vm: &TrackListVm, tracks: &Rc<Vec<Track>>, shell: &Entity<ShellVm>, t: &
                         .text_size(m.text_xs)
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(c.text_muted)
-                        .child(vm.kind),
+                        .child(vm.kind.clone()),
                 )
                 .child(
                     div()
@@ -152,13 +152,13 @@ fn hero(vm: &TrackListVm, tracks: &Rc<Vec<Track>>, shell: &Entity<ShellVm>, t: &
                         .gap(m.space_3)
                         .mt(m.space_4)
                         .child(
-                            PillButton::new("list-play", "Pusti")
+                            PillButton::new("list-play", duckify_i18n::t("list.play"))
                                 .icon(IconName::Play)
                                 .style(PillStyle::Primary)
                                 .on_click(move |_, cx| s_play.read(cx).play(&tr1, 0, ctx1.clone())),
                         )
                         .child(
-                            PillButton::new("list-shuffle", "Nasumično")
+                            PillButton::new("list-shuffle", duckify_i18n::t("list.shuffle"))
                                 .icon(IconName::Shuffle)
                                 .on_click(move |_, cx| {
                                     let s = s_shuffle.read(cx);
@@ -194,11 +194,11 @@ pub fn render(
         let m = &t.metrics;
         if i == 0 {
             let below = if let Some(e) = &vm.error {
-                message(&t, format!("Greška: {e}")).into_any_element()
+                message(&t, duckify_i18n::tf("common.error", &[("error", e)])).into_any_element()
             } else if vm.loading {
-                message(&t, "Učitavanje…").into_any_element()
+                message(&t, duckify_i18n::t("common.loading")).into_any_element()
             } else if vm.rows.is_empty() {
-                message(&t, "Lista je prazna.").into_any_element()
+                message(&t, duckify_i18n::t("list.empty")).into_any_element()
             } else {
                 column_header(&t).into_any_element()
             };

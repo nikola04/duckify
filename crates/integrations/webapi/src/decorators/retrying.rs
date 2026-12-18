@@ -64,7 +64,7 @@ impl<T> Retrying<T> {
         loop {
             match f().await {
                 Err(e) if attempt < max && should_retry(&e) => {
-                    tracing::warn!(attempt, error = %e, ?delay, "web api: ponavljam zahtev");
+                    tracing::warn!(attempt, error = %e, ?delay, "web api: retrying request");
                     tokio::time::sleep(delay).await;
                     delay = (delay * 2).min(self.policy.max_delay);
                     attempt += 1;

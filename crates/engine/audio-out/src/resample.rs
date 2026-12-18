@@ -75,7 +75,7 @@ impl RubatoResampler {
             Ok((_, produced)) => produced,
             Err(e) => {
                 // Ne bi trebalo da se desi (dimenzije su fiksne); blok se odbacuje.
-                tracing::warn!("rubato: neuspela konverzija bloka: {e}");
+                tracing::warn!("rubato: block conversion failed: {e}");
                 return;
             }
         };
@@ -121,7 +121,7 @@ pub(crate) fn make_resampler(from_hz: u32, to_hz: u32, channels: u16) -> Box<dyn
     match RubatoResampler::new(from_hz, to_hz, channels) {
         Ok(r) => Box::new(r),
         Err(e) => {
-            tracing::error!("rubato nije dostupan ({e}); koristi se linearna interpolacija");
+            tracing::error!("rubato unavailable ({e}); falling back to linear interpolation");
             Box::new(LinearResampler::new(from_hz, to_hz, channels))
         }
     }

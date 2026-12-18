@@ -47,7 +47,7 @@ impl NowPlayingVm {
             ),
             (None, Some(id)) => (id.to_string(), String::new(), id.to_string()),
             (None, None) => (
-                "Ništa ne svira".into(),
+                duckify_i18n::t("player.nothing_playing"),
                 String::new(),
                 String::from("duckify"),
             ),
@@ -84,12 +84,12 @@ impl NowPlayingVm {
         self.track.is_some()
     }
 
-    pub fn play_label(&self) -> &'static str {
-        if self.playing {
-            "Pauziraj"
+    pub fn play_label(&self) -> String {
+        duckify_i18n::t(if self.playing {
+            "player.pause"
         } else {
-            "Pusti"
-        }
+            "player.play"
+        })
     }
 }
 
@@ -124,6 +124,6 @@ mod tests {
         assert_eq!(vm.position_text, "0:50");
         assert_eq!(vm.duration_text, "3:20");
         assert_eq!(vm.seek_target(0.5), Some(Duration::from_secs(100)));
-        assert_eq!(vm.play_label(), "Pauziraj");
+        assert_eq!(vm.play_label(), duckify_i18n::t("player.pause"));
     }
 }

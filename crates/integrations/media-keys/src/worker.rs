@@ -132,7 +132,7 @@ impl SouvlakiMediaControls {
     }
 
     fn call(&self, make: impl FnOnce(Reply) -> Request) -> Result<(), SystemError> {
-        let dead = || SystemError::Backend("nit medijskih tastera nije aktivna".into());
+        let dead = || SystemError::Backend("media keys thread is not running".into());
         let tx = self.tx.as_ref().ok_or_else(dead)?;
         let (reply_tx, reply_rx) = mpsc::sync_channel(1);
         tx.send(make(reply_tx)).map_err(|_| dead())?;
@@ -149,7 +149,7 @@ fn run(controls: &mut impl OsControls, rx: mpsc::Receiver<Request>) {
                     if let Some(key) = map_event(&event) {
                         on_key(key);
                     } else {
-                        tracing::debug!(?event, "nepodržan medijski događaj");
+                        tracing::debug!(?event, "unsupported media event");
                     }
                 };
                 (controls.attach(Box::new(handler)), reply)

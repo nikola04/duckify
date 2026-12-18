@@ -49,7 +49,7 @@ impl ListCache {
         }
         let bytes = self.disk.as_ref()?.get(&key).ok()??;
         let list: CachedList = serde_json::from_slice(&bytes)
-            .map_err(|e| tracing::debug!(error = %e, "keš liste nečitljiv"))
+            .map_err(|e| tracing::debug!(error = %e, "list cache unreadable"))
             .ok()?;
         if let Ok(mut m) = self.memory.lock() {
             m.insert(key, list.clone());
@@ -71,10 +71,10 @@ impl ListCache {
             match serde_json::to_vec(&list) {
                 Ok(bytes) => {
                     if let Err(e) = disk.put(&key, &bytes, Some(LIST_CACHE_TTL)) {
-                        tracing::warn!(error = %e, "keš liste nije sačuvan");
+                        tracing::warn!(error = %e, "list cache not saved");
                     }
                 }
-                Err(e) => tracing::warn!(error = %e, "keš liste nije serijalizovan"),
+                Err(e) => tracing::warn!(error = %e, "list cache not serialized"),
             }
         }
         if let Ok(mut m) = self.memory.lock() {
@@ -196,7 +196,7 @@ where
                 let c = self.catalog.clone();
                 self.open(
                     ListSource::Saved,
-                    Some("Omiljene pesme".into()),
+                    None,
                     None::<std::future::Ready<Option<String>>>,
                     move |p| {
                         let c = c.clone();
@@ -208,11 +208,11 @@ where
             LibraryRequest::Unsave(ids) => self.set_liked(ids, false).await,
             LibraryRequest::AddToPlaylist { playlist, tracks } => self.report(
                 self.catalog.add(&playlist, &tracks).await,
-                "Dodavanje u plejlistu",
+                "notice.action_add_to_playlist",
             ),
             LibraryRequest::RemoveFromPlaylist { playlist, tracks } => self.report(
                 self.catalog.remove(&playlist, &tracks).await,
-                "Uklanjanje iz plejliste",
+                "notice.action_remove_from_playlist",
             ),
         }
     }
@@ -229,9 +229,15 @@ where
         self.cache.mark_stale(&ListSource::Saved);
         if let Err(e) = r {
             self.bus.publish(Action::LikedState(state(!liked)));
-            let what = if liked { "Čuvanje" } else { "Uklanjanje" };
-            self.bus
-                .publish(Action::Notice(format!("{what} nije uspelo: {e}")));
+            let what = if liked {
+                "notice.action_save"
+            } else {
+                "notice.action_remove"
+            };
+            self.bus.publish(Action::Notice(duckify_i18n::tf(
+                "notice.failed",
+                &[("action", &duckify_i18n::t(what)), ("error", &e)],
+            )));
         }
     }
 
@@ -263,14 +269,14 @@ where
                     cache.put(
                         &ListSource::Saved,
                         CachedList {
-                            title: Some("Omiljene pesme".into()),
+                            title: None,
                             tracks,
                             total,
                             fetched_at_ms: now_ms(),
                         },
                     );
                 }
-                Err(e) => tracing::warn!(error = %e, "omiljene nisu učitane"),
+                Err(e) => tracing::warn!(error = %e, "failed to load liked tracks"),
             }
         });
     }
@@ -282,8 +288,10 @@ where
 
     fn report(&self, r: Result<(), CatalogError>, what: &str) {
         if let Err(e) = r {
-            self.bus
-                .publish(Action::Notice(format!("{what} nije uspelo: {e}")));
+            self.bus.publish(Action::Notice(duckify_i18n::tf(
+                "notice.failed",
+                &[("action", &duckify_i18n::t(what)), ("error", &e)],
+            )));
         }
     }
 
@@ -390,7 +398,7 @@ fn check_liked<C: SavedTracks + 'static>(catalog: Arc<C>, bus: EventBus, ids: Ve
                     chunk.iter().cloned().zip(flags).collect(),
                 )),
                 Err(e) => {
-                    tracing::debug!(error = %e, "provera omiljenih nije uspela");
+                    tracing::debug!(error = %e, "liked check failed");
                     break;
                 }
             }

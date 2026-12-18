@@ -1396,6 +1396,7 @@ dependencies = [
  "duckify-app",
  "duckify-audio-out",
  "duckify-domain",
+ "duckify-i18n",
  "duckify-images",
  "duckify-librespot",
  "duckify-media-keys",
@@ -1415,6 +1416,7 @@ name = "duckify-app"
 version = "0.1.0"
 dependencies = [
  "duckify-domain",
+ "duckify-i18n",
  "duckify-player",
  "serde",
  "serde_json",
@@ -1450,6 +1452,13 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "duckify-i18n"
+version = "0.1.0"
+dependencies = [
+ "toml 0.8.23",
 ]
 
 [[package]]
@@ -1537,6 +1546,7 @@ dependencies = [
  "duckify-app",
  "duckify-components",
  "duckify-domain",
+ "duckify-i18n",
  "duckify-theme",
  "gpui",
  "gpui_platform",

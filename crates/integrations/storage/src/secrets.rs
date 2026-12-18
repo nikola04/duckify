@@ -140,7 +140,7 @@ impl MemorySecretStore {
     fn lock(&self) -> Result<std::sync::MutexGuard<'_, HashMap<String, String>>, StorageError> {
         self.map
             .lock()
-            .map_err(|_| StorageError::SecretsUnavailable("zaključavanje nije uspelo".into()))
+            .map_err(|_| StorageError::SecretsUnavailable("lock failed".into()))
     }
 }
 

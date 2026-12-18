@@ -24,7 +24,7 @@ impl AppPaths {
     /// Sistemski folderi za Duckify.
     pub fn system() -> Result<Self, StorageError> {
         let dirs = ProjectDirs::from("", "", "duckify")
-            .ok_or_else(|| StorageError::Io("nije pronađen kućni folder korisnika".into()))?;
+            .ok_or_else(|| StorageError::Io("user home directory not found".into()))?;
         Ok(Self {
             config_dir: dirs.config_dir().to_path_buf(),
             cache_dir: dirs.cache_dir().to_path_buf(),
