@@ -87,8 +87,27 @@ impl<A: AuthProvider, H: HttpTransport> WebApiCatalog<A, H> {
             bearer: token.value,
             body,
         };
-        tracing::debug!(method = ?req.method, url = %req.url, "web api request");
-        let resp = self.http.send(req).await?;
+        // Every call goes to the `api` log target; its level is set with
+        // `DUCKIFY_API_LOG` (see the binary's logging setup).
+        let (m, url) = (req.method, req.url.clone());
+        let started = std::time::Instant::now();
+        let resp = self.http.send(req).await;
+        let ms = started.elapsed().as_millis() as u64;
+        match &resp {
+            Ok(r) if r.status < 400 => {
+                tracing::info!(target: "api", status = r.status, ms, bytes = r.body.len(), "{m:?} {url}");
+            }
+            Ok(r) => tracing::warn!(
+                target: "api",
+                status = r.status,
+                ms,
+                retry_after = ?r.retry_after,
+                "{m:?} {url}"
+            ),
+            Err(e) => tracing::warn!(target: "api", ms, error = %e, "{m:?} {url}"),
+        }
+        let resp = resp?;
+        tracing::trace!(target: "api", body = %resp.body, "{m:?} {url} response");
         mapping::check_status(&resp)?;
         Ok(resp)
     }
