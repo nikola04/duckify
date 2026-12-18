@@ -45,6 +45,8 @@ jobs:
         env:
           DUCKIFY_MACOS_UNIVERSAL: "1"
           DUCKIFY_RELEASE_TAG: ${{ github.ref_name }}
+          MACOS_SIGN_P12: ${{ secrets.MACOS_SIGN_P12 }}
+          MACOS_SIGN_P12_PASSWORD: ${{ secrets.MACOS_SIGN_P12_PASSWORD }}
         run: scripts/package-macos.sh
 
       - name: Create checksum

@@ -25,10 +25,31 @@ fi
 cp "$root/packaging/macos/Info.plist" "$bundle/Contents/Info.plist"
 chmod +x "$bundle/Contents/MacOS/Duckify"
 
-# Ad-hoc signing lets macOS launch the local bundle from Finder. A proper
-# Developer ID identity can be applied afterwards for distribution.
+# Signing. With MACOS_SIGN_P12 (base64 .p12 from scripts/make-signing-cert.sh) and
+# MACOS_SIGN_P12_PASSWORD, every release has the same signature, so macOS Keychain
+# asks for the password once instead of after every update. Without them: ad-hoc,
+# which still lets Finder launch the bundle.
 if command -v codesign >/dev/null 2>&1; then
-	codesign --force --deep --sign - "$bundle" >/dev/null
+	if [ -n "${MACOS_SIGN_P12:-}" ] && [ -n "${MACOS_SIGN_P12_PASSWORD:-}" ]; then
+		work=$(mktemp -d)
+		keychain="$work/sign.keychain-db"
+		kc_pass=$(openssl rand -hex 16)
+		printf '%s' "$MACOS_SIGN_P12" | base64 --decode > "$work/sign.p12"
+		security create-keychain -p "$kc_pass" "$keychain"
+		security unlock-keychain -p "$kc_pass" "$keychain"
+		security import "$work/sign.p12" -k "$keychain" -P "$MACOS_SIGN_P12_PASSWORD" -T /usr/bin/codesign >/dev/null
+		security set-key-partition-list -S apple-tool:,apple: -s -k "$kc_pass" "$keychain" >/dev/null
+		# Self-signed is "not trusted", so find-identity -v skips it; sign by its hash.
+		identity=$(security find-identity -p codesigning "$keychain" | awk '/\)/ {print $2; exit}')
+		codesign --force --deep --sign "$identity" --keychain "$keychain" \
+			--identifier dev.duckify.app "$bundle"
+		codesign -d -r- "$bundle" 2>&1 | grep designated || true
+		security delete-keychain "$keychain"
+		rm -rf "$work"
+	else
+		echo "No MACOS_SIGN_P12: ad-hoc signature, Keychain will ask again after this update" >&2
+		codesign --force --deep --sign - "$bundle" >/dev/null
+	fi
 fi
 
 hdiutil create \
