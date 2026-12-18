@@ -1,0 +1,151 @@
+name: Desktop release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  checks:
+    name: Shared checks
+    runs-on: macos-latest
+
+    steps:
+      - name: Check out tag
+        uses: actions/checkout@v5
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Run Clippy
+        run: cargo clippy --workspace --all-targets
+
+      - name: Run audio tests
+        run: cargo test -p duckify-audio-out
+
+  build-macos:
+    name: Build universal macOS app
+    needs: checks
+    runs-on: macos-latest
+
+    steps:
+      - name: Check out tag
+        uses: actions/checkout@v5
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build and package universal app
+        env:
+          DUCKIFY_MACOS_UNIVERSAL: "1"
+          DUCKIFY_RELEASE_TAG: ${{ github.ref_name }}
+        run: scripts/package-macos.sh
+
+      - name: Create checksum
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          dmg="target/release/Duckify-${RELEASE_TAG}-macos.dmg"
+          shasum -a 256 "$dmg" > "$dmg.sha256"
+
+      - name: Upload macOS assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-assets
+          path: |
+            target/release/Duckify-${{ github.ref_name }}-macos.dmg
+            target/release/Duckify-${{ github.ref_name }}-macos.dmg.sha256
+          if-no-files-found: error
+
+  build-windows:
+    name: Build Windows app
+    needs: checks
+    runs-on: windows-latest
+
+    steps:
+      - name: Check out tag
+        uses: actions/checkout@v5
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build release executable
+        run: cargo build --release -p duckify
+
+      - name: Install Inno Setup
+        run: choco install innosetup --yes --no-progress
+
+      - name: Package Windows executable
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          $package = "target/release/Duckify-$env:RELEASE_TAG-windows-x64"
+          New-Item -ItemType Directory -Force -Path $package | Out-Null
+          Copy-Item target/release/duckify.exe "$package/Duckify.exe"
+          $archive = "$package.zip"
+          Compress-Archive -Path "$package/*" -DestinationPath $archive
+          $hash = (Get-FileHash -Algorithm SHA256 $archive).Hash.ToLower()
+          "$hash  $(Split-Path -Leaf $archive)" | Set-Content -Encoding ascii "$archive.sha256"
+
+      - name: Build Windows installer
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          $version = $env:RELEASE_TAG.TrimStart('v')
+          $compiler = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          & $compiler "/DAppVersion=$version" "/DReleaseTag=$env:RELEASE_TAG" packaging/windows/duckify.iss
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed with exit code $LASTEXITCODE" }
+          $installer = "target/release/Duckify-$env:RELEASE_TAG-windows-x64-setup.exe"
+          $hash = (Get-FileHash -Algorithm SHA256 $installer).Hash.ToLower()
+          "$hash  $(Split-Path -Leaf $installer)" | Set-Content -Encoding ascii "$installer.sha256"
+
+      - name: Upload Windows assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-assets
+          path: |
+            target/release/Duckify-${{ github.ref_name }}-windows-x64.zip
+            target/release/Duckify-${{ github.ref_name }}-windows-x64.zip.sha256
+            target/release/Duckify-${{ github.ref_name }}-windows-x64-setup.exe
+            target/release/Duckify-${{ github.ref_name }}-windows-x64-setup.exe.sha256
+          if-no-files-found: error
+
+  publish:
+    name: Publish prerelease
+    needs: [build-macos, build-windows]
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download macOS assets
+        uses: actions/download-artifact@v4
+        with:
+          name: macos-assets
+          path: release-assets
+
+      - name: Download Windows assets
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-assets
+          path: release-assets
+
+      - name: Publish GitHub prerelease
+        uses: softprops/action-gh-release@v3
+        with:
+          generate_release_notes: true
+          prerelease: true
+          make_latest: false
+          files: |
+            release-assets/Duckify-${{ github.ref_name }}-macos.dmg
+            release-assets/Duckify-${{ github.ref_name }}-macos.dmg.sha256
+            release-assets/Duckify-${{ github.ref_name }}-windows-x64.zip
+            release-assets/Duckify-${{ github.ref_name }}-windows-x64.zip.sha256
+            release-assets/Duckify-${{ github.ref_name }}-windows-x64-setup.exe
+            release-assets/Duckify-${{ github.ref_name }}-windows-x64-setup.exe.sha256
