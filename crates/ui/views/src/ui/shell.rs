@@ -743,7 +743,7 @@ impl Render for Shell {
                 }));
 
         if windows {
-            // Mica pozadina, naslovna traka gore, zaobljen panel sadržaja.
+            // Neprovidna paleta teme, naslovna traka gore, zaobljen panel sadržaja.
             root.flex_col()
                 .child(self.titlebar_windows(&t, can_back))
                 .child(

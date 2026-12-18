@@ -204,10 +204,13 @@ mod tests {
     }
 
     #[test]
-    fn windows_uses_mica_window() {
-        let p = Palette::new(Platform::Windows, Appearance::Dark);
-        assert_eq!(p.window_bg.a, 0.0);
-        assert!(p.panel.a > 0.8);
+    fn windows_uses_opaque_surfaces() {
+        for appearance in [Appearance::Dark, Appearance::Light] {
+            let p = Palette::new(Platform::Windows, appearance);
+            assert_eq!(p.window_bg.a, 1.0);
+            assert_eq!(p.sidebar.a, 1.0);
+            assert_eq!(p.panel.a, 1.0);
+        }
     }
 
     #[test]

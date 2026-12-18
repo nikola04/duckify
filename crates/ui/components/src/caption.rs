@@ -1,7 +1,7 @@
 //! Dugmad prozora za Windows (minimizuj, uvećaj, zatvori), desno u naslovnoj traci.
 //!
-//! Sistem prepoznaje zone preko `WindowControlArea`, pa klikove obrađuje sam
-//! (uključujući Snap Layouts na dugmetu "uvećaj").
+//! Minimize i close pozivaju prozor direktno; maximize koristi Windows hit-test
+//! zonu da zadrži Snap Layouts.
 
 use crate::{Icon, IconName};
 use duckify_theme::ActiveTheme;
