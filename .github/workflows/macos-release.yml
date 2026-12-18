@@ -1,0 +1,45 @@
+name: macOS release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-macos:
+    name: Build universal macOS app
+    runs-on: macos-latest
+
+    steps:
+      - name: Check out tag
+        uses: actions/checkout@v5
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Run audio tests
+        run: cargo test -p duckify-audio-out
+
+      - name: Build and package universal app
+        env:
+          DUCKIFY_MACOS_UNIVERSAL: "1"
+          DUCKIFY_RELEASE_TAG: ${{ github.ref_name }}
+        run: scripts/package-macos.sh
+
+      - name: Create checksum
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          dmg="target/release/Duckify-${RELEASE_TAG}-macos.dmg"
+          shasum -a 256 "$dmg" > "$dmg.sha256"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          generate_release_notes: true
+          files: |
+            target/release/Duckify-${{ github.ref_name }}-macos.dmg
+            target/release/Duckify-${{ github.ref_name }}-macos.dmg.sha256
