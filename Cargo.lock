@@ -1570,6 +1570,8 @@ dependencies = [
  "gpui",
  "gpui_platform",
  "raw-window-handle",
+ "serde",
+ "serde_json",
  "tokio",
  "tracing",
  "tray-icon",
