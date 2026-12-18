@@ -43,7 +43,7 @@ fn device_row(
         .gap(m.space_4)
         .px(m.space_3)
         .py(m.space_3)
-        .rounded(m.radius_md)
+        .rounded(px(14.))
         .when(!disabled, |d| {
             d.cursor_pointer().hover(move |s| s.bg(hover))
         })
@@ -53,7 +53,7 @@ fn device_row(
             div()
                 .flex_none()
                 .size(px(36.))
-                .rounded(m.radius_md)
+                .rounded(px(18.))
                 .bg(c.hover)
                 .flex()
                 .items_center()
@@ -117,7 +117,7 @@ fn tab(
         .flex()
         .justify_center()
         .py(m.space_2)
-        .rounded(m.radius_md)
+        .rounded(px(16.))
         .cursor_pointer()
         .text_size(m.text_small)
         .font_weight(if active {
@@ -268,7 +268,7 @@ pub fn render(menu: &DevicesMenu, shell: &Entity<ShellVm>, t: &Theme) -> impl In
                 .flex()
                 .gap(m.space_1)
                 .p(m.space_1)
-                .rounded(m.radius_md + px(2.))
+                .rounded(px(19.))
                 .bg(c.hover)
                 .child(tab(
                     "devices-tab-local",

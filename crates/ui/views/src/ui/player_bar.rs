@@ -17,7 +17,7 @@ fn quality_badge(q: String, t: &Theme) -> Div {
         .flex_none()
         .px(m.space_2 + m.space_1)
         .py(px(2.))
-        .rounded(m.radius_sm)
+        .rounded(px(10.))
         .border_1()
         .border_color(c.separator)
         .text_size(m.text_xs)
@@ -39,7 +39,7 @@ fn quality_icon(q: String, t: &Theme) -> Div {
         .items_center()
         .justify_center()
         .size(m.bar_button)
-        .rounded(m.radius_sm)
+        .rounded(m.bar_button / 2.)
         .child(Icon::new(IconName::Quality).size(m.icon_md))
         .child(
             div()
@@ -269,7 +269,8 @@ pub fn render(
             div().flex_none().child(
                 Cover::new(vm.cover_seed.clone(), m.bar_cover)
                     .url(vm.cover_url.clone())
-                    .radius(m.radius_sm + px(1.)),
+                    // Concentric with the bar's rounded corner.
+                    .radius((m.radius_bar - (m.bar_height - m.bar_cover) / 2.).max(m.radius_sm)),
             ),
         )
         .child(
@@ -512,8 +513,8 @@ pub fn render(
         .flex()
         .items_center()
         .gap(m.space_4)
-        .pl(m.space_3)
-        .pr(m.space_4 - m.space_1)
+        .pl(m.space_3 + m.space_1)
+        .pr(m.space_4)
         .rounded(m.radius_bar)
         .bg(c.bar)
         .border(px(0.5))

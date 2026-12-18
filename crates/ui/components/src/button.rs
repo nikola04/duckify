@@ -75,7 +75,7 @@ impl RenderOnce for IconButton {
             .items_center()
             .justify_center()
             .size(size)
-            .rounded(m.radius_md)
+            .rounded(size / 2.)
             .cursor_pointer()
             .hover(move |s| s.bg(hover))
             .child(
