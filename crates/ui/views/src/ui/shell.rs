@@ -30,20 +30,39 @@ actions!(
 /// Key context glavnog prozora.
 pub const SHELL_CONTEXT: &str = "DuckifyShell";
 
-/// Prečice. `secondary` je Cmd na macOS-u, Ctrl drugde.
-pub fn bind_keys(cx: &mut App) {
+/// Cmd na macOS-u, Ctrl drugde. `KeyBinding::new` ne razume `secondary-`
+/// (taj prefiks radi samo kroz `KeyBinding::load` sa `cx`), pa ga biramo ovde.
+#[cfg(target_os = "macos")]
+macro_rules! sec {
+    ($k:literal) => {
+        concat!("cmd-", $k)
+    };
+}
+#[cfg(not(target_os = "macos"))]
+macro_rules! sec {
+    ($k:literal) => {
+        concat!("ctrl-", $k)
+    };
+}
+
+/// Sve prečice glavnog prozora.
+pub fn key_bindings() -> Vec<KeyBinding> {
     let no_input = format!("{SHELL_CONTEXT} && !{TEXT_FIELD_CONTEXT}");
-    cx.bind_keys([
+    vec![
         KeyBinding::new("space", TogglePlayback, Some(&no_input)),
         KeyBinding::new("right", SeekForward, Some(&no_input)),
         KeyBinding::new("left", SeekBackward, Some(&no_input)),
-        KeyBinding::new("secondary-right", NextTrack, Some(SHELL_CONTEXT)),
-        KeyBinding::new("secondary-left", PreviousTrack, Some(SHELL_CONTEXT)),
-        KeyBinding::new("secondary-f", FocusSearch, Some(SHELL_CONTEXT)),
-        KeyBinding::new("secondary-l", OpenSaved, Some(SHELL_CONTEXT)),
-        KeyBinding::new("secondary-[", GoBack, Some(SHELL_CONTEXT)),
-        KeyBinding::new("secondary-]", GoForward, Some(SHELL_CONTEXT)),
-    ]);
+        KeyBinding::new(sec!("right"), NextTrack, Some(SHELL_CONTEXT)),
+        KeyBinding::new(sec!("left"), PreviousTrack, Some(SHELL_CONTEXT)),
+        KeyBinding::new(sec!("f"), FocusSearch, Some(SHELL_CONTEXT)),
+        KeyBinding::new(sec!("l"), OpenSaved, Some(SHELL_CONTEXT)),
+        KeyBinding::new(sec!("["), GoBack, Some(SHELL_CONTEXT)),
+        KeyBinding::new(sec!("]"), GoForward, Some(SHELL_CONTEXT)),
+    ]
+}
+
+pub fn bind_keys(cx: &mut App) {
+    cx.bind_keys(key_bindings());
 }
 
 pub struct Shell {
@@ -322,5 +341,14 @@ impl Render for Shell {
                 )
         }
         .font_weight(FontWeight::NORMAL)
+    }
+}
+
+#[cfg(test)]
+mod key_tests {
+    /// `KeyBinding::new` panikuje na neispravnoj prečici; ovaj test to hvata pre pokretanja.
+    #[test]
+    fn all_bindings_parse() {
+        assert_eq!(super::key_bindings().len(), 9);
     }
 }

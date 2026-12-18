@@ -18,6 +18,7 @@ toml.workspace = true
 directories.workspace = true
 redb = "5"
 keyring = "4"
+serde_json = "1"
 
 [dev-dependencies]
 tempfile = "3"

@@ -8,11 +8,20 @@ use std::sync::Mutex;
 /// Ime servisa pod kojim se tajne čuvaju u keyring-u.
 pub const SECRET_SERVICE: &str = "duckify";
 
+/// Ime jedinog keyring unosa u kom stoje sve tajne (JSON objekat ključ → tajna).
+const BLOB_ACCOUNT: &str = "secrets";
+
 /// `SecretStore` nad sistemskim keyring-om (macOS Keychain, Windows Credential Manager,
-/// Linux Secret Service). Ključ je "korisničko ime" unosa, servis je [`SECRET_SERVICE`].
-#[derive(Clone, Debug)]
+/// Linux Secret Service), servis [`SECRET_SERVICE`].
+///
+/// Sve tajne su u **jednom** unosu i čitaju se najviše jednom po pokretanju, a upis
+/// se radi samo kad se vrednost promeni. Na macOS-u svaki pristup unosu iz nepotpisanog
+/// (razvojnog) binarnog fajla može da traži lozinku, pa je broj pristupa sveden na minimum.
+#[derive(Debug)]
 pub struct KeyringSecretStore {
     service: String,
+    /// `None` dok se unos ne pročita.
+    cache: Mutex<Option<HashMap<String, String>>>,
 }
 
 impl Default for KeyringSecretStore {
@@ -30,6 +39,7 @@ impl KeyringSecretStore {
     pub fn with_service(service: impl Into<String>) -> Self {
         Self {
             service: service.into(),
+            cache: Mutex::new(None),
         }
     }
 
@@ -38,30 +48,71 @@ impl KeyringSecretStore {
         keyring::Entry::store_status().is_ok()
     }
 
-    fn entry(&self, key: &str) -> Result<keyring::Entry, StorageError> {
-        keyring::Entry::new(&self.service, key).map_err(map_keyring_err)
+    fn entry(&self, account: &str) -> Result<keyring::Entry, StorageError> {
+        keyring::Entry::new(&self.service, account).map_err(map_keyring_err)
+    }
+
+    /// Čita unos jednom i drži ga u memoriji.
+    fn with_cache<R>(
+        &self,
+        f: impl FnOnce(&mut HashMap<String, String>) -> R,
+    ) -> Result<R, StorageError> {
+        let mut guard = self
+            .cache
+            .lock()
+            .map_err(|e| StorageError::Io(e.to_string()))?;
+        if guard.is_none() {
+            let map = match self.entry(BLOB_ACCOUNT)?.get_password() {
+                Ok(json) => {
+                    serde_json::from_str(&json).map_err(|e| StorageError::Corrupt(e.to_string()))?
+                }
+                Err(keyring::Error::NoEntry) => HashMap::new(),
+                Err(e) => return Err(map_keyring_err(e)),
+            };
+            *guard = Some(map);
+        }
+        let map = guard.get_or_insert_with(HashMap::new);
+        Ok(f(map))
+    }
+
+    fn write(&self, map: &HashMap<String, String>) -> Result<(), StorageError> {
+        let entry = self.entry(BLOB_ACCOUNT)?;
+        if map.is_empty() {
+            return match entry.delete_credential() {
+                Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+                Err(e) => Err(map_keyring_err(e)),
+            };
+        }
+        let json = serde_json::to_string(map).map_err(|e| StorageError::Corrupt(e.to_string()))?;
+        entry.set_password(&json).map_err(map_keyring_err)
     }
 }
 
 impl SecretStore for KeyringSecretStore {
     fn get(&self, key: &str) -> Result<Option<String>, StorageError> {
-        match self.entry(key)?.get_password() {
-            Ok(s) => Ok(Some(s)),
-            Err(keyring::Error::NoEntry) => Ok(None),
-            Err(e) => Err(map_keyring_err(e)),
-        }
+        self.with_cache(|m| m.get(key).cloned())
     }
 
     fn set(&self, key: &str, secret: &str) -> Result<(), StorageError> {
-        self.entry(key)?
-            .set_password(secret)
-            .map_err(map_keyring_err)
+        let changed = self.with_cache(|m| {
+            if m.get(key).map(String::as_str) == Some(secret) {
+                None
+            } else {
+                m.insert(key.to_string(), secret.to_string());
+                Some(m.clone())
+            }
+        })?;
+        match changed {
+            Some(map) => self.write(&map),
+            None => Ok(()),
+        }
     }
 
     fn delete(&self, key: &str) -> Result<(), StorageError> {
-        match self.entry(key)?.delete_credential() {
-            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-            Err(e) => Err(map_keyring_err(e)),
+        let changed = self.with_cache(|m| m.remove(key).map(|_| m.clone()))?;
+        match changed {
+            Some(map) => self.write(&map),
+            None => Ok(()),
         }
     }
 }
