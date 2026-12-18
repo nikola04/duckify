@@ -35,7 +35,7 @@ impl<T: Read + Seek> Seek for Subfile<T> {
                 if (self.length as i64 - o) < self.offset as i64 {
                     return Err(io::Error::new(
                         io::ErrorKind::InvalidInput,
-                        "pozicija pre početka",
+                        "position before start",
                     ));
                 }
                 pos

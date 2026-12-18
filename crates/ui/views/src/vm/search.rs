@@ -13,11 +13,13 @@ pub enum SearchItem {
         id: AlbumId,
         name: String,
         subtitle: String,
+        cover_url: Option<String>,
     },
     Playlist {
         id: PlaylistId,
         name: String,
         subtitle: String,
+        cover_url: Option<String>,
     },
 }
 
@@ -51,12 +53,14 @@ impl SearchVm {
                             .map(|x| x.name.as_str())
                             .collect::<Vec<_>>()
                             .join(", "),
+                        cover_url: super::image_url(&a.images, super::COVER_SMALL),
                     })
                     .collect();
                 items.extend(r.playlists.items.iter().map(|p| SearchItem::Playlist {
                     id: p.id.clone(),
                     name: p.name.clone(),
                     subtitle: p.owner.display_name.clone().unwrap_or_default(),
+                    cover_url: super::image_url(&p.images, super::COVER_SMALL),
                 }));
                 (
                     r.tracks.items.clone(),
@@ -87,9 +91,12 @@ impl SearchVm {
             return None;
         }
         if self.query.trim().is_empty() {
-            Some("Upiši naziv pesme, albuma ili izvođača.".into())
+            Some(duckify_i18n::t("search.hint"))
         } else if self.rows.is_empty() && self.items.is_empty() && self.artists.is_empty() {
-            Some(format!("Nema rezultata za „{}“.", self.query.trim()))
+            Some(duckify_i18n::tf(
+                "search.no_results",
+                &[("query", &self.query.trim())],
+            ))
         } else {
             None
         }
@@ -130,6 +137,9 @@ mod tests {
         assert!(vm.empty_message().is_none());
         s.search.results = Some(SearchResults::default());
         let vm = SearchVm::from_state(&s, &HashSet::new());
-        assert_eq!(vm.empty_message().unwrap(), "Nema rezultata za „pr“.");
+        assert_eq!(
+            vm.empty_message().unwrap(),
+            duckify_i18n::tf("search.no_results", &[("query", &"pr")])
+        );
     }
 }

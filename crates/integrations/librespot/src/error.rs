@@ -2,8 +2,8 @@ use thiserror::Error;
 
 #[derive(Debug, Error)]
 pub enum LibrespotError {
-    #[error("mora se pozvati unutar tokio runtime-a")]
+    #[error("must be called inside a tokio runtime")]
     NoRuntime,
-    #[error("keš nije dostupan: {0}")]
+    #[error("cache unavailable: {0}")]
     Cache(String),
 }

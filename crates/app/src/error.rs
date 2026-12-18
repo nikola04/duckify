@@ -2,8 +2,8 @@ use thiserror::Error;
 
 #[derive(Debug, Error)]
 pub enum AppError {
-    #[error("plejer nije pokrenut: {0}")]
+    #[error("player not started: {0}")]
     PlayerSpawn(#[from] std::io::Error),
-    #[error("build() mora da se pozove unutar tokio runtime-a")]
+    #[error("build() must be called inside a tokio runtime")]
     NoRuntime,
 }

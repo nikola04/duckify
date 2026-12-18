@@ -3,9 +3,13 @@
 use super::section_label;
 use crate::shell_vm::ShellVm;
 use crate::vm::SettingsVm;
-use duckify_components::{PillButton, PillStyle};
+use duckify_components::{Icon, IconName, PillButton, PillStyle, Switch};
+use duckify_i18n::{t as t_, Lang};
 use duckify_theme::{Appearance, Theme};
-use gpui::{div, prelude::*, Div, Entity, FontWeight, SharedString};
+use gpui::{
+    anchored, deferred, div, point, prelude::*, px, BoxShadow, Div, Entity, FontWeight,
+    SharedString,
+};
 
 fn row(t: &Theme, label: &str, value: impl IntoElement) -> Div {
     let (c, m) = (t.colors, t.metrics.clone());
@@ -23,45 +27,115 @@ fn row(t: &Theme, label: &str, value: impl IntoElement) -> Div {
         .child(value)
 }
 
-pub fn render(vm: &SettingsVm, shell: &Entity<ShellVm>, t: &Theme) -> impl IntoElement {
+pub fn render(
+    vm: &SettingsVm,
+    shell: &Entity<ShellVm>,
+    t: &Theme,
+    lang_menu_open: bool,
+    cache_dir: Option<std::path::PathBuf>,
+) -> impl IntoElement {
     let (c, m) = (t.colors, t.metrics.clone());
     let muted = |s: String| div().text_color(c.text_muted).child(s);
 
     let s1 = shell.clone();
     let account_action = if vm.logged_in {
-        PillButton::new("logout", "Odjavi se").on_click(move |_, cx| s1.read(cx).app().logout())
+        PillButton::new("logout", t_("settings.logout"))
+            .on_click(move |_, cx| s1.read(cx).app().logout())
     } else {
         PillButton::new(
             "login",
-            if vm.busy {
-                "Prijavljivanje…"
+            t_(if vm.busy {
+                "settings.logging_in"
             } else {
-                "Prijavi se"
-            },
+                "settings.login"
+            }),
         )
         .style(PillStyle::Primary)
         .on_click(move |_, cx| s1.read(cx).app().login())
     };
 
-    let theme_btn = |ap: Appearance, label: &'static str| {
+    let theme_switch = {
         let shell = shell.clone();
-        PillButton::new(label, label)
-            .style(if vm.appearance == ap {
-                PillStyle::Primary
-            } else {
-                PillStyle::Secondary
-            })
-            .on_click(move |_, cx| shell.update(cx, |s, cx| s.set_appearance(ap, cx)))
+        Switch::new("theme-switch", vm.appearance == Appearance::Dark).on_toggle(
+            move |dark, _, cx| {
+                let ap = if dark {
+                    Appearance::Dark
+                } else {
+                    Appearance::Light
+                };
+                shell.update(cx, |s, cx| s.set_appearance(ap, cx))
+            },
+        )
+    };
+
+    let lang_select = {
+        let open = lang_menu_open;
+        let current = duckify_i18n::lang();
+        let toggle = shell.clone();
+        let trigger = div()
+            .id("lang-select")
+            .flex()
+            .items_center()
+            .gap(m.space_2)
+            .min_w(px(160.))
+            .justify_between()
+            .px(m.space_3)
+            .py(m.space_1 + px(2.))
+            .rounded(m.radius_sm)
+            .border_1()
+            .border_color(c.separator)
+            .bg(c.hover)
+            .cursor_pointer()
+            .text_color(c.text)
+            .child(current.native_name())
+            .child(Icon::new(IconName::ChevronDown).size(m.icon_sm))
+            .on_click(move |_, _, cx| toggle.update(cx, |s, cx| s.set_lang_menu(!open, cx)));
+        let close = shell.clone();
+        let menu = div()
+            .id("lang-menu")
+            .mt(m.space_1)
+            .min_w(px(160.))
+            .p(m.space_1)
+            .rounded(m.radius_sm)
+            .border_1()
+            .border_color(c.separator)
+            .bg(c.panel)
+            .shadow(vec![BoxShadow {
+                color: c.bar_shadow,
+                offset: point(px(0.), px(4.)),
+                blur_radius: px(12.),
+                spread_radius: px(0.),
+                inset: false,
+            }])
+            .occlude()
+            .on_mouse_down_out(move |_, _, cx| close.update(cx, |s, cx| s.set_lang_menu(false, cx)))
+            .children(Lang::ALL.iter().map(|&lang| {
+                let pick = shell.clone();
+                div()
+                    .id(lang.code())
+                    .px(m.space_3)
+                    .py(m.space_1 + px(2.))
+                    .rounded(m.radius_sm)
+                    .cursor_pointer()
+                    .text_color(c.text)
+                    .when(lang == current, |d| d.font_weight(FontWeight::SEMIBOLD))
+                    .hover(|s| s.bg(c.hover))
+                    .child(lang.native_name())
+                    .on_click(move |_, _, cx| pick.update(cx, |s, cx| s.set_language(lang, cx)))
+            }));
+        div().flex().flex_col().child(trigger).when(open, |d| {
+            d.child(deferred(anchored().child(menu)).with_priority(1))
+        })
     };
 
     let p = t.platform.shortcut_prefix();
-    let shortcuts: [(SharedString, &str); 6] = [
-        ("Razmak".into(), "Pusti / pauziraj"),
-        ("← / →".into(), "Premotaj 5 s"),
-        (format!("{p}F").into(), "Pretraga"),
-        (format!("{p}L").into(), "Omiljene pesme"),
-        (format!("{p}→ / {p}←").into(), "Sledeća / prethodna"),
-        (format!("{p}[ / {p}]").into(), "Nazad / napred"),
+    let shortcuts: [(SharedString, String); 6] = [
+        (t_("shortcuts.space").into(), t_("shortcuts.play_pause")),
+        ("← / →".into(), t_("shortcuts.seek")),
+        (format!("{p}F").into(), t_("shortcuts.search")),
+        (format!("{p}L").into(), t_("shortcuts.saved")),
+        (format!("{p}→ / {p}←").into(), t_("shortcuts.next_prev")),
+        (format!("{p}[ / {p}]").into(), t_("shortcuts.back_forward")),
     ];
 
     div()
@@ -75,9 +149,9 @@ pub fn render(vm: &SettingsVm, shell: &Entity<ShellVm>, t: &Theme) -> impl IntoE
                 .text_size(m.text_display * 0.7)
                 .font_weight(FontWeight::BOLD)
                 .text_color(c.text)
-                .child("Podešavanja"),
+                .child(t_("settings.title")),
         )
-        .child(section_label(t, "Nalog").mt(m.space_4))
+        .child(section_label(t, t_("settings.account")).mt(m.space_4))
         .child(row(
             t,
             &vm.account,
@@ -86,30 +160,62 @@ pub fn render(vm: &SettingsVm, shell: &Entity<ShellVm>, t: &Theme) -> impl IntoE
                 .items_center()
                 .gap(m.space_3)
                 .when_some(vm.premium, |d, p| {
-                    d.child(muted(if p {
-                        "Premium".into()
+                    d.child(muted(t_(if p {
+                        "settings.premium"
                     } else {
-                        "Besplatan".into()
-                    }))
+                        "settings.free"
+                    })))
                 })
                 .child(account_action),
         ))
-        .child(section_label(t, "Izgled").mt(m.space_4))
+        .child(section_label(t, t_("settings.appearance")).mt(m.space_4))
+        .child(row(t, &t_("settings.dark_mode"), theme_switch))
+        .child(row(t, &t_("settings.language"), lang_select))
+        .child(section_label(t, t_("settings.sound")).mt(m.space_4))
         .child(row(
             t,
-            "Tema",
-            div()
-                .flex()
-                .gap(m.space_3)
-                .child(theme_btn(Appearance::Dark, "Tamna"))
-                .child(theme_btn(Appearance::Light, "Svetla")),
+            &t_("settings.output_device"),
+            muted(vm.device.clone()),
         ))
-        .child(section_label(t, "Zvuk").mt(m.space_4))
-        .child(row(t, "Izlazni uređaj", muted(vm.device.clone())))
-        .child(section_label(t, "Prečice").mt(m.space_4))
+        .child(section_label(t, t_("settings.storage")).mt(m.space_4))
+        .child(row(
+            t,
+            &t_("settings.cache_folder"),
+            muted(cache_dir.as_ref().map_or_else(
+                || t_("settings.cache_unavailable"),
+                |d| d.display().to_string(),
+            ))
+            .text_size(m.text_xs)
+            .min_w(gpui::Pixels::ZERO)
+            .truncate(),
+        ))
+        .when_some(cache_dir, |d, dir| {
+            let open_dir = dir.clone();
+            let s5 = shell.clone();
+            d.child(
+                div()
+                    .flex()
+                    .gap(m.space_3)
+                    .py(m.space_3)
+                    .child(
+                        PillButton::new("cache-open", t_("settings.open_folder"))
+                            .style(PillStyle::Secondary)
+                            .on_click(move |_, cx| {
+                                let _ = std::fs::create_dir_all(&open_dir);
+                                cx.open_with_system(&open_dir);
+                            }),
+                    )
+                    .child(
+                        PillButton::new("cache-clear", t_("settings.clear_cache"))
+                            .style(PillStyle::Secondary)
+                            .on_click(move |_, cx| s5.update(cx, |s, cx| s.clear_cache(cx))),
+                    ),
+            )
+        })
+        .child(section_label(t, t_("settings.shortcuts")).mt(m.space_4))
         .children(
             shortcuts
                 .into_iter()
-                .map(|(k, v)| row(t, v, muted(k.to_string()))),
+                .map(|(k, v)| row(t, &v, muted(k.to_string()))),
         )
 }

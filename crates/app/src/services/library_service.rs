@@ -8,6 +8,7 @@ use duckify_domain::ports::{
 use duckify_domain::{AlbumId, CatalogError, Page, PageReq, Playlist, PlaylistId, Track, TrackId};
 use std::collections::HashMap;
 use std::future::Future;
+use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
@@ -49,12 +50,43 @@ impl ListCache {
         }
         let bytes = self.disk.as_ref()?.get(&key).ok()??;
         let list: CachedList = serde_json::from_slice(&bytes)
-            .map_err(|e| tracing::debug!(error = %e, "keš liste nečitljiv"))
+            .map_err(|e| tracing::debug!(error = %e, "list cache unreadable"))
             .ok()?;
         if let Ok(mut m) = self.memory.lock() {
             m.insert(key, list.clone());
         }
         Some(list)
+    }
+
+    /// Označava listu zastarelom (posle izmene), pa se sledeći put preuzima ponovo.
+    pub fn mark_stale(&self, source: &ListSource) {
+        if let Some(mut l) = self.get(source) {
+            l.fetched_at_ms = 0;
+            l.version = None;
+            self.put(source, l);
+        }
+    }
+
+    /// The cached list was confirmed current: restart its freshness window.
+    pub fn touch(&self, source: &ListSource) {
+        if let Some(mut l) = self.get(source) {
+            l.fetched_at_ms = now_ms();
+            self.put(source, l);
+        }
+    }
+
+    /// Forgets every cached list (memory and disk).
+    pub fn clear(&self) {
+        let keys: Vec<String> = self
+            .memory
+            .lock()
+            .map(|mut m| m.drain().map(|(k, _)| k).collect())
+            .unwrap_or_default();
+        if let Some(disk) = &self.disk {
+            for k in keys.iter().map(String::as_str).chain(["list:saved"]) {
+                let _ = disk.delete(k);
+            }
+        }
     }
 
     pub fn put(&self, source: &ListSource, list: CachedList) {
@@ -63,16 +95,30 @@ impl ListCache {
             match serde_json::to_vec(&list) {
                 Ok(bytes) => {
                     if let Err(e) = disk.put(&key, &bytes, Some(LIST_CACHE_TTL)) {
-                        tracing::warn!(error = %e, "keš liste nije sačuvan");
+                        tracing::warn!(error = %e, "list cache not saved");
                     }
                 }
-                Err(e) => tracing::warn!(error = %e, "keš liste nije serijalizovan"),
+                Err(e) => tracing::warn!(error = %e, "list cache not serialized"),
             }
         }
         if let Ok(mut m) = self.memory.lock() {
             m.insert(key, list);
         }
     }
+}
+
+/// How to tell whether a cached list changed on the server.
+enum Probe {
+    /// Version known without a request (playlist `snapshot_id` from the playlist list).
+    Known(Option<String>),
+    /// One small request returns the current version (liked songs: first page of one).
+    Remote(Pin<Box<dyn Future<Output = Option<String>> + Send>>),
+}
+
+/// Version of the liked-songs list: total count plus the most recently added track.
+/// Any like or unlike changes at least one of them.
+fn saved_version(total: u32, newest: Option<&Track>) -> String {
+    format!("{total}:{}", newest.map_or("", |t| t.id.as_str()))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -83,6 +129,7 @@ pub enum LibraryRequest {
     OpenSaved,
     Save(Vec<TrackId>),
     Unsave(Vec<TrackId>),
+    ClearCache,
     AddToPlaylist {
         playlist: PlaylistId,
         tracks: Vec<TrackId>,
@@ -102,6 +149,8 @@ pub struct LibraryService<C> {
     /// Učitavanje otvorene liste; novo otvaranje prekida staro.
     open_task: Option<JoinHandle<()>>,
     cache: ListCache,
+    /// Playlist `snapshot_id`s from the last playlist list load.
+    snapshots: HashMap<PlaylistId, String>,
 }
 
 impl<C> LibraryService<C>
@@ -122,6 +171,7 @@ where
             events,
             open_task: None,
             cache,
+            snapshots: HashMap::new(),
         }
     }
 
@@ -136,6 +186,7 @@ where
                     // Posle prijave odmah učitaj plejliste.
                     Ok(Action::Session(SessionStatus::LoggedIn(_))) => {
                         self.handle(LibraryRequest::LoadPlaylists).await;
+                        self.sync_liked();
                     }
                     // Srce u traci: proveri pesmu koja je upravo krenula.
                     Ok(Action::Player(duckify_player::PlayerEvent::TrackChanged { track, .. })) => {
@@ -161,23 +212,38 @@ where
                     async move { c.my_playlists(p).await }
                 })
                 .await;
+                if let Ok(list) = &all {
+                    self.snapshots = list
+                        .iter()
+                        .filter_map(|p| Some((p.id.clone(), p.snapshot_id.clone()?)))
+                        .collect();
+                }
                 self.bus.publish(Action::PlaylistsLoaded(all));
             }
             LibraryRequest::OpenPlaylist(id) => {
                 let (c, c2) = (self.catalog.clone(), self.catalog.clone());
                 let (pid, tid) = (id.clone(), id.clone());
                 let title = async move { c2.playlist(&tid).await.ok().map(|p: Playlist| p.name) };
-                self.open(ListSource::Playlist(id), None, Some(title), move |p| {
-                    let c = c.clone();
-                    let id = pid.clone();
-                    async move { PlaylistReader::tracks(&*c, &id, p).await }
-                });
+                let probe = Probe::Known(self.snapshots.get(&id).cloned());
+                self.open(
+                    ListSource::Playlist(id),
+                    None,
+                    Some(title),
+                    probe,
+                    move |p| {
+                        let c = c.clone();
+                        let id = pid.clone();
+                        async move { PlaylistReader::tracks(&*c, &id, p).await }
+                    },
+                );
             }
             LibraryRequest::OpenAlbum(id) => {
                 let (c, c2) = (self.catalog.clone(), self.catalog.clone());
                 let (aid, tid) = (id.clone(), id.clone());
                 let title = async move { c2.album(&tid).await.ok().map(|a| a.name) };
-                self.open(ListSource::Album(id), None, Some(title), move |p| {
+                // An album's track list does not change once released.
+                let probe = Probe::Known(Some("album".into()));
+                self.open(ListSource::Album(id), None, Some(title), probe, move |p| {
                     let c = c.clone();
                     let id = aid.clone();
                     async move { c.album_tracks(&id, p).await }
@@ -185,25 +251,28 @@ where
             }
             LibraryRequest::OpenSaved => {
                 let c = self.catalog.clone();
+                let probe = Probe::Remote(Box::pin(probe_saved(self.catalog.clone())));
                 self.open(
                     ListSource::Saved,
-                    Some("Omiljene pesme".into()),
+                    None,
                     None::<std::future::Ready<Option<String>>>,
+                    probe,
                     move |p| {
                         let c = c.clone();
                         async move { c.saved(p).await }
                     },
                 );
             }
+            LibraryRequest::ClearCache => self.cache.clear(),
             LibraryRequest::Save(ids) => self.set_liked(ids, true).await,
             LibraryRequest::Unsave(ids) => self.set_liked(ids, false).await,
             LibraryRequest::AddToPlaylist { playlist, tracks } => self.report(
                 self.catalog.add(&playlist, &tracks).await,
-                "Dodavanje u plejlistu",
+                "notice.action_add_to_playlist",
             ),
             LibraryRequest::RemoveFromPlaylist { playlist, tracks } => self.report(
                 self.catalog.remove(&playlist, &tracks).await,
-                "Uklanjanje iz plejliste",
+                "notice.action_remove_from_playlist",
             ),
         }
     }
@@ -217,12 +286,68 @@ where
         } else {
             self.catalog.unsave(&ids).await
         };
+        self.cache.mark_stale(&ListSource::Saved);
         if let Err(e) = r {
             self.bus.publish(Action::LikedState(state(!liked)));
-            let what = if liked { "Čuvanje" } else { "Uklanjanje" };
-            self.bus
-                .publish(Action::Notice(format!("{what} nije uspelo: {e}")));
+            let what = if liked {
+                "notice.action_save"
+            } else {
+                "notice.action_remove"
+            };
+            self.bus.publish(Action::Notice(duckify_i18n::tf(
+                "notice.failed",
+                &[("action", &duckify_i18n::t(what)), ("error", &e)],
+            )));
         }
+    }
+
+    /// Skup omiljenih iz liste omiljenih: iz keša ako je svež, inače jedno
+    /// preuzimanje cele liste u pozadini (umesto provere svake pesme posebno).
+    fn sync_liked(&self) {
+        if let Some(c) = self.cache.get(&ListSource::Saved) {
+            self.bus.publish(Action::LikedAll(
+                c.tracks.iter().map(|t| t.id.clone()).collect(),
+            ));
+            if is_fresh(&c) {
+                return;
+            }
+        }
+        let cached_version = self.cache.get(&ListSource::Saved).and_then(|c| c.version);
+        let (catalog, bus, cache) = (self.catalog.clone(), self.bus.clone(), self.cache.clone());
+        tokio::spawn(async move {
+            // One tiny request first: if nothing changed, the cached set stays.
+            let version = probe_saved(catalog.clone()).await;
+            if version.is_some() && version == cached_version {
+                cache.touch(&ListSource::Saved);
+                return;
+            }
+            let c = catalog.clone();
+            let all = collect_pages(|p| {
+                let c = c.clone();
+                async move { c.saved(p).await }
+            })
+            .await;
+            match all {
+                Ok(tracks) => {
+                    bus.publish(Action::LikedAll(
+                        tracks.iter().map(|t| t.id.clone()).collect(),
+                    ));
+                    let total = tracks.len() as u32;
+                    let version = Some(saved_version(total, tracks.first()));
+                    cache.put(
+                        &ListSource::Saved,
+                        CachedList {
+                            title: None,
+                            tracks,
+                            total,
+                            fetched_at_ms: now_ms(),
+                            version,
+                        },
+                    );
+                }
+                Err(e) => tracing::warn!(error = %e, "failed to load liked tracks"),
+            }
+        });
     }
 
     /// Pita server koje od ovih pesama su omiljene (u pozadini, po 50).
@@ -232,8 +357,10 @@ where
 
     fn report(&self, r: Result<(), CatalogError>, what: &str) {
         if let Err(e) = r {
-            self.bus
-                .publish(Action::Notice(format!("{what} nije uspelo: {e}")));
+            self.bus.publish(Action::Notice(duckify_i18n::tf(
+                "notice.failed",
+                &[("action", &duckify_i18n::t(what)), ("error", &e)],
+            )));
         }
     }
 
@@ -244,6 +371,7 @@ where
         source: ListSource,
         title: Option<String>,
         fetch_title: Option<T>,
+        probe: Probe,
         fetch: F,
     ) where
         F: Fn(PageReq) -> Fut + Send + 'static,
@@ -253,16 +381,52 @@ where
         if let Some(t) = self.open_task.take() {
             t.abort();
         }
-        let cached = self.cache.get(&source);
+        let mut cached = self.cache.get(&source);
+        // Sveža keširana lista se ne preuzima ponovo: svako otvaranje plejliste od
+        // 800 pesama bilo bi ~17 zahteva, a Spotify kažnjava nalet zahteva satima.
+        let mut refresh = !cached.as_ref().is_some_and(is_fresh);
+        // Older cache with the same server version is still valid: no refetch.
+        let mut known_version = None;
+        let mut remote = None;
+        match probe {
+            Probe::Known(v) => {
+                if refresh
+                    && v.is_some()
+                    && cached.as_ref().and_then(|c| c.version.as_ref()) == v.as_ref()
+                {
+                    refresh = false;
+                    self.cache.touch(&source);
+                    if let Some(c) = cached.as_mut() {
+                        c.fetched_at_ms = now_ms();
+                    }
+                }
+                known_version = v;
+            }
+            Probe::Remote(f) => remote = Some(f),
+        }
+        let cached_version = cached.as_ref().and_then(|c| c.version.clone());
+        let has_cache = cached.is_some();
         self.bus.publish(Action::ListOpened {
             source: source.clone(),
             title: title.clone(),
             cached,
+            refresh,
         });
+        if !refresh {
+            return;
+        }
         let bus = self.bus.clone();
         let cache = self.cache.clone();
-        let catalog = self.catalog.clone();
         self.open_task = Some(tokio::spawn(async move {
+            let mut version = known_version;
+            if let Some(f) = remote {
+                version = f.await;
+                if has_cache && version.is_some() && version == cached_version {
+                    cache.touch(&source);
+                    bus.publish(Action::ListUnchanged(source));
+                    return;
+                }
+            }
             let mut title = title;
             if let Some(f) = fetch_title {
                 if let Some(t) = f.await {
@@ -290,11 +454,6 @@ where
                 match next {
                     Some(n) => req = n,
                     None => {
-                        // Lista omiljenih je sama po sebi merodavna; ostale proveravamo.
-                        if source != ListSource::Saved {
-                            let ids = all.iter().map(|t| t.id.clone()).collect();
-                            check_liked(catalog.clone(), bus.clone(), ids);
-                        }
                         if ok {
                             cache.put(
                                 &source,
@@ -302,6 +461,8 @@ where
                                     title,
                                     tracks: all,
                                     total,
+                                    fetched_at_ms: now_ms(),
+                                    version,
                                 },
                             );
                         }
@@ -311,6 +472,25 @@ where
             }
         }));
     }
+}
+
+/// Koliko dugo se keširana lista smatra svežom (bez ponovnog preuzimanja).
+const LIST_FRESH: std::time::Duration = std::time::Duration::from_secs(15 * 60);
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
+
+fn is_fresh(c: &CachedList) -> bool {
+    c.fetched_at_ms > 0 && now_ms().saturating_sub(c.fetched_at_ms) < LIST_FRESH.as_millis() as u64
+}
+
+/// Current version of liked songs from one single-item page.
+async fn probe_saved<C: SavedTracks>(catalog: Arc<C>) -> Option<String> {
+    let page = catalog.saved(PageReq::first(1)).await.ok()?;
+    Some(saved_version(page.total, page.items.first()))
 }
 
 /// Proverava na serveru da li su pesme omiljene i javlja rezultat.
@@ -325,7 +505,7 @@ fn check_liked<C: SavedTracks + 'static>(catalog: Arc<C>, bus: EventBus, ids: Ve
                     chunk.iter().cloned().zip(flags).collect(),
                 )),
                 Err(e) => {
-                    tracing::debug!(error = %e, "provera omiljenih nije uspela");
+                    tracing::debug!(error = %e, "liked check failed");
                     break;
                 }
             }

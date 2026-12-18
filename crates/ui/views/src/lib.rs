@@ -19,12 +19,30 @@ pub use shell_vm::{ShellVm, SEEK_STEP};
 pub use ui::shell::{bind_keys, Shell};
 
 use duckify_app::AppHandle;
+pub use duckify_components::Covers;
 use duckify_components::IconAssets;
 use duckify_theme::{Appearance, Metrics, Platform, PlatformChrome, Theme};
 use gpui::{
     point, px, size, App, AppContext, Bounds, TaskExt, TitlebarOptions, WindowBackgroundAppearance,
     WindowBounds, WindowOptions,
 };
+use tokio::sync::mpsc;
+
+/// Ono što UI dobija od sastavljača aplikacije (`bin/duckify`).
+#[derive(Default)]
+pub struct Hooks {
+    /// Izvor omota i kanal koji javlja da je nova slika stigla (prozor se tada
+    /// ponovo iscrta). Bez njega se crtaju samo gradijenti.
+    pub covers: Option<(Covers, mpsc::UnboundedReceiver<()>)>,
+    /// Pamti izabrani jezik (npr. u `config.toml`).
+    pub save_language: Option<std::sync::Arc<dyn Fn(duckify_i18n::Lang) + Send + Sync>>,
+    /// Folder sa kešom (prikazuje se u podešavanjima).
+    pub cache_dir: Option<std::path::PathBuf>,
+    /// Briše keš (liste, slike); vraća poruku o grešci ako ne uspe.
+    pub clear_cache: Option<std::sync::Arc<dyn Fn() -> Result<(), String> + Send + Sync>>,
+}
+
+impl gpui::Global for Hooks {}
 
 /// Početna veličina prozora.
 const WINDOW_SIZE: (f32, f32) = (1280., 820.);
@@ -34,11 +52,30 @@ const WINDOW_MIN: (f32, f32) = (880., 560.);
 ///
 /// Mora se zvati na glavnoj niti (macOS to zahteva), dok tokio runtime sa servisima
 /// aplikacije radi u pozadinskim nitima (`AppBuilder::build` u `rt.block_on`/`enter`).
-pub fn run(app: AppHandle) {
+///
+/// `hooks`: veze ka ostatku aplikacije koje UI sam ne zna (omoti, čuvanje
+/// podešavanja, keš na disku).
+pub fn run(app: AppHandle, mut hooks: Hooks) {
+    let covers = hooks.covers.take();
     gpui_platform::application()
         .with_assets(IconAssets)
         .run(move |cx: &mut App| {
             Theme::for_current_platform(Appearance::Dark).install(cx);
+            cx.set_global(hooks);
+            if let Some((covers, mut ready)) = covers {
+                cx.set_global(covers);
+                cx.spawn(async move |cx| {
+                    while ready.recv().await.is_some() {
+                        // Više slika stiže odjednom: jedno crtanje za sve, najviše 10 puta u sekundi.
+                        cx.background_executor()
+                            .timer(std::time::Duration::from_millis(100))
+                            .await;
+                        while ready.try_recv().is_ok() {}
+                        cx.update(|cx| cx.refresh_windows());
+                    }
+                })
+                .detach();
+            }
             bind_keys(cx);
             let options = window_options(Platform::current(), cx);
             cx.open_window(options, move |window, cx| {

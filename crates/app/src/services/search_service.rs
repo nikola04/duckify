@@ -8,6 +8,9 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::mpsc;
 
+/// Najkraći upit koji ide na mrežu.
+const MIN_QUERY_CHARS: usize = 2;
+
 pub struct SearchService<C: CatalogSearch> {
     inbox: mpsc::UnboundedReceiver<String>,
     catalog: Arc<C>,
@@ -46,7 +49,8 @@ impl<C: CatalogSearch + 'static> SearchService<C> {
             self.bus.publish(Action::SearchStarted {
                 query: query.clone(),
             });
-            let result = if query.is_empty() {
+            // Jedno slovo ne daje korisne rezultate, a troši zahtev.
+            let result = if query.chars().count() < MIN_QUERY_CHARS {
                 Ok(SearchResults::default())
             } else {
                 self.catalog

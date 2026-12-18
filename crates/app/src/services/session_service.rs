@@ -40,8 +40,10 @@ impl<A: AuthProvider + 'static> SessionService<A> {
                 }
                 SessionRequest::Logout => {
                     if let Err(e) = self.auth.logout().await {
-                        self.bus
-                            .publish(Action::Notice(format!("Odjava nije uspela: {e}")));
+                        self.bus.publish(Action::Notice(duckify_i18n::tf(
+                            "notice.logout_failed",
+                            &[("error", &e)],
+                        )));
                     }
                     self.bus.publish(Action::Session(SessionStatus::LoggedOut));
                 }

@@ -163,6 +163,11 @@ impl AppHandle {
         self.lib(LibraryRequest::OpenSaved);
     }
 
+    /// Forgets cached lists (memory and disk); they are fetched again when opened.
+    pub fn clear_list_cache(&self) {
+        self.lib(LibraryRequest::ClearCache);
+    }
+
     pub fn save_tracks(&self, ids: Vec<TrackId>) {
         self.lib(LibraryRequest::Save(ids));
     }

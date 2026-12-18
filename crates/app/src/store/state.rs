@@ -16,6 +16,8 @@ pub struct AppState {
     pub tracks: HashMap<TrackId, Track>,
     /// Poruke za korisnika (najnovije na kraju, najviše `MAX_NOTICES`).
     pub notices: Vec<Notice>,
+    /// Brojač za ID poruka (raste stalno, i kad se sve poruke uklone).
+    pub notice_seq: u64,
 }
 
 impl AppState {
@@ -166,6 +168,13 @@ pub struct CachedList {
     pub title: Option<String>,
     pub tracks: Vec<Track>,
     pub total: u32,
+    /// Kad je lista poslednji put cela preuzeta (ms od UNIX epohe); 0 = zastarela.
+    #[serde(default)]
+    pub fetched_at_ms: u64,
+    /// Server version of the list when it was fetched (playlist `snapshot_id`,
+    /// or total + newest track for liked songs). Same version = no refetch.
+    #[serde(default)]
+    pub version: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]

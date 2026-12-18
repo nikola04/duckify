@@ -9,6 +9,9 @@ pub struct QueueEntry {
     pub title: String,
     pub artist: String,
     pub cover_seed: String,
+    pub cover_url: Option<String>,
+    /// Veliki omot (za pesmu koja svira).
+    pub cover_url_large: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -33,12 +36,16 @@ fn entry(s: &AppState, id: &TrackId) -> QueueEntry {
                 .album
                 .as_ref()
                 .map_or_else(|| id.to_string(), |a| a.id.to_string()),
+            cover_url: super::track_cover(t, super::COVER_SMALL),
+            cover_url_large: super::track_cover(t, super::COVER_LARGE),
         },
         None => QueueEntry {
             id: id.clone(),
             title: id.to_string(),
             artist: String::new(),
             cover_seed: id.to_string(),
+            cover_url: None,
+            cover_url_large: None,
         },
     }
 }

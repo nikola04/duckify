@@ -17,10 +17,15 @@ pub struct ShellVm {
     state: AppState,
     history: History,
     queue_open: bool,
+    /// Language dropdown in Settings is open.
+    lang_menu_open: bool,
     /// Jačina pre utišavanja (za vraćanje klikom na ikonu).
     volume_before_mute: Option<f32>,
     _bridge: Task<()>,
 }
+
+/// Koliko dugo poruka stoji pre nego što se sama skloni.
+const NOTICE_TTL: std::time::Duration = std::time::Duration::from_secs(6);
 
 impl ShellVm {
     pub fn new(app: AppHandle, cx: &mut Context<Self>) -> Self {
@@ -30,7 +35,7 @@ impl ShellVm {
             while rx.changed().await.is_ok() {
                 let next = rx.borrow_and_update().clone();
                 let alive = this.update(cx, |vm, cx| {
-                    vm.apply(next);
+                    vm.apply(next, cx);
                     cx.notify();
                 });
                 if alive.is_err() {
@@ -44,12 +49,23 @@ impl ShellVm {
             state,
             history: History::default(),
             queue_open: true,
+            lang_menu_open: false,
             volume_before_mute: None,
             _bridge: bridge,
         }
     }
 
-    fn apply(&mut self, state: AppState) {
+    fn apply(&mut self, state: AppState, cx: &mut Context<Self>) {
+        // Nove poruke se same sklanjaju posle nekoliko sekundi.
+        let newest = self.state.notice_seq;
+        for n in state.notices.iter().filter(|n| n.id > newest) {
+            let (app, id) = (self.app.clone(), n.id);
+            cx.spawn(async move |_, cx| {
+                cx.background_executor().timer(NOTICE_TTL).await;
+                app.dismiss_notice(id);
+            })
+            .detach();
+        }
         self.state = state;
     }
 
@@ -138,6 +154,44 @@ impl ShellVm {
         } else {
             self.app.save_tracks(vec![id]);
         }
+        cx.notify();
+    }
+
+    /// Menja jezik UI-ja odmah i pamti izbor (ako je sastavljač dao gde).
+    /// Clears cached lists and covers (via the app's hook); covers reload when shown.
+    pub fn clear_cache(&mut self, cx: &mut Context<Self>) {
+        self.app.clear_list_cache();
+        if let Some(clear) = cx
+            .try_global::<crate::Hooks>()
+            .and_then(|h| h.clear_cache.clone())
+        {
+            if let Err(e) = clear() {
+                tracing::warn!(error = %e, "cache not cleared");
+            }
+        }
+        cx.refresh_windows();
+    }
+
+    pub fn lang_menu_open(&self) -> bool {
+        self.lang_menu_open
+    }
+
+    pub fn set_lang_menu(&mut self, open: bool, cx: &mut Context<Self>) {
+        if self.lang_menu_open != open {
+            self.lang_menu_open = open;
+            cx.notify();
+        }
+    }
+
+    pub fn set_language(&mut self, lang: duckify_i18n::Lang, cx: &mut Context<Self>) {
+        self.lang_menu_open = false;
+        duckify_i18n::set_lang(lang);
+        if let Some(hooks) = cx.try_global::<crate::Hooks>() {
+            if let Some(save) = &hooks.save_language {
+                save(lang);
+            }
+        }
+        cx.refresh_windows();
         cx.notify();
     }
 

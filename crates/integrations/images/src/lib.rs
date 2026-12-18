@@ -5,17 +5,26 @@
 //! Kad preuzimanje završi, šalje signal na kanal iz [`CoverStore::new`], pa UI
 //! ponovo iscrta prozor.
 //!
+//! Cleanup: at startup files unused for [`MAX_IDLE`] are deleted, and if the folder
+//! is still over [`MAX_BYTES`] the least recently used go first. A file counts as
+//! used when it is shown (its mtime is refreshed once per session).
+//!
 //! NE radi: ne menja veličinu slika (Spotify već nudi 64/300/640 px, bira se
-//! najmanja dovoljna), ne briše stari keš.
+//! najmanja dovoljna).
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime};
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, Semaphore};
 
 /// Najviše istovremenih preuzimanja (lista od 500 pesama ne sme da zatrpa mrežu).
 const MAX_PARALLEL: usize = 6;
+/// Covers not shown for this long are deleted at startup.
+pub const MAX_IDLE: Duration = Duration::from_secs(45 * 24 * 3600);
+/// Upper bound for the cover folder; the least recently used go first.
+pub const MAX_BYTES: u64 = 400 * 1024 * 1024;
 
 pub struct CoverStore {
     dir: PathBuf,
@@ -34,8 +43,16 @@ impl CoverStore {
     /// Kanal dobija `()` posle svake preuzete slike.
     pub fn new(dir: impl Into<PathBuf>, rt: Handle) -> (Arc<Self>, mpsc::UnboundedReceiver<()>) {
         let (ready, rx) = mpsc::unbounded_channel();
+        let dir = dir.into();
+        let prune_dir = dir.clone();
+        rt.spawn_blocking(move || {
+            let removed = prune(&prune_dir, MAX_IDLE, MAX_BYTES, SystemTime::now());
+            if removed > 0 {
+                tracing::info!(removed, "old covers removed");
+            }
+        });
         let store = Arc::new(Self {
-            dir: dir.into(),
+            dir,
             client: reqwest::Client::new(),
             rt,
             limit: Arc::new(Semaphore::new(MAX_PARALLEL)),
@@ -60,6 +77,9 @@ impl CoverStore {
                 .lock()
                 .ok()?
                 .insert(url.to_string(), path.clone());
+            // Mark as used (once per session) so cleanup keeps it.
+            let p = path.clone();
+            self.rt.spawn_blocking(move || touch(&p));
             return Some(path);
         }
         self.started.lock().ok()?.insert(url.to_string());
@@ -79,6 +99,25 @@ impl CoverStore {
             }
         });
         None
+    }
+
+    /// Folder with the cover files.
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    /// Deletes every cover; they are downloaded again when shown.
+    pub fn clear(&self) -> std::io::Result<()> {
+        if let Ok(mut k) = self.known.lock() {
+            k.clear();
+        }
+        if let Ok(mut s) = self.started.lock() {
+            s.clear();
+        }
+        match std::fs::remove_dir_all(&self.dir) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        }
     }
 
     async fn download(&self, url: &str, path: &Path) -> Result<(), String> {
@@ -104,6 +143,51 @@ impl CoverStore {
             .await
             .map_err(|e| e.to_string())
     }
+}
+
+fn touch(path: &Path) {
+    if let Ok(f) = std::fs::File::options().write(true).open(path) {
+        let _ = f.set_modified(SystemTime::now());
+    }
+}
+
+/// Deletes leftovers (`.part`), files idle longer than `max_idle`, then the least
+/// recently used until the folder fits in `max_bytes`. Returns how many were removed.
+pub fn prune(dir: &Path, max_idle: Duration, max_bytes: u64, now: SystemTime) -> usize {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return 0;
+    };
+    let mut files: Vec<(PathBuf, SystemTime, u64)> = Vec::new();
+    let mut removed = 0;
+    for e in entries.flatten() {
+        let path = e.path();
+        let Ok(meta) = e.metadata() else { continue };
+        if !meta.is_file() {
+            continue;
+        }
+        let mtime = meta.modified().unwrap_or(now);
+        let idle = now.duration_since(mtime).unwrap_or_default();
+        let partial = path.extension().is_some_and(|x| x == "part");
+        if partial || idle > max_idle {
+            if std::fs::remove_file(&path).is_ok() {
+                removed += 1;
+            }
+            continue;
+        }
+        files.push((path, mtime, meta.len()));
+    }
+    let mut total: u64 = files.iter().map(|f| f.2).sum();
+    files.sort_by_key(|f| f.1);
+    for (path, _, len) in files {
+        if total <= max_bytes {
+            break;
+        }
+        if std::fs::remove_file(&path).is_ok() {
+            total -= len;
+            removed += 1;
+        }
+    }
+    removed
 }
 
 /// Ime fajla iz URL-a: Spotify slike imaju jedinstven ID kao poslednji deo putanje
@@ -143,5 +227,31 @@ mod tests {
         let (store, _rx) = CoverStore::new(dir.path(), Handle::current());
         let p = store.local("https://i.scdn.co/image/abc123");
         assert_eq!(p, Some(dir.path().join("abc123.jpg")));
+    }
+
+    #[test]
+    fn prune_removes_idle_partial_and_oldest_over_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let now = SystemTime::now();
+        let day = Duration::from_secs(24 * 3600);
+        let file = |name: &str, age_days: u32, len: usize| {
+            let p = dir.path().join(name);
+            std::fs::write(&p, vec![0u8; len]).unwrap();
+            let f = std::fs::File::options().write(true).open(&p).unwrap();
+            f.set_modified(now - day * age_days).unwrap();
+        };
+        file("idle.jpg", 100, 10);
+        file("half.part", 0, 10);
+        file("old.jpg", 10, 10);
+        file("mid.jpg", 5, 10);
+        file("new.jpg", 1, 10);
+        let removed = prune(dir.path(), day * 45, 20, now);
+        assert_eq!(removed, 3);
+        let mut left: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        left.sort();
+        assert_eq!(left, ["mid.jpg", "new.jpg"]);
     }
 }

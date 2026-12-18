@@ -54,7 +54,7 @@ impl LibrespotPcm {
                 Ok(Some((_, AudioPacket::Raw(_)))) => continue,
                 Ok(None) => return false,
                 Err(e) => {
-                    tracing::warn!(error = %e, "greška dekodiranja, kraj pesme");
+                    tracing::warn!(error = %e, "decode error, ending track");
                     return false;
                 }
             }

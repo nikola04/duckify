@@ -4,16 +4,18 @@ use super::Route;
 use duckify_app::{AppState, ListSource, PlayContext, TrackList};
 use duckify_components::{format_duration, format_total, TrackRowData};
 use duckify_domain::{Track, TrackId};
+use duckify_i18n::t;
 use std::collections::HashSet;
 use std::time::Duration;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct TrackListVm {
-    /// "Plejlista", "Album", "Omiljene pesme".
-    pub kind: &'static str,
+    /// „Playlist“, „Album“, „Liked Songs“ (prevedeno).
+    pub kind: String,
     pub title: String,
     pub subtitle: String,
     pub cover_seed: String,
+    pub cover_url: Option<String>,
     pub rows: Vec<TrackRowData>,
     pub tracks: Vec<Track>,
     pub context: PlayContext,
@@ -35,6 +37,7 @@ pub fn track_row(
             .as_ref()
             .map_or_else(|| t.id.to_string(), |a| a.id.to_string())
             .into(),
+        cover_url: super::track_cover(t, super::COVER_SMALL).map(Into::into),
         title: t.name.clone().into(),
         artist: t.artist_names().into(),
         album: t
@@ -64,9 +67,9 @@ impl TrackListVm {
     pub fn from_state(s: &AppState, route: &Route, liked: &HashSet<TrackId>) -> Option<Self> {
         let (kind, context, fallback_title, seed) = match route {
             Route::Saved => (
-                "Omiljene pesme",
+                t("list.kind_saved"),
                 PlayContext::SavedTracks,
-                "Omiljene pesme".to_string(),
+                t("list.saved_title"),
                 "saved".to_string(),
             ),
             Route::Playlist(id) => {
@@ -78,14 +81,14 @@ impl TrackListVm {
                     .map(|p| p.name.clone())
                     .unwrap_or_default();
                 (
-                    "Plejlista",
+                    t("list.kind_playlist"),
                     PlayContext::Playlist(id.clone()),
                     name,
                     id.to_string(),
                 )
             }
             Route::Album(id) => (
-                "Album",
+                t("list.kind_album"),
                 PlayContext::Album(id.clone()),
                 String::new(),
                 id.to_string(),
@@ -104,6 +107,7 @@ impl TrackListVm {
                 title: fallback_title,
                 subtitle: String::new(),
                 cover_seed: seed,
+                cover_url: None,
                 rows: Vec::new(),
                 tracks: Vec::new(),
                 context,
@@ -116,12 +120,29 @@ impl TrackListVm {
         let subtitle = format!("{} · {}", pesme(count), format_total(total));
         Some(Self {
             kind,
-            title: list
-                .title
-                .clone()
-                .filter(|t| !t.is_empty())
-                .unwrap_or(fallback_title),
+            // Omiljene uvek nose prevedeni naslov (keš može da čuva stari).
+            title: if *route == Route::Saved {
+                fallback_title
+            } else {
+                list.title
+                    .clone()
+                    .filter(|t| !t.is_empty())
+                    .unwrap_or(fallback_title)
+            },
             subtitle,
+            cover_url: match route {
+                Route::Playlist(id) => s
+                    .library
+                    .playlists
+                    .loaded()
+                    .and_then(|ps| ps.iter().find(|p| &p.id == id))
+                    .and_then(|p| super::image_url(&p.images, super::COVER_LARGE)),
+                Route::Album(_) => list
+                    .tracks
+                    .first()
+                    .and_then(|t| super::track_cover(t, super::COVER_LARGE)),
+                _ => None,
+            },
             cover_seed: seed,
             rows: list
                 .tracks
@@ -137,14 +158,9 @@ impl TrackListVm {
     }
 }
 
-/// "1 pesma", "3 pesme", "10 pesama" (srpska množina).
+/// „3 songs“ / „3 pesme“ (množina po jeziku).
 pub(crate) fn pesme(n: u32) -> String {
-    let word = match (n % 10, n % 100) {
-        (1, r) if r != 11 => "pesma",
-        (2..=4, r) if !(12..=14).contains(&r) => "pesme",
-        _ => "pesama",
-    };
-    format!("{n} {word}")
+    duckify_i18n::tn("list.tracks", u64::from(n))
 }
 
 #[cfg(test)]
@@ -180,7 +196,7 @@ mod tests {
         let vm =
             TrackListVm::from_state(&s, &Route::Playlist(PlaylistId::new("p1")), &liked).unwrap();
         assert_eq!(vm.title, "Noćna vožnja");
-        assert_eq!(vm.subtitle, "2 pesme · 6 min");
+        assert_eq!(vm.subtitle, format!("{} · 6 min", pesme(2)));
         assert_eq!(vm.rows.len(), 2);
         assert!(vm.rows[0].liked && !vm.rows[0].active);
         assert!(vm.rows[1].active);
@@ -193,15 +209,5 @@ mod tests {
         let vm = TrackListVm::from_state(&s, &Route::Saved, &HashSet::new()).unwrap();
         assert!(vm.loading && vm.rows.is_empty());
         assert!(TrackListVm::from_state(&s, &Route::Home, &HashSet::new()).is_none());
-    }
-
-    #[test]
-    fn serbian_plural() {
-        assert_eq!(pesme(1), "1 pesma");
-        assert_eq!(pesme(3), "3 pesme");
-        assert_eq!(pesme(11), "11 pesama");
-        assert_eq!(pesme(21), "21 pesma");
-        assert_eq!(pesme(12), "12 pesama");
-        assert_eq!(pesme(10), "10 pesama");
     }
 }

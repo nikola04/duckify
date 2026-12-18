@@ -1,6 +1,7 @@
 //! Ekran podešavanja.
 
 use duckify_app::{AppState, SessionStatus};
+use duckify_i18n::{t, tf};
 use duckify_theme::Appearance;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -16,15 +17,20 @@ pub struct SettingsVm {
 impl SettingsVm {
     pub fn from_state(s: &AppState, appearance: Appearance) -> Self {
         let (account, logged_in, busy, premium) = match &s.session {
-            SessionStatus::LoggedOut => ("Nisi prijavljen".to_string(), false, false, None),
-            SessionStatus::LoggingIn => ("Prijavljivanje…".to_string(), false, true, None),
+            SessionStatus::LoggedOut => (t("settings.logged_out"), false, false, None),
+            SessionStatus::LoggingIn => (t("settings.logging_in"), false, true, None),
             SessionStatus::LoggedIn(u) => (
                 u.display_name.clone().unwrap_or_else(|| u.id.to_string()),
                 true,
                 false,
                 Some(u.premium),
             ),
-            SessionStatus::Failed(e) => (format!("Prijava nije uspela: {e}"), false, false, None),
+            SessionStatus::Failed(e) => (
+                tf("settings.login_failed", &[("error", e)]),
+                false,
+                false,
+                None,
+            ),
         };
         Self {
             account,
@@ -35,7 +41,7 @@ impl SettingsVm {
                 .playback
                 .device
                 .clone()
-                .unwrap_or_else(|| "Podrazumevani izlaz".into()),
+                .unwrap_or_else(|| t("settings.default_output")),
             appearance,
         }
     }
@@ -51,7 +57,7 @@ mod tests {
         let mut s = AppState::default();
         let vm = SettingsVm::from_state(&s, Appearance::Dark);
         assert!(!vm.logged_in);
-        assert_eq!(vm.device, "Podrazumevani izlaz");
+        assert_eq!(vm.device, t("settings.default_output"));
         s.session = SessionStatus::LoggedIn(UserProfile {
             id: UserId::new("u1"),
             display_name: Some("Nikola".into()),

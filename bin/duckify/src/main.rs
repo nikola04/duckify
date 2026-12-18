@@ -24,7 +24,16 @@ fn main() -> anyhow::Result<()> {
         .enable_all()
         .build()?;
     let _guard = rt.enter();
-    let app = wiring::build(&args)?;
+    let (cfg, paths) = wiring::load_config();
+    if let Some(lang) = cfg
+        .ui
+        .language
+        .as_deref()
+        .and_then(duckify_i18n::Lang::from_code)
+    {
+        duckify_i18n::set_lang(lang);
+    }
+    let app = wiring::build(&args, cfg, paths)?;
     let handle = app.handle();
 
     if args.cli {
@@ -41,7 +50,8 @@ fn main() -> anyhow::Result<()> {
         std::future::pending::<()>().await;
     });
     handle.login();
-    duckify_views::run(handle);
+    let hooks = wiring::ui_hooks(&args, rt.handle().clone());
+    duckify_views::run(handle, hooks);
     drop(app);
     Ok(())
 }

@@ -1,12 +1,12 @@
-//! Donja traka (jedan red, neprozirna). Kontrole su u sredini, levo i desno
+//! Donja traka (jedan red, providna, lebdi iznad sadržaja). Kontrole su u sredini, levo i desno
 //! su jednako široki, a napredak ima ograničenu širinu.
 
 use crate::shell_vm::ShellVm;
 use crate::vm::NowPlayingVm;
 use duckify_app::{AppHandle, RepeatMode};
-use duckify_components::{Cover, Icon, IconButton, IconName, ThinSlider};
-use duckify_theme::Theme;
-use gpui::{div, point, prelude::*, px, BoxShadow, Div, Entity, FontWeight, Pixels};
+use duckify_components::{Cover, Icon, IconButton, IconName, ThinSlider, SPOTIFY_ICON_PATH};
+use duckify_theme::{Appearance, Theme};
+use gpui::{div, point, prelude::*, px, svg, BoxShadow, Div, Entity, FontWeight, Hsla, Pixels};
 
 /// Oznaka kvaliteta (npr. „Ogg Vorbis · 320 kbps“).
 fn quality_badge(q: String, t: &Theme) -> Div {
@@ -56,6 +56,54 @@ fn quality_icon(q: String, t: &Theme) -> Div {
         )
 }
 
+/// Spotify guidelines: the icon is at least 21 px, with clear space of half its height.
+const SPOTIFY_ICON_SIZE: f32 = 21.;
+
+/// Content attribution: the official Spotify icon, monochrome (white on dark,
+/// black on light), with a "Spotify" tooltip on hover.
+fn spotify_mark(t: &Theme) -> Div {
+    let (c, m) = (t.colors, t.metrics.clone());
+    let group = "bar-spotify";
+    let color = match t.appearance {
+        Appearance::Dark => Hsla::white(),
+        Appearance::Light => Hsla::black(),
+    };
+    div()
+        .group(group)
+        .relative()
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .px(px(SPOTIFY_ICON_SIZE / 2.))
+        .child(
+            svg()
+                .path(SPOTIFY_ICON_PATH)
+                .size(px(SPOTIFY_ICON_SIZE))
+                .flex_none()
+                .text_color(color),
+        )
+        .child(
+            div()
+                .absolute()
+                .bottom(px(SPOTIFY_ICON_SIZE) + m.space_3)
+                .right_0()
+                .invisible()
+                .group_hover(group, |s| s.visible())
+                .child(
+                    quality_badge("Spotify".into(), t)
+                        .bg(c.bar)
+                        .shadow(vec![BoxShadow {
+                            color: c.bar_shadow,
+                            offset: point(px(0.), px(2.)),
+                            blur_radius: px(8.),
+                            spread_radius: px(0.),
+                            inset: false,
+                        }]),
+                ),
+        )
+}
+
 /// Najmanja širina trake na kojoj se prikazuje kvalitet zvuka.
 const QUALITY_MIN_BAR_WIDTH: f32 = 1260.;
 
@@ -81,7 +129,11 @@ pub fn render(
         .min_w(Pixels::ZERO)
         .items_center()
         .gap(m.space_3 + m.space_1)
-        .child(Cover::new(vm.cover_seed.clone(), m.bar_cover).radius(m.radius_sm + px(1.)))
+        .child(
+            Cover::new(vm.cover_seed.clone(), m.bar_cover)
+                .url(vm.cover_url.clone())
+                .radius(m.radius_sm + px(1.)),
+        )
         .child(
             div()
                 .flex()
@@ -230,6 +282,7 @@ pub fn render(
                     .on_click(move |_, cx| s3.update(cx, |s, cx| s.toggle_queue(cx))),
             )
         })
+        .when(vm.track.is_some(), |d| d.child(spotify_mark(t)))
         .when_some(vm.quality.clone(), |d, q| {
             if show_quality {
                 d.child(quality_badge(q, t).mr(m.space_3))
@@ -257,14 +310,14 @@ pub fn render(
                 .on_change(move |v, _, _| a.set_volume(v)),
         );
 
-    // U toku rasporeda (ne lebdi): sadržaj se završava iznad trake i ništa ne
-    // prolazi ispod nje.
+    // Lebdi iznad sadržaja i providna je; liste imaju donji razmak
+    // (`bar_clearance`), pa poslednji red može da se odskroluje iznad nje.
     div()
         .id("player-bar")
-        .flex_none()
-        .mx(m.bar_margin_x)
-        .mt(m.space_2)
-        .mb(m.bar_margin_bottom)
+        .absolute()
+        .left(m.bar_margin_x)
+        .right(m.bar_margin_x)
+        .bottom(m.bar_margin_bottom)
         .h(m.bar_height)
         .flex()
         .items_center()
@@ -275,13 +328,32 @@ pub fn render(
         .bg(c.bar)
         .border(px(0.5))
         .border_color(c.bar_border)
-        .shadow(vec![BoxShadow {
-            color: c.bar_shadow,
-            offset: point(px(0.), px(4.)),
-            blur_radius: px(16.),
-            spread_radius: px(0.),
-            inset: false,
-        }])
+        // GPUI nema zamućenje pozadine, pa „mutno staklo“ glumimo: mekani oreol
+        // boje trake oko nje utapa sadržaj koji prilazi traci, svetla unutrašnja
+        // ivica daje staklen izgled, a tamna senka je odvaja od sadržaja.
+        .shadow(vec![
+            BoxShadow {
+                color: c.bar.opacity(0.75),
+                offset: point(px(0.), px(0.)),
+                blur_radius: px(28.),
+                spread_radius: px(6.),
+                inset: false,
+            },
+            BoxShadow {
+                color: c.bar_shadow,
+                offset: point(px(0.), px(4.)),
+                blur_radius: px(16.),
+                spread_radius: px(0.),
+                inset: false,
+            },
+            BoxShadow {
+                color: c.bar_border.opacity(0.6),
+                offset: point(px(0.), px(1.)),
+                blur_radius: px(0.),
+                spread_radius: px(0.),
+                inset: true,
+            },
+        ])
         // Klikovi kroz traku ne idu na sadržaj ispod nje.
         .occlude()
         .child(left)

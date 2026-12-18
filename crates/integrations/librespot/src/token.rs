@@ -77,7 +77,7 @@ impl TokenManager {
     fn client(&self, browser: bool) -> Result<OAuthClient, AuthError> {
         // Bez dijakritika: librespot-ova strana ne šalje charset, pa bi UTF-8 izašao iskrivljen.
         let mut b = OAuthClientBuilder::new(&self.client_id, &self.redirect_uri, SCOPES.to_vec())
-            .with_custom_message("Duckify: prijava je uspela, mozes da zatvoris ovaj prozor.");
+            .with_custom_message("Duckify: login successful, you can close this window.");
         if browser {
             b = b.open_in_browser();
         }
@@ -88,12 +88,9 @@ impl TokenManager {
     pub(crate) async fn obtain(&self) -> Result<OAuthToken, AuthError> {
         match self.restore().await {
             Ok(Some(t)) => return Ok(t),
-            Ok(None) => tracing::info!(
-                key = self.secret_key,
-                "nema sačuvane prijave, otvaram pregledač"
-            ),
+            Ok(None) => tracing::info!(key = self.secret_key, "no saved login, opening browser"),
             Err(e) => {
-                tracing::warn!(key = self.secret_key, error = %e, "sačuvana prijava ne važi, otvaram pregledač")
+                tracing::warn!(key = self.secret_key, error = %e, "saved login is invalid, opening browser")
             }
         }
         let token = self
@@ -149,7 +146,7 @@ impl TokenManager {
         }
         if !token.refresh_token.is_empty() {
             if let Err(e) = self.secrets.set(self.secret_key, &token.refresh_token) {
-                tracing::warn!(error = %e, "refresh token nije sačuvan; prijava neće preživeti restart");
+                tracing::warn!(error = %e, "refresh token not saved; login will not survive a restart");
             }
         }
         *self.current.lock().await = Some(token);

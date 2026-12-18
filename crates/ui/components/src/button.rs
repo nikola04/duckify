@@ -2,7 +2,7 @@
 
 use crate::{Handler, Icon, IconName};
 use duckify_theme::ActiveTheme;
-use gpui::{div, prelude::*, App, ElementId, FontWeight, Hsla, Pixels, SharedString, Window};
+use gpui::{div, prelude::*, px, App, ElementId, FontWeight, Hsla, Pixels, SharedString, Window};
 use std::rc::Rc;
 
 /// Kvadratno dugme sa ikonicom (bez teksta). `pressed` boji ikonu akcentom.
@@ -156,10 +156,9 @@ impl RenderOnce for PillButton {
             .flex()
             .flex_none()
             .items_center()
+            .justify_center()
             .gap(m.space_2 + m.space_1)
             .h(m.pill_height)
-            .pl(m.space_4)
-            .pr(m.space_4 + m.space_2)
             .rounded(radius)
             .bg(bg)
             .text_color(fg)
@@ -167,12 +166,77 @@ impl RenderOnce for PillButton {
             .font_weight(FontWeight::SEMIBOLD)
             .cursor_pointer()
             .hover(|s| s.opacity(0.9));
+        // With an icon the right side gets a little more room (optical balance);
+        // plain text is centred with equal padding.
+        el = if self.icon.is_some() {
+            el.pl(m.space_4).pr(m.space_4 + m.space_2)
+        } else {
+            el.px(m.space_4 + m.space_1)
+        };
         if let Some(icon) = self.icon {
             el = el.child(Icon::new(icon).size(m.icon_sm).color(fg));
         }
         el = el.child(self.label);
         if let Some(f) = self.on_click {
             el = el.on_click(move |_, w, cx| f(w, cx));
+        }
+        el
+    }
+}
+
+type ToggleHandler = Box<dyn Fn(bool, &mut Window, &mut App) + 'static>;
+
+/// On/off switch (track with a sliding knob).
+#[derive(IntoElement)]
+pub struct Switch {
+    id: ElementId,
+    on: bool,
+    on_toggle: Option<ToggleHandler>,
+}
+
+impl Switch {
+    pub fn new(id: impl Into<ElementId>, on: bool) -> Self {
+        Self {
+            id: id.into(),
+            on,
+            on_toggle: None,
+        }
+    }
+
+    /// Called with the new value.
+    pub fn on_toggle(mut self, f: impl Fn(bool, &mut Window, &mut App) + 'static) -> Self {
+        self.on_toggle = Some(Box::new(f));
+        self
+    }
+}
+
+impl RenderOnce for Switch {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let c = cx.theme().colors;
+        let (w, h, pad) = (px(40.), px(24.), px(3.));
+        let knob = h - pad * 2.;
+        let on = self.on;
+        let mut el = div()
+            .id(self.id)
+            .flex_none()
+            .relative()
+            .w(w)
+            .h(h)
+            .rounded(h / 2.)
+            .bg(if on { c.accent } else { c.fill })
+            .cursor_pointer()
+            .child(
+                div()
+                    .absolute()
+                    .top(pad)
+                    .left(if on { w - pad - knob } else { pad })
+                    .size(knob)
+                    .rounded(knob / 2.)
+                    .bg(if on { c.on_accent } else { c.slider_thumb })
+                    .shadow_sm(),
+            );
+        if let Some(f) = self.on_toggle {
+            el = el.on_click(move |_, w, cx| f(!on, w, cx));
         }
         el
     }

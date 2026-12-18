@@ -24,7 +24,7 @@ pub(crate) fn spawn_store(
                     tx.send_modify(|s| reduce(s, action));
                 }
                 Err(broadcast::error::RecvError::Lagged(n)) => {
-                    tracing::warn!(n, "store je propustio događaje");
+                    tracing::warn!(n, "store missed events");
                 }
                 Err(broadcast::error::RecvError::Closed) => break,
             }
