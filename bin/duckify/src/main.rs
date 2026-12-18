@@ -3,12 +3,15 @@
 //! Podrazumevano otvara GPUI prozor; `--cli` daje terminalski interfejs.
 //! `--demo` koristi sinusne tonove i katalog u memoriji umesto Spotify-a.
 
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 mod cli;
 mod logging;
 mod media;
 mod null_sink;
 mod wiring;
 
+#[cfg(not(target_os = "windows"))]
 use std::time::Duration;
 
 fn main() -> anyhow::Result<()> {
@@ -37,21 +40,40 @@ fn main() -> anyhow::Result<()> {
     let handle = app.handle();
 
     if args.cli {
-        let _media = media::spawn(handle.clone());
+        let _media = media::spawn(handle.clone(), None);
         return rt.block_on(cli::run(handle));
     }
 
     // Medijski tasteri na macOS-u stižu tek kad GPUI pokrene run loop, pa ih
     // kačimo malo posle starta prozora.
-    let media_handle = handle.clone();
-    rt.spawn(async move {
-        tokio::time::sleep(Duration::from_millis(500)).await;
-        let _media = media::spawn(media_handle);
-        std::future::pending::<()>().await;
-    });
     handle.login();
     let hooks = wiring::ui_hooks(&args, rt.handle().clone(), outputs);
-    duckify_views::run(handle, hooks);
+    #[cfg(target_os = "windows")]
+    {
+        let mut hooks = hooks;
+        let media_handle = handle.clone();
+        let runtime = rt.handle().clone();
+        hooks.window_handle_ready = Some(std::sync::Arc::new(move |hwnd| {
+            let media_handle = media_handle.clone();
+            runtime.spawn(async move {
+                let _media = media::spawn(media_handle, Some(hwnd));
+                std::future::pending::<()>().await;
+            });
+        }));
+        duckify_views::run(handle, hooks);
+        drop(app);
+        return Ok(());
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let media_handle = handle.clone();
+        rt.spawn(async move {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            let _media = media::spawn(media_handle, None);
+            std::future::pending::<()>().await;
+        });
+        duckify_views::run(handle, hooks);
+    }
     drop(app);
     Ok(())
 }

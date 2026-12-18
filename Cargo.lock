@@ -1569,6 +1569,7 @@ dependencies = [
  "duckify-theme",
  "gpui",
  "gpui_platform",
+ "raw-window-handle",
  "tokio",
  "tracing",
  "tray-icon",

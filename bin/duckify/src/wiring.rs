@@ -242,6 +242,8 @@ pub fn ui_hooks(args: &Args, rt: tokio::runtime::Handle, outputs: Outputs) -> du
         cache_dir: AppPaths::system().ok().map(|p| p.cache_dir),
         clear_cache,
         outputs,
+        #[cfg(target_os = "windows")]
+        window_handle_ready: None,
     }
 }
 

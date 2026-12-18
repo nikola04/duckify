@@ -5,7 +5,7 @@
 //! - `ui`: prikazi koji samo crtaju i zovu `AppHandle` / `ShellVm`.
 //!
 //! Javni ulaz je [`run`]. Jedan deljeni UI sa platformskim razlikama iz `duckify-theme`
-//! (macOS semafor i prozirna traka; Windows naslovna traka sa dugmadima desno, Mica,
+//! (macOS semafor i prozirna traka; Windows naslovna traka sa dugmadima desno,
 //! Segoe UI, Ctrl prečice).
 //!
 //! NE radi: ne sastavlja aplikaciju, ne bira adaptere i ne pokreće tokio runtime
@@ -43,6 +43,9 @@ pub struct Hooks {
     pub clear_cache: Option<std::sync::Arc<dyn Fn() -> Result<(), String> + Send + Sync>>,
     /// Local output device picker (headphones, speakers...).
     pub outputs: Option<std::sync::Arc<dyn duckify_domain::ports::OutputSelector>>,
+    /// Dobavlja Windows HWND kada GPUI kreira glavni prozor (za Windows media controls).
+    #[cfg(target_os = "windows")]
+    pub window_handle_ready: Option<std::sync::Arc<dyn Fn(usize) + Send + Sync>>,
 }
 
 impl gpui::Global for Hooks {}
@@ -124,7 +127,20 @@ pub fn run(app: AppHandle, mut hooks: Hooks) {
 /// this again when the Dock icon is activated.
 fn open_main_window(app: AppHandle, cx: &mut App) {
     let options = window_options(Platform::current(), cx);
+    #[cfg(target_os = "windows")]
+    let on_window_handle = cx
+        .try_global::<Hooks>()
+        .and_then(|hooks| hooks.window_handle_ready.clone());
     cx.open_window(options, move |window, cx| {
+        #[cfg(target_os = "windows")]
+        if let Some(on_ready) = &on_window_handle {
+            use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+            if let Ok(handle) = window.window_handle() {
+                if let RawWindowHandle::Win32(handle) = handle.as_raw() {
+                    on_ready(handle.hwnd.get() as usize);
+                }
+            }
+        }
         let vm = cx.new(|cx| ShellVm::new(app, cx));
         cx.new(|cx| Shell::new(vm, window, cx))
     })
@@ -144,7 +160,7 @@ pub fn window_options(platform: Platform, cx: &App) -> WindowOptions {
         }),
         PlatformChrome::WindowsCaption => Some(TitlebarOptions {
             title: Some("Duckify".into()),
-            appears_transparent: true,
+            appears_transparent: false,
             traffic_light_position: None,
         }),
         PlatformChrome::System => Some(TitlebarOptions {
@@ -156,10 +172,7 @@ pub fn window_options(platform: Platform, cx: &App) -> WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         titlebar,
         window_min_size: Some(size(px(WINDOW_MIN.0), px(WINDOW_MIN.1))),
-        window_background: match m.chrome {
-            PlatformChrome::WindowsCaption => WindowBackgroundAppearance::MicaBackdrop,
-            _ => WindowBackgroundAppearance::Opaque,
-        },
+        window_background: WindowBackgroundAppearance::Opaque,
         app_id: Some("duckify".into()),
         ..Default::default()
     }

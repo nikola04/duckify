@@ -6,7 +6,7 @@ use gpui::{hsla, rgba, Hsla};
 /// Sve boje koje UI koristi. Komponente ne izmišljaju svoje.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Palette {
-    /// Pozadina prozora (na Windows-u providna zbog Mica materijala).
+    /// Pozadina prozora.
     pub window_bg: Hsla,
     /// Pozadina glavnog sadržaja (na Windows-u zaobljen panel).
     pub panel: Hsla,
@@ -111,13 +111,11 @@ impl Palette {
         }
     }
 
-    /// Windows: providan prozor (Mica), sidebar na materijalu, sadržaj u panelu.
+    /// Windows: neprovidne površine da tema ne zavisi od sistemske Mica boje.
     fn windows(mut self, appearance: Appearance) -> Self {
-        self.window_bg = hsla(0., 0., 0., 0.);
-        self.sidebar = hsla(0., 0., 0., 0.);
         self.panel = match appearance {
-            Appearance::Dark => c(0x1c1c26e6),
-            Appearance::Light => c(0xfbfbfdf2),
+            Appearance::Dark => c(0x1c1c26ff),
+            Appearance::Light => c(0xfbfbfdff),
         };
         self
     }

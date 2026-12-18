@@ -80,6 +80,12 @@ impl SouvlakiMediaControls {
     /// Pokreće nit i u njoj pravi OS integraciju. Greška ako OS odbije (nema D-Bus-a,
     /// nema `hwnd` na Windows-u...).
     pub fn new(config: SouvlakiConfig) -> Result<Self, SystemError> {
+        #[cfg(target_os = "windows")]
+        if config.hwnd.is_none() {
+            return Err(SystemError::Backend(
+                "Windows media controls require the main window HWND".into(),
+            ));
+        }
         Self::spawn(move || {
             let hwnd = config.hwnd.map(|h| h as *mut std::ffi::c_void);
             souvlaki::MediaControls::new(souvlaki::PlatformConfig {

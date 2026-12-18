@@ -8,8 +8,11 @@ use duckify_media_keys::{now_playing_info, system_or_noop, SouvlakiConfig};
 ///
 /// macOS: tasteri stižu samo dok glavna nit vrti `NSApplication` run loop (GPUI).
 /// U terminalskom režimu radi samo "Now Playing" prikaz.
-pub fn spawn(app: AppHandle) -> tokio::task::JoinHandle<()> {
-    let mut controls = system_or_noop(SouvlakiConfig::default());
+pub fn spawn(app: AppHandle, hwnd: Option<usize>) -> tokio::task::JoinHandle<()> {
+    let mut controls = system_or_noop(SouvlakiConfig {
+        hwnd,
+        ..SouvlakiConfig::default()
+    });
     let keys = app.clone();
     if let Err(e) = controls.attach(Box::new(move |k| on_key(&keys, k))) {
         tracing::warn!(error = %e, "media keys not connected");
