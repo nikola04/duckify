@@ -28,7 +28,21 @@ pub struct ShellVm {
     renaming: Option<u64>,
     /// Open context or create menu.
     menu: Option<Menu>,
+    /// Lyrics fetched this run, per song.
+    lyrics: std::collections::HashMap<TrackId, LyricsState>,
+    /// Lyrics fill the whole window (sidebar and panels hidden).
+    lyrics_full: bool,
     _bridge: Task<()>,
+}
+
+/// Lyrics of one song.
+#[derive(Clone, Debug, PartialEq)]
+pub enum LyricsState {
+    Loading,
+    Ready(duckify_lyrics::Lyrics),
+    /// LRCLIB does not know the song.
+    Missing,
+    Failed(String),
 }
 
 /// A popup menu and where it opened (window coordinates).
@@ -112,6 +126,8 @@ impl ShellVm {
             layout_path,
             renaming: None,
             menu: None,
+            lyrics: std::collections::HashMap::new(),
+            lyrics_full: false,
             app,
             state,
             history: History::default(),
@@ -135,6 +151,7 @@ impl ShellVm {
             .detach();
         }
         self.state = state;
+        self.ensure_lyrics(cx);
     }
 
     // --- čitanje ---
@@ -169,8 +186,96 @@ impl ShellVm {
     pub fn navigate(&mut self, route: Route, cx: &mut Context<Self>) {
         if self.history.push(route) {
             self.enter_current();
+            self.ensure_lyrics(cx);
             cx.notify();
         }
+    }
+
+    // --- lyrics ---
+
+    pub fn lyrics_visible(&self) -> bool {
+        self.lyrics_full || *self.route() == Route::Lyrics
+    }
+
+    pub fn lyrics_full(&self) -> bool {
+        self.lyrics_full
+    }
+
+    /// Lyrics of the playing song, if asked for.
+    pub fn current_lyrics(&self) -> Option<&LyricsState> {
+        self.state
+            .playback
+            .track
+            .as_ref()
+            .and_then(|id| self.lyrics.get(id))
+    }
+
+    /// Lyrics button: opens the lyrics view, or goes back from it.
+    pub fn toggle_lyrics(&mut self, cx: &mut Context<Self>) {
+        if self.lyrics_visible() {
+            self.lyrics_full = false;
+            if *self.route() == Route::Lyrics {
+                self.back(cx);
+            }
+            cx.notify();
+        } else {
+            self.navigate(Route::Lyrics, cx);
+        }
+    }
+
+    pub fn set_lyrics_full(&mut self, full: bool, cx: &mut Context<Self>) {
+        self.lyrics_full = full;
+        if full {
+            self.menu = None;
+        }
+        self.ensure_lyrics(cx);
+        cx.notify();
+    }
+
+    /// Starts fetching the playing song's lyrics when they are shown.
+    fn ensure_lyrics(&mut self, cx: &mut Context<Self>) {
+        if !self.lyrics_visible() {
+            return;
+        }
+        let Some(track) = self.state.current_track().cloned() else {
+            return;
+        };
+        if self.lyrics.contains_key(&track.id) {
+            return;
+        }
+        let Some(lookup) = cx
+            .try_global::<crate::Hooks>()
+            .and_then(|h| h.lyrics.clone())
+        else {
+            self.lyrics.insert(track.id, LyricsState::Missing);
+            return;
+        };
+        let query = duckify_lyrics::LyricsQuery {
+            artist: track
+                .artists
+                .first()
+                .map(|a| a.name.clone())
+                .unwrap_or_default(),
+            title: track.name.clone(),
+            album: track.album.as_ref().map(|a| a.name.clone()),
+            duration: track.duration,
+        };
+        let id = track.id.clone();
+        self.lyrics.insert(id.clone(), LyricsState::Loading);
+        let rx = lookup(query);
+        cx.spawn(async move |this, cx| {
+            let state = match rx.await {
+                Ok(Ok(Some(l))) => LyricsState::Ready(l),
+                Ok(Ok(None)) => LyricsState::Missing,
+                Ok(Err(e)) => LyricsState::Failed(e),
+                Err(_) => LyricsState::Failed("cancelled".into()),
+            };
+            let _ = this.update(cx, |vm, cx| {
+                vm.lyrics.insert(id, state);
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     pub fn back(&mut self, cx: &mut Context<Self>) {
@@ -198,7 +303,7 @@ impl ShellVm {
                     self.app.load_playlists();
                 }
             }
-            Route::Search | Route::Settings => {}
+            Route::Search | Route::Settings | Route::Lyrics => {}
         }
     }
 

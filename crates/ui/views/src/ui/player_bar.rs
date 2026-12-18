@@ -120,6 +120,7 @@ fn devices_button(shell: &Entity<ShellVm>, open: bool, t: &Theme) -> impl IntoEl
 /// Najmanja širina trake na kojoj se prikazuje kvalitet zvuka.
 const QUALITY_MIN_BAR_WIDTH: f32 = 1260.;
 
+#[allow(clippy::too_many_arguments)]
 pub fn render(
     vm: &NowPlayingVm,
     shell: &Entity<ShellVm>,
@@ -128,6 +129,7 @@ pub fn render(
     queue_open: bool,
     available_width: Pixels,
     devices_open: bool,
+    lyrics_open: bool,
 ) -> impl IntoElement {
     // Oznaka kvaliteta staje desno tek kad ima mesta pored centra (koji je
     // ograničen na `bar_center_max_width`); u uskom prozoru ostaje samo ikonica.
@@ -303,6 +305,14 @@ pub fn render(
             } else {
                 d.child(quality_icon(q, t).mr(m.space_2))
             }
+        })
+        .child({
+            let s = shell.clone();
+            IconButton::new("bar-lyrics", IconName::Lyrics)
+                .size(m.bar_button)
+                .icon_size(m.bar_icon)
+                .pressed(lyrics_open)
+                .on_click(move |_, cx| s.update(cx, |s, cx| s.toggle_lyrics(cx)))
         })
         .child(devices_button(shell, devices_open, t))
         .child(

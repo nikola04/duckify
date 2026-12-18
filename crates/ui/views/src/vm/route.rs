@@ -11,6 +11,8 @@ pub enum Route {
     Album(AlbumId),
     Search,
     Settings,
+    /// Lyrics of the playing song, filling the main view.
+    Lyrics,
 }
 
 /// Istorija ekrana kao u pregledaču.

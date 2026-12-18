@@ -1417,6 +1417,7 @@ dependencies = [
  "duckify-i18n",
  "duckify-images",
  "duckify-librespot",
+ "duckify-lyrics",
  "duckify-media-keys",
  "duckify-mixer",
  "duckify-player",
@@ -1507,6 +1508,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "duckify-lyrics"
+version = "0.1.3"
+dependencies = [
+ "reqwest 0.13.5",
+ "serde",
+ "serde_json",
+ "tracing",
+ "url",
+]
+
+[[package]]
 name = "duckify-media-keys"
 version = "0.1.3"
 dependencies = [
@@ -1566,6 +1578,7 @@ dependencies = [
  "duckify-components",
  "duckify-domain",
  "duckify-i18n",
+ "duckify-lyrics",
  "duckify-theme",
  "gpui",
  "gpui_platform",

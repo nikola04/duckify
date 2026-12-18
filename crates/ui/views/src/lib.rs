@@ -41,6 +41,8 @@ pub struct Hooks {
     pub cache_dir: Option<std::path::PathBuf>,
     /// Briše keš (liste, slike); vraća poruku o grešci ako ne uspe.
     pub clear_cache: Option<std::sync::Arc<dyn Fn() -> Result<(), String> + Send + Sync>>,
+    /// Looks up lyrics (LRCLIB) on the app's runtime; the answer comes on the receiver.
+    pub lyrics: Option<LyricsLookup>,
     /// Where library folders are kept (`library.json`); without it they last one run.
     pub library_layout: Option<std::path::PathBuf>,
     /// Local output device picker (headphones, speakers...).
@@ -51,6 +53,16 @@ pub struct Hooks {
 }
 
 impl gpui::Global for Hooks {}
+
+/// Starts a lyrics lookup; `Ok(None)` = no lyrics known for the song.
+pub type LyricsLookup = std::sync::Arc<
+    dyn Fn(
+            duckify_lyrics::LyricsQuery,
+        )
+            -> tokio::sync::oneshot::Receiver<Result<Option<duckify_lyrics::Lyrics>, String>>
+        + Send
+        + Sync,
+>;
 
 /// Početna veličina prozora.
 const WINDOW_SIZE: (f32, f32) = (1280., 820.);

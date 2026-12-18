@@ -227,6 +227,7 @@ pub fn ui_hooks(args: &Args, rt: tokio::runtime::Handle, outputs: Outputs) -> du
             tracing::warn!(error = %e, "language not saved");
         }
     });
+    let lyrics = (!args.demo).then(|| lyrics_lookup(rt.clone()));
     let store = covers_store(args, rt);
     let clear_cache: Option<Arc<dyn Fn() -> Result<(), String> + Send + Sync>> =
         store.as_ref().map(|(s, _)| {
@@ -240,6 +241,7 @@ pub fn ui_hooks(args: &Args, rt: tokio::runtime::Handle, outputs: Outputs) -> du
         }),
         save_language: Some(save_language),
         cache_dir: AppPaths::system().ok().map(|p| p.cache_dir),
+        lyrics,
         library_layout: (!args.demo)
             .then(|| {
                 AppPaths::system()
@@ -252,6 +254,23 @@ pub fn ui_hooks(args: &Args, rt: tokio::runtime::Handle, outputs: Outputs) -> du
         #[cfg(target_os = "windows")]
         window_handle_ready: None,
     }
+}
+
+/// Lyrics from LRCLIB, fetched on the app's runtime.
+fn lyrics_lookup(rt: tokio::runtime::Handle) -> duckify_views::LyricsLookup {
+    let client = duckify_lyrics::LyricsClient::new();
+    Arc::new(move |query| {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let client = client.clone();
+        rt.spawn(async move {
+            let r = client.fetch(&query).await.map_err(|e| e.to_string());
+            if let Err(e) = &r {
+                tracing::warn!(error = %e, "lyrics lookup failed");
+            }
+            let _ = tx.send(r);
+        });
+        rx
+    })
 }
 
 /// Omoti sa diska (preuzimaju se u pozadini). U demo režimu nema slika.

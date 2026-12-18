@@ -19,6 +19,7 @@ duckify-librespot.workspace = true
 duckify-webapi.workspace = true
 duckify-storage.workspace = true
 duckify-images.workspace = true
+duckify-lyrics.workspace = true
 duckify-media-keys.workspace = true
 # GPUI interfejs.
 duckify-views.workspace = true

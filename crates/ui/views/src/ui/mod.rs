@@ -2,6 +2,7 @@
 
 pub mod devices;
 pub mod home;
+pub mod lyrics;
 pub mod menu;
 pub mod notices;
 pub mod player_bar;

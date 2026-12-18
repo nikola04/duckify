@@ -1,9 +1,9 @@
 //! Glavni prozor: sidebar + sadržaj + desni panel + tanka donja traka, i prečice.
 
 use super::{
-    devices, home, menu, notices, player_bar, queue, search, settings, sidebar, track_list,
+    devices, home, lyrics, menu, notices, player_bar, queue, search, settings, sidebar, track_list,
 };
-use crate::shell_vm::{ShellVm, SEEK_STEP};
+use crate::shell_vm::{LyricsState, ShellVm, SEEK_STEP};
 use crate::vm::{NowPlayingVm, QueueVm, Route, SearchVm, SettingsVm, SidebarVm, TrackListVm};
 use duckify_app::AppState;
 use duckify_components::{
@@ -122,6 +122,9 @@ pub struct Shell {
     /// Name field of the folder being renamed in the sidebar.
     rename_field: Option<(u64, Entity<TextField>)>,
     _rename_sub: Option<Subscription>,
+    /// Scroll of the lyrics view and the line it last scrolled to.
+    lyrics_scroll: gpui::ScrollHandle,
+    lyrics_line: Option<(TrackId, usize)>,
     _subs: Vec<Subscription>,
 }
 
@@ -152,6 +155,8 @@ impl Shell {
             list_cache: None,
             rename_field: None,
             _rename_sub: None,
+            lyrics_scroll: gpui::ScrollHandle::new(),
+            lyrics_line: None,
             _subs: subs,
         }
     }
@@ -394,8 +399,45 @@ impl Render for Shell {
                 )
                 .into_any_element()
             }
-            Route::Saved | Route::Playlist(_) | Route::Album(_) => div().into_any_element(),
+            Route::Saved | Route::Playlist(_) | Route::Album(_) | Route::Lyrics => {
+                div().into_any_element()
+            }
         };
+        let lyrics_on = vm.lyrics_visible();
+        let lyrics_full = vm.lyrics_full();
+        let lyrics_view = lyrics_on.then(|| {
+            let header = state.current_track().map(|tr| lyrics::LyricsHeader {
+                title: tr.name.clone(),
+                artist: tr.artist_names(),
+                cover_seed: tr
+                    .album
+                    .as_ref()
+                    .map_or_else(|| tr.id.to_string(), |a| a.id.to_string()),
+                cover_url: crate::vm::track_cover(tr, crate::vm::COVER_SMALL),
+            });
+            let lyr = vm.current_lyrics();
+            let pos = state.playback.position;
+            // Keep the sung line a few lines below the top.
+            if let (Some(id), Some(LyricsState::Ready(l))) = (state.playback.track.clone(), lyr) {
+                if let Some(ix) = l.line_at(pos) {
+                    if self.lyrics_line.as_ref() != Some(&(id.clone(), ix)) {
+                        self.lyrics_scroll
+                            .scroll_to_top_of_item(ix.saturating_sub(3));
+                        self.lyrics_line = Some((id, ix));
+                    }
+                }
+            }
+            lyrics::render(
+                header,
+                lyr,
+                pos,
+                lyrics_full,
+                &self.lyrics_scroll,
+                &self.vm,
+                &t,
+            )
+            .into_any_element()
+        });
         let is_list = matches!(route, Route::Saved | Route::Playlist(_) | Route::Album(_));
         let list = if is_list {
             self.track_list(state, &route, liked)
@@ -404,9 +446,10 @@ impl Render for Shell {
             None
         };
 
-        let main_scroll = match list {
+        let main_scroll = match (lyrics_view, list) {
+            (Some(view), _) => view,
             // Lista pesama ima svoj (virtuelni) skrol.
-            Some((list_vm, tracks)) => {
+            (None, Some((list_vm, tracks))) => {
                 self.sync_list_state(&route, track_list::item_count(&list_vm), m.row_height);
                 div()
                     .flex_1()
@@ -421,7 +464,7 @@ impl Render for Shell {
                     ))
                     .into_any_element()
             }
-            None => div()
+            (None, None) => div()
                 .id("content")
                 .flex_1()
                 .min_w(Pixels::ZERO)
@@ -436,10 +479,10 @@ impl Render for Shell {
             .flex_1()
             .min_h(Pixels::ZERO)
             .child(main_scroll)
-            .when_some(queue_vm, |d, q| {
+            .when_some(queue_vm.filter(|_| !lyrics_full), |d, q| {
                 d.child(queue::render(&q, &self.vm, &t, cx))
             })
-            .when_some(devices_panel.clone(), |d, menu| {
+            .when_some(devices_panel.clone().filter(|_| !lyrics_full), |d, menu| {
                 d.child(devices::render(&menu, &self.vm, &t))
             });
 
@@ -450,7 +493,7 @@ impl Render for Shell {
             .flex_1()
             .min_w(Pixels::ZERO)
             .h_full()
-            .when(!windows, |d| {
+            .when(!windows && !lyrics_full, |d| {
                 d.child(self.header_mac(&t, can_back, can_fwd, queue_open))
             })
             .child(body)
@@ -463,6 +506,7 @@ impl Render for Shell {
                 queue_open,
                 window.viewport_size().width - m.sidebar_width,
                 devices_panel.is_some(),
+                lyrics_on,
             ));
 
         let root =
@@ -534,16 +578,18 @@ impl Render for Shell {
                         ),
                 )
         } else {
-            root.child(sidebar::render(&sidebar_vm, &self.vm, rename, &t))
-                .child(
-                    div()
-                        .flex()
-                        .flex_1()
-                        .min_w(Pixels::ZERO)
-                        .h_full()
-                        .bg(c.panel)
-                        .child(content_column),
-                )
+            root.when(!lyrics_full, |d| {
+                d.child(sidebar::render(&sidebar_vm, &self.vm, rename, &t))
+            })
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_w(Pixels::ZERO)
+                    .h_full()
+                    .bg(c.panel)
+                    .child(content_column),
+            )
         }
         .font_weight(FontWeight::NORMAL)
         .children(popup)
