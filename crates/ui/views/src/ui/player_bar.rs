@@ -1,4 +1,4 @@
-//! Tanka donja traka (52 px, jedan red, prozirna). Kontrole su u sredini, levo i desno
+//! Donja traka (jedan red, neprozirna). Kontrole su u sredini, levo i desno
 //! su jednako široki, a napredak ima ograničenu širinu.
 
 use crate::shell_vm::ShellVm;
@@ -32,11 +32,11 @@ pub fn render(
                 .flex()
                 .flex_col()
                 .min_w(Pixels::ZERO)
-                .line_height(px(15.))
+                .gap(px(2.))
                 .child(
                     div()
                         .truncate()
-                        .text_size(m.text_small)
+                        .text_size(m.text_base)
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(c.text)
                         .child(vm.title.clone()),
@@ -44,7 +44,7 @@ pub fn render(
                 .child(
                     div()
                         .truncate()
-                        .text_size(m.text_xs)
+                        .text_size(m.text_small)
                         .text_color(c.text_muted)
                         .child(vm.artist.clone()),
                 ),
@@ -123,8 +123,8 @@ pub fn render(
     let time = |s: String| {
         div()
             .flex_none()
-            .min_w(px(30.))
-            .text_size(m.text_xs)
+            .min_w(px(38.))
+            .text_size(m.text_small)
             .text_color(c.text_muted)
             .child(s)
     };
@@ -175,6 +175,23 @@ pub fn render(
                     .on_click(move |_, cx| s3.update(cx, |s, cx| s.toggle_queue(cx))),
             )
         })
+        .when_some(vm.quality.clone(), |d, q| {
+            d.child(
+                div()
+                    .flex_none()
+                    .mr(m.space_3)
+                    .px(m.space_2 + m.space_1)
+                    .py(px(2.))
+                    .rounded(m.radius_sm)
+                    .border_1()
+                    .border_color(c.separator)
+                    .text_size(m.text_xs)
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(c.text_muted)
+                    .whitespace_nowrap()
+                    .child(q),
+            )
+        })
         .child(
             div()
                 .id("bar-mute")
@@ -186,7 +203,7 @@ pub fn render(
                     } else {
                         IconName::Volume
                     })
-                    .size(m.icon_sm),
+                    .size(m.icon_md),
                 ),
         )
         .child(
@@ -195,12 +212,14 @@ pub fn render(
                 .on_change(move |v, _, _| a.set_volume(v)),
         );
 
+    // U toku rasporeda (ne lebdi): sadržaj se završava iznad trake i ništa ne
+    // prolazi ispod nje.
     div()
         .id("player-bar")
-        .absolute()
-        .left(m.bar_margin_x)
-        .right(m.bar_margin_x)
-        .bottom(m.bar_margin_bottom)
+        .flex_none()
+        .mx(m.bar_margin_x)
+        .mt(m.space_2)
+        .mb(m.bar_margin_bottom)
         .h(m.bar_height)
         .flex()
         .items_center()

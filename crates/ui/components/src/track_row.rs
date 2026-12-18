@@ -2,7 +2,7 @@
 
 use crate::{Cover, IconButton, IconName};
 use duckify_theme::ActiveTheme;
-use gpui::{div, prelude::*, App, ElementId, FontWeight, Pixels, SharedString, Window};
+use gpui::{div, prelude::*, px, App, ElementId, FontWeight, Pixels, SharedString, Window};
 use std::rc::Rc;
 
 /// Podaci za prikaz jednog reda (view model ih pravi iz domena).
@@ -64,9 +64,9 @@ impl TrackRow {
 /// Širine kolona; zaglavlje liste koristi iste vrednosti.
 pub mod columns {
     use gpui::{px, Pixels};
-    pub const NUMBER: Pixels = px(28.);
-    pub const LIKE: Pixels = px(28.);
-    pub const DURATION: Pixels = px(52.);
+    pub const NUMBER: Pixels = px(32.);
+    pub const LIKE: Pixels = px(34.);
+    pub const DURATION: Pixels = px(60.);
     /// Udeo naslova naspram albuma (3 : 2).
     pub const TITLE_GROW: f32 = 3.;
     pub const ALBUM_GROW: f32 = 2.;
@@ -124,6 +124,7 @@ impl RenderOnce for TrackRow {
                         div()
                             .flex()
                             .flex_col()
+                            .gap(px(2.))
                             .min_w(Pixels::ZERO)
                             .child(
                                 div()

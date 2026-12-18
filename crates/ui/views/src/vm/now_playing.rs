@@ -22,6 +22,8 @@ pub struct NowPlayingVm {
     pub duration_text: String,
     pub duration: Option<Duration>,
     pub volume: f32,
+    /// Kvalitet zvuka trenutne pesme (npr. „Ogg Vorbis · 320 kbps“).
+    pub quality: Option<String>,
     pub error: Option<String>,
 }
 
@@ -63,6 +65,7 @@ impl NowPlayingVm {
             duration_text: duration.map_or_else(|| "–:––".into(), format_duration),
             duration,
             volume: p.volume.clamp(0.0, 1.0),
+            quality: p.track.as_ref().and(p.quality.clone()),
             error: match &p.status {
                 PlaybackStatus::Error(e) => Some(e.clone()),
                 _ => None,

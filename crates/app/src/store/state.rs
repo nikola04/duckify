@@ -66,6 +66,8 @@ pub struct PlaybackState {
     pub shuffle: bool,
     pub repeat: RepeatMode,
     pub device: Option<String>,
+    /// Kvalitet trenutne pesme (format i protok), ako je poznat.
+    pub quality: Option<String>,
 }
 
 impl Default for PlaybackState {
@@ -79,6 +81,7 @@ impl Default for PlaybackState {
             shuffle: false,
             repeat: RepeatMode::Off,
             device: None,
+            quality: None,
         }
     }
 }

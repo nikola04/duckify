@@ -86,6 +86,28 @@ fn preferred_formats(b: Bitrate) -> [AudioFileFormat; 7] {
     }
 }
 
+/// Opis formata za prikaz u traci.
+fn quality_label(f: AudioFileFormat) -> String {
+    use AudioFileFormat as F;
+    let s = match f {
+        F::OGG_VORBIS_96 => "Ogg Vorbis · 96 kbps",
+        F::OGG_VORBIS_160 => "Ogg Vorbis · 160 kbps",
+        F::OGG_VORBIS_320 => "Ogg Vorbis · 320 kbps",
+        F::MP3_96 => "MP3 · 96 kbps",
+        F::MP3_160 | F::MP3_160_ENC => "MP3 · 160 kbps",
+        F::MP3_256 => "MP3 · 256 kbps",
+        F::MP3_320 => "MP3 · 320 kbps",
+        F::AAC_24 => "AAC · 24 kbps",
+        F::AAC_48 => "AAC · 48 kbps",
+        F::AAC_160 => "AAC · 160 kbps",
+        F::AAC_320 => "AAC · 320 kbps",
+        F::MP4_128 => "AAC · 128 kbps",
+        F::FLAC_FLAC => "FLAC · lossless",
+        _ => return format!("{f:?}"),
+    };
+    s.to_string()
+}
+
 /// Približan protok (bajtova u sekundi) za planiranje preuzimanja.
 fn bytes_per_second(f: AudioFileFormat) -> usize {
     use AudioFileFormat as F;
@@ -178,12 +200,22 @@ async fn load(
         Box::new(decoder),
         controller,
         Duration::from_millis(u64::from(item.duration_ms)),
+        quality_label(format),
     ))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn quality_label_names_codec_and_bitrate() {
+        assert_eq!(
+            quality_label(AudioFileFormat::OGG_VORBIS_320),
+            "Ogg Vorbis · 320 kbps"
+        );
+        assert_eq!(quality_label(AudioFileFormat::MP3_160), "MP3 · 160 kbps");
+    }
 
     #[test]
     fn prefers_requested_bitrate() {

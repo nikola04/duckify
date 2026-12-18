@@ -3,14 +3,18 @@
 use super::{home, notices, player_bar, queue, search, settings, sidebar, track_list};
 use crate::shell_vm::{ShellVm, SEEK_STEP};
 use crate::vm::{NowPlayingVm, QueueVm, Route, SearchVm, SettingsVm, SidebarVm, TrackListVm};
+use duckify_app::AppState;
 use duckify_components::{
     IconButton, IconName, TextField, TextFieldEvent, WindowCaption, TEXT_FIELD_CONTEXT,
 };
+use duckify_domain::{Track, TrackId};
 use duckify_theme::{ActiveTheme, PlatformChrome, Theme};
 use gpui::{
     actions, div, prelude::*, App, Context, Entity, FocusHandle, Focusable, FontWeight, KeyBinding,
-    Pixels, Subscription, Window, WindowControlArea,
+    ListAlignment, ListState, Pixels, Subscription, Window, WindowControlArea,
 };
+use std::collections::HashSet;
+use std::rc::Rc;
 
 actions!(
     duckify,
@@ -65,10 +69,52 @@ pub fn bind_keys(cx: &mut App) {
     cx.bind_keys(key_bindings());
 }
 
+/// Šta određuje izgled otvorene liste. Pozicija pesme se menja 4 puta u sekundi,
+/// a lista od 500+ redova ne sme da se pravi iznova svaki put.
+#[derive(Clone, Debug, PartialEq)]
+struct ListKey {
+    route: Route,
+    len: usize,
+    total: u32,
+    complete: bool,
+    error: bool,
+    title: Option<String>,
+    playlists: usize,
+    current: Option<TrackId>,
+    liked: usize,
+}
+
+impl ListKey {
+    fn new(s: &AppState, route: &Route, liked: &HashSet<TrackId>) -> Self {
+        let open = s.library.open.as_ref();
+        Self {
+            route: route.clone(),
+            len: open.map_or(0, |l| l.tracks.len()),
+            total: open.map_or(0, |l| l.total),
+            complete: open.is_some_and(|l| l.complete),
+            error: open.is_some_and(|l| l.error.is_some()),
+            title: open.and_then(|l| l.title.clone()),
+            playlists: s.library.playlists.loaded().map_or(0, |p| p.len()),
+            current: s.playback.track.clone(),
+            liked: liked.len(),
+        }
+    }
+}
+
+/// Keširan model liste i stanje virtuelnog skrola.
+struct ListCache {
+    key: ListKey,
+    vm: Rc<TrackListVm>,
+    tracks: Rc<Vec<Track>>,
+}
+
 pub struct Shell {
     vm: Entity<ShellVm>,
     search: Entity<TextField>,
     focus: FocusHandle,
+    list_state: ListState,
+    list_route: Option<Route>,
+    list_cache: Option<ListCache>,
     _subs: Vec<Subscription>,
 }
 
@@ -87,11 +133,52 @@ impl Shell {
         ];
         let focus = cx.focus_handle();
         focus.focus(window, cx);
+        let row = cx.theme().metrics.row_height;
         Self {
             vm,
             search,
             focus,
+            list_state: ListState::new(0, ListAlignment::Top, row * 10.)
+                .with_uniform_item_height(row),
+            list_route: None,
+            list_cache: None,
             _subs: subs,
+        }
+    }
+
+    /// Model otvorene liste; pravi se iznova samo kad se promeni nešto vidljivo.
+    fn track_list(
+        &mut self,
+        state: &AppState,
+        route: &Route,
+        liked: &HashSet<TrackId>,
+    ) -> Option<(Rc<TrackListVm>, Rc<Vec<Track>>)> {
+        let key = ListKey::new(state, route, liked);
+        if let Some(c) = self.list_cache.as_ref().filter(|c| c.key == key) {
+            return Some((c.vm.clone(), c.tracks.clone()));
+        }
+        let mut vm = TrackListVm::from_state(state, route, liked)?;
+        let tracks = Rc::new(std::mem::take(&mut vm.tracks));
+        let vm = Rc::new(vm);
+        self.list_cache = Some(ListCache {
+            key,
+            vm: vm.clone(),
+            tracks: tracks.clone(),
+        });
+        Some((vm, tracks))
+    }
+
+    /// Usklađuje broj stavki virtuelne liste; nova ruta kreće od vrha, a
+    /// dodatno učitane pesme se dodaju na kraj bez skoka skrola.
+    fn sync_list_state(&mut self, route: &Route, count: usize, row: Pixels) {
+        let old = self.list_state.item_count();
+        if self.list_route.as_ref() != Some(route) {
+            self.list_route = Some(route.clone());
+            self.list_state.reset_with_uniform_height(count, row);
+        } else if count > old {
+            self.list_state.splice(old..old, count - old);
+        } else if count < old {
+            self.list_state.reset_with_uniform_height(count, row);
         }
     }
 
@@ -199,7 +286,8 @@ impl Render for Shell {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = cx.theme().clone();
         let (c, m) = (t.colors, t.metrics.clone());
-        let vm = self.vm.read(cx);
+        let shell_vm = self.vm.clone();
+        let vm = shell_vm.read(cx);
         let state = vm.state();
         let route = vm.route().clone();
         let liked = vm.liked();
@@ -230,21 +318,42 @@ impl Render for Shell {
                 settings::render(&SettingsVm::from_state(state, t.appearance), &self.vm, &t)
                     .into_any_element()
             }
-            Route::Saved | Route::Playlist(_) | Route::Album(_) => {
-                match TrackListVm::from_state(state, &route, liked) {
-                    Some(list) => track_list::render(&list, &self.vm, &t).into_any_element(),
-                    None => div().into_any_element(),
-                }
-            }
+            Route::Saved | Route::Playlist(_) | Route::Album(_) => div().into_any_element(),
+        };
+        let is_list = matches!(route, Route::Saved | Route::Playlist(_) | Route::Album(_));
+        let list = if is_list {
+            self.track_list(state, &route, liked)
+        } else {
+            self.list_route = None;
+            None
         };
 
-        let main_scroll = div()
-            .id("content")
-            .flex_1()
-            .min_w(Pixels::ZERO)
-            .h_full()
-            .overflow_y_scroll()
-            .child(div().pb(m.bar_clearance()).child(content));
+        let main_scroll = match list {
+            // Lista pesama ima svoj (virtuelni) skrol.
+            Some((list_vm, tracks)) => {
+                self.sync_list_state(&route, track_list::item_count(&list_vm), m.row_height);
+                div()
+                    .flex_1()
+                    .min_w(Pixels::ZERO)
+                    .h_full()
+                    .child(track_list::render(
+                        list_vm,
+                        tracks,
+                        &self.list_state,
+                        &self.vm,
+                        &t,
+                    ))
+                    .into_any_element()
+            }
+            None => div()
+                .id("content")
+                .flex_1()
+                .min_w(Pixels::ZERO)
+                .h_full()
+                .overflow_y_scroll()
+                .child(div().pb(m.space_6).child(content))
+                .into_any_element(),
+        };
 
         let body = div()
             .flex()

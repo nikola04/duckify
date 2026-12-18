@@ -57,7 +57,7 @@ impl RenderOnce for NavItem {
                 .size(m.icon_md)
                 .color(c.accent_text)
                 .into_any_element(),
-            NavLeading::Cover(seed) => Cover::new(seed, m.icon_md + m.space_2)
+            NavLeading::Cover(seed) => Cover::new(seed, m.nav_cover)
                 .radius(m.radius_sm)
                 .into_any_element(),
         };

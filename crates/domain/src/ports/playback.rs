@@ -23,6 +23,11 @@ pub trait PcmStream: Send {
 
     /// Ukupno trajanje, ako je poznato.
     fn duration(&self) -> Option<Duration>;
+
+    /// Opis kvaliteta izvora za prikaz (npr. „Ogg Vorbis · 320 kbps“).
+    fn quality(&self) -> Option<String> {
+        None
+    }
 }
 
 impl<T: TrackSource + ?Sized> TrackSource for std::sync::Arc<T> {

@@ -63,7 +63,7 @@ impl Palette {
             window_bg: bg,
             panel: bg,
             sidebar: c(0x1f1f2aff),
-            bar: c(0x242430b8),
+            bar: c(0x242430ff),
             bar_border: c(0xffffff1a),
             bar_shadow: c(0x00000038),
             separator: c(0xffffff1a),
@@ -90,7 +90,7 @@ impl Palette {
             window_bg: bg,
             panel: bg,
             sidebar: c(0xf2f2f7ff),
-            bar: c(0xfafafcb8),
+            bar: c(0xf4f4f8ff),
             bar_border: c(0x0000001a),
             bar_shadow: c(0x00000024),
             separator: c(0x0000001a),
@@ -189,10 +189,11 @@ mod tests {
     }
 
     #[test]
-    fn player_bar_is_translucent() {
+    fn player_bar_is_opaque() {
+        // Traka je neprozirna da tekst ispod nje ne probija.
         for ap in [Appearance::Dark, Appearance::Light] {
             let a = Palette::new(Platform::MacOs, ap).bar.a;
-            assert!(a > 0.5 && a < 0.9);
+            assert!(a > 0.99);
         }
     }
 

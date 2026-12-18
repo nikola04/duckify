@@ -7,7 +7,7 @@ use duckify_components::Cover;
 use duckify_theme::Theme;
 use gpui::{div, prelude::*, px, Entity, FontWeight, SharedString};
 
-const CARD_COVER: f32 = 148.;
+const CARD_COVER: f32 = 184.;
 
 pub fn render(
     vm: &SidebarVm,

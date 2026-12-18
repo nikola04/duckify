@@ -175,6 +175,8 @@ struct Engine<O: AudioSink> {
     /// Mikser je tražio sledeću pesmu za trenutnu.
     preload_wanted: bool,
     failures: usize,
+    /// Kvalitet otvorenih tokova (trenutni i preload), čita se kad pesma krene.
+    qualities: Vec<(TrackId, Option<String>)>,
     buf: Vec<f32>,
     position_interval: Duration,
     last_position: Instant,
@@ -203,6 +205,7 @@ impl<O: AudioSink> Engine<O> {
             preload_pending: None,
             preload_wanted: false,
             failures: 0,
+            qualities: Vec::new(),
             buf: vec![0.0; chunk],
             position_interval: config.position_interval,
             last_position: Instant::now(),
@@ -410,6 +413,8 @@ impl<O: AudioSink> Engine<O> {
     fn loaded_for_play(&mut self, track: TrackId, result: Result<Box<dyn PcmStream>, SourceError>) {
         let opened = result.map_err(PlaybackError::from).and_then(|stream| {
             let duration = stream.duration();
+            self.qualities.clear();
+            self.qualities.push((track.clone(), stream.quality()));
             self.mixer
                 .play_now(track.clone(), stream)
                 .map(|()| duration)
@@ -420,7 +425,12 @@ impl<O: AudioSink> Engine<O> {
                 self.failures = 0;
                 self.preload_wanted = false;
                 self.dispatch(Input::Opened(track.clone()));
-                self.emit(PlayerEvent::TrackChanged { track, duration });
+                let quality = self.take_quality(&track);
+                self.emit(PlayerEvent::TrackChanged {
+                    track,
+                    duration,
+                    quality,
+                });
             }
             Err(error) => {
                 tracing::warn!(%track, %error, "pesma nije otvorena");
@@ -438,6 +448,17 @@ impl<O: AudioSink> Engine<O> {
         }
     }
 
+    /// Kvalitet pesme koja upravo kreće; ostali zapisi (stari) se brišu.
+    fn take_quality(&mut self, track: &TrackId) -> Option<String> {
+        let q = self
+            .qualities
+            .iter()
+            .find(|(t, _)| t == track)
+            .and_then(|(_, q)| q.clone());
+        self.qualities.retain(|(t, _)| t == track);
+        q
+    }
+
     fn loaded_for_preload(
         &mut self,
         track: TrackId,
@@ -448,6 +469,8 @@ impl<O: AudioSink> Engine<O> {
         };
         match result {
             Ok(stream) => {
+                self.qualities.retain(|(t, _)| *t != track);
+                self.qualities.push((track.clone(), stream.quality()));
                 let same_album = match (
                     self.queue.current().and_then(|c| c.album.as_ref()),
                     &item.album,
@@ -570,9 +593,11 @@ impl<O: AudioSink> Engine<O> {
                 self.preload_pending = None;
                 self.failures = 0;
                 self.dispatch(Input::Switched(track.clone()));
+                let quality = self.take_quality(&track);
                 self.emit(PlayerEvent::TrackChanged {
                     track,
                     duration: self.mixer.duration(),
+                    quality,
                 });
                 self.emit_queue();
             }

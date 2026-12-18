@@ -3,23 +3,17 @@
 use super::message;
 use crate::shell_vm::ShellVm;
 use crate::vm::TrackListVm;
+use duckify_app::PlayContext;
 use duckify_components::{columns, Cover, IconName, PillButton, PillStyle, TrackRow, TrackRowData};
 use duckify_domain::Track;
 use duckify_theme::Theme;
-use gpui::{div, prelude::*, AnyElement, Entity, FontWeight, Pixels};
+use gpui::{div, list, prelude::*, AnyElement, Div, Entity, FontWeight, ListState, Pixels};
 use std::rc::Rc;
 
-/// Redovi pesama sa zaglavljem kolona; deli ga i pretraga.
-pub fn rows(
-    id_prefix: &'static str,
-    rows: &[TrackRowData],
-    tracks: Rc<Vec<Track>>,
-    context: duckify_app::PlayContext,
-    shell: &Entity<ShellVm>,
-    t: &Theme,
-) -> AnyElement {
+/// Zaglavlje kolona (#, Naslov, Album, Trajanje).
+fn column_header(t: &Theme) -> Div {
     let (c, m) = (t.colors, t.metrics.clone());
-    let header = div()
+    div()
         .flex()
         .items_center()
         .gap(m.space_3)
@@ -58,35 +52,59 @@ pub fn rows(
                 .flex()
                 .justify_end()
                 .child("Trajanje"),
-        );
+        )
+}
 
+/// Jedan red sa akcijama (dupli klik pušta, srce menja omiljene).
+fn track_row(
+    id_prefix: &'static str,
+    i: usize,
+    row: &TrackRowData,
+    tracks: &Rc<Vec<Track>>,
+    context: &PlayContext,
+    shell: &Entity<ShellVm>,
+) -> TrackRow {
+    let (s1, s2) = (shell.clone(), shell.clone());
+    let (tr, ctx) = (tracks.clone(), context.clone());
+    let id = tracks.get(i).map(|t| t.id.clone());
+    TrackRow::new((id_prefix, i), row.clone())
+        .on_play(move |_, cx| s1.read(cx).play(&tr, i, ctx.clone()))
+        .on_like(move |_, cx| {
+            if let Some(id) = id.clone() {
+                s2.update(cx, |s, cx| s.toggle_like(id, cx));
+            }
+        })
+}
+
+/// Redovi pesama sa zaglavljem kolona, svi odjednom; za kratke liste (pretraga).
+pub fn rows(
+    id_prefix: &'static str,
+    rows: &[TrackRowData],
+    tracks: Rc<Vec<Track>>,
+    context: PlayContext,
+    shell: &Entity<ShellVm>,
+    t: &Theme,
+) -> AnyElement {
     div()
         .flex()
         .flex_col()
-        .child(header)
-        .children(rows.iter().enumerate().map(|(i, row)| {
-            let (s1, s2) = (shell.clone(), shell.clone());
-            let (tr, ctx) = (tracks.clone(), context.clone());
-            let id = tracks.get(i).map(|t| t.id.clone());
-            TrackRow::new((id_prefix, i), row.clone())
-                .on_play(move |_, cx| s1.read(cx).play(&tr, i, ctx.clone()))
-                .on_like(move |_, cx| {
-                    if let Some(id) = id.clone() {
-                        s2.update(cx, |s, cx| s.toggle_like(id, cx));
-                    }
-                })
-        }))
+        .child(column_header(t))
+        .children(
+            rows.iter()
+                .enumerate()
+                .map(|(i, row)| track_row(id_prefix, i, row, &tracks, &context, shell)),
+        )
         .into_any_element()
 }
 
-pub fn render(vm: &TrackListVm, shell: &Entity<ShellVm>, t: &Theme) -> impl IntoElement {
+/// Gornji deo ekrana: veliki omot, naslov, Pusti / Nasumično.
+fn hero(vm: &TrackListVm, tracks: &Rc<Vec<Track>>, shell: &Entity<ShellVm>, t: &Theme) -> Div {
     let (c, m) = (t.colors, t.metrics.clone());
-    let tracks = Rc::new(vm.tracks.clone());
 
     let (s_play, s_shuffle) = (shell.clone(), shell.clone());
     let (tr1, tr2) = (tracks.clone(), tracks.clone());
     let (ctx1, ctx2) = (vm.context.clone(), vm.context.clone());
-    let header = div()
+    div()
         .flex()
         .items_end()
         .gap(m.space_6 + m.space_3)
@@ -144,21 +162,57 @@ pub fn render(vm: &TrackListVm, shell: &Entity<ShellVm>, t: &Theme) -> impl Into
                                 }),
                         ),
                 ),
-        );
+        )
+}
 
-    let body = if let Some(e) = &vm.error {
-        message(t, format!("Greška: {e}")).into_any_element()
-    } else if vm.loading {
-        message(t, "Učitavanje…").into_any_element()
-    } else if vm.rows.is_empty() {
-        message(t, "Lista je prazna.").into_any_element()
+/// Broj stavki virtuelne liste: zaglavlje + jedan po redu.
+pub fn item_count(vm: &TrackListVm) -> usize {
+    1 + if vm.error.is_some() || vm.loading {
+        0
     } else {
-        rows("track", &vm.rows, tracks, vm.context.clone(), shell, t)
-    };
+        vm.rows.len()
+    }
+}
 
-    div()
-        .flex()
-        .flex_col()
-        .child(header)
-        .child(div().px(m.space_6).pt(m.space_6 - m.space_2).child(body))
+/// Lista pesama koja crta samo vidljive redove. Stavka 0 je zaglavlje (omot,
+/// naslov, kolone), ostale su redovi. Stanje (`ListState`) drži Shell.
+pub fn render(
+    vm: Rc<TrackListVm>,
+    tracks: Rc<Vec<Track>>,
+    state: &ListState,
+    shell: &Entity<ShellVm>,
+    t: &Theme,
+) -> impl IntoElement {
+    let m = t.metrics.clone();
+    let (shell, t) = (shell.clone(), t.clone());
+    list(state.clone(), move |i, _, _| {
+        let m = &t.metrics;
+        if i == 0 {
+            let below = if let Some(e) = &vm.error {
+                message(&t, format!("Greška: {e}")).into_any_element()
+            } else if vm.loading {
+                message(&t, "Učitavanje…").into_any_element()
+            } else if vm.rows.is_empty() {
+                message(&t, "Lista je prazna.").into_any_element()
+            } else {
+                column_header(&t).into_any_element()
+            };
+            return div()
+                .flex()
+                .flex_col()
+                .child(hero(&vm, &tracks, &shell, &t))
+                .child(div().px(m.space_6).pt(m.space_6 - m.space_2).child(below))
+                .into_any_element();
+        }
+        let row = i - 1;
+        match vm.rows.get(row) {
+            Some(data) => div()
+                .px(m.space_6)
+                .child(track_row("track", row, data, &tracks, &vm.context, &shell))
+                .into_any_element(),
+            None => div().into_any_element(),
+        }
+    })
+    .size_full()
+    .pb(m.space_6)
 }

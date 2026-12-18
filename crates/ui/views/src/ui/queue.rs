@@ -1,4 +1,4 @@
-//! Desni panel (248 px): sada svira + sledeće.
+//! Desni panel: sada svira + sledeće.
 
 use super::section_label;
 use crate::shell_vm::ShellVm;
@@ -54,7 +54,7 @@ pub fn render(vm: &QueueVm, shell: &Entity<ShellVm>, t: &Theme) -> impl IntoElem
         .gap(m.space_4)
         .px(m.space_6)
         .pt(m.space_6)
-        .pb(m.bar_clearance())
+        .pb(m.space_6)
         .border_l_1()
         .border_color(c.separator)
         .overflow_y_scroll()

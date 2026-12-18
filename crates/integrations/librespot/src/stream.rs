@@ -13,6 +13,7 @@ pub(crate) struct LibrespotPcm {
     decoder: Box<dyn AudioDecoder + Send>,
     controller: StreamLoaderController,
     duration: Duration,
+    quality: String,
     /// Dekodirani uzorci koji još nisu predati.
     pending: Vec<f32>,
     pending_pos: usize,
@@ -24,11 +25,13 @@ impl LibrespotPcm {
         decoder: Box<dyn AudioDecoder + Send>,
         controller: StreamLoaderController,
         duration: Duration,
+        quality: String,
     ) -> Self {
         Self {
             decoder,
             controller,
             duration,
+            quality,
             pending: Vec::new(),
             pending_pos: 0,
             finished: false,
@@ -103,5 +106,9 @@ impl PcmStream for LibrespotPcm {
 
     fn duration(&self) -> Option<Duration> {
         Some(self.duration)
+    }
+
+    fn quality(&self) -> Option<String> {
+        Some(self.quality.clone())
     }
 }

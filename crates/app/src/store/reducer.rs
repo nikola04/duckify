@@ -102,10 +102,15 @@ fn reduce_player(state: &mut AppState, e: PlayerEvent) {
                 pb.position = p;
             }
         }
-        PlayerEvent::TrackChanged { track, duration } => {
+        PlayerEvent::TrackChanged {
+            track,
+            duration,
+            quality,
+        } => {
             pb.track = Some(track);
             pb.position = Duration::ZERO;
             pb.duration = duration;
+            pb.quality = quality;
         }
         PlayerEvent::Position { track, position } => {
             if pb.track.as_ref() == Some(&track) {
@@ -250,6 +255,7 @@ mod tests {
             Action::Player(PlayerEvent::TrackChanged {
                 track: t.clone(),
                 duration: Some(Duration::from_secs(10)),
+                quality: Some("Ogg Vorbis · 320 kbps".into()),
             }),
         );
         reduce(

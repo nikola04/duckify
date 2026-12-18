@@ -23,6 +23,8 @@ pub enum PlayerEvent {
     TrackChanged {
         track: TrackId,
         duration: Option<Duration>,
+        /// Kvalitet izvora, ako ga izvor zna.
+        quality: Option<String>,
     },
     /// Periodično (oko 4 puta u sekundi) dok se pušta.
     Position {
