@@ -231,8 +231,11 @@ pub fn render(
     list(state.clone(), move |i, _, cx| {
         let m = &t.metrics;
         if i == 0 {
-            let below = if let Some(e) = &vm.error {
-                message(&t, duckify_i18n::tf("common.error", &[("error", e)])).into_any_element()
+            let below = if vm.error.is_some() {
+                super::load_failed(&t)
+                    .justify_center()
+                    .py(m.space_8)
+                    .into_any_element()
             } else if vm.loading {
                 message(&t, duckify_i18n::t("common.loading")).into_any_element()
             } else if vm.rows.is_empty() {

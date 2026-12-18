@@ -26,6 +26,23 @@ pub(crate) fn section_label(t: &Theme, text: impl Into<SharedString>) -> Div {
         .child(text.into())
 }
 
+/// Small "couldn't load" line with a red warning sign; the error itself is a toast.
+pub(crate) fn load_failed(t: &Theme) -> Div {
+    let (c, m) = (t.colors, t.metrics.clone());
+    div()
+        .flex()
+        .items_center()
+        .gap(m.space_3)
+        .text_size(m.text_small)
+        .text_color(c.text_muted)
+        .child(
+            duckify_components::Icon::new(duckify_components::IconName::Warning)
+                .size(m.icon_sm)
+                .color(c.danger),
+        )
+        .child(duckify_i18n::t("common.load_failed"))
+}
+
 /// Centrirana poruka (prazno stanje, greška, učitavanje).
 pub(crate) fn message(t: &Theme, text: impl Into<SharedString>) -> Div {
     div()

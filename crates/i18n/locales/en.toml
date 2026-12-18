@@ -9,6 +9,7 @@ search = "Search"
 settings = "Settings"
 
 [common]
+load_failed = "Couldn't load."
 loading = "Loading…"
 error = "Error: {error}"
 

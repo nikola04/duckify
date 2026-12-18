@@ -9,6 +9,7 @@ search = "Pretraga"
 settings = "Podešavanja"
 
 [common]
+load_failed = "Nije moglo da se učita."
 loading = "Učitavanje…"
 error = "Greška: {error}"
 

@@ -15,11 +15,8 @@ pub fn render(vm: &SearchVm, shell: &Entity<ShellVm>, t: &Theme) -> impl IntoEle
     if vm.loading {
         col = col.child(message(t, duckify_i18n::t("search.searching")));
     }
-    if let Some(e) = &vm.error {
-        col = col.child(message(
-            t,
-            duckify_i18n::tf("common.error", &[("error", e)]),
-        ));
+    if vm.error.is_some() {
+        col = col.child(super::load_failed(t));
     }
     if let Some(msg) = vm.empty_message() {
         return col.child(message(t, msg));
