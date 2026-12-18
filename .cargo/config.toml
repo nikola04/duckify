@@ -1,0 +1,7 @@
+# macOS: potpiši binarni fajl stalnim sertifikatom pre pokretanja, da Keychain
+# ne traži lozinku posle svakog builda (vidi scripts/dev-sign-run.sh).
+[target.aarch64-apple-darwin]
+runner = "scripts/dev-sign-run.sh"
+
+[target.x86_64-apple-darwin]
+runner = "scripts/dev-sign-run.sh"

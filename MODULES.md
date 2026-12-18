@@ -49,3 +49,4 @@ Izlaz plejer vidi samo kroz `domain::ports::AudioSink`.
 - Rust stable novije verzije (GPUI 0.3 traži noviji rustc od 1.97): `rustup update stable`.
 - macOS: Xcode nije potreban; GPUI je sa `runtime_shaders`, pa se Metal šejderi kompajliraju pri pokretanju.
 - Pokretanje: `cargo run -p duckify` (prozor), `-- --cli` (terminal), `-- --demo` (bez Spotify-a).
+- macOS Keychain: `cargo run` potpisuje program sertifikatom „Duckify Dev“ (`scripts/dev-sign-run.sh`), pa Keychain ne pita za lozinku posle svakog builda. Sertifikat se pravi jednom u Keychain Access (Certificate Assistant → Create a Certificate, Self Signed Root, Code Signing).
