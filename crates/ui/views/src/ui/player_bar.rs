@@ -8,13 +8,20 @@ use duckify_components::{Cover, Icon, IconButton, IconName, ThinSlider};
 use duckify_theme::Theme;
 use gpui::{div, point, prelude::*, px, BoxShadow, Entity, FontWeight, Pixels};
 
+/// Najmanja širina trake na kojoj se prikazuje kvalitet zvuka.
+const QUALITY_MIN_BAR_WIDTH: f32 = 1260.;
+
 pub fn render(
     vm: &NowPlayingVm,
     shell: &Entity<ShellVm>,
     app: &AppHandle,
     t: &Theme,
     queue_open: bool,
+    available_width: Pixels,
 ) -> impl IntoElement {
+    // Oznaka kvaliteta staje desno tek kad ima mesta pored centra (koji je
+    // ograničen na `bar_center_max_width`); u uskom prozoru se ne prikazuje.
+    let show_quality = available_width >= px(QUALITY_MIN_BAR_WIDTH);
     let (c, m) = (t.colors, t.metrics.clone());
 
     // --- levo: omot, naslov, srce ---
@@ -175,7 +182,8 @@ pub fn render(
                     .on_click(move |_, cx| s3.update(cx, |s, cx| s.toggle_queue(cx))),
             )
         })
-        .when_some(vm.quality.clone(), |d, q| {
+        .overflow_hidden()
+        .when_some(vm.quality.clone().filter(|_| show_quality), |d, q| {
             d.child(
                 div()
                     .flex_none()

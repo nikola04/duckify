@@ -14,6 +14,7 @@ use std::rc::Rc;
 fn column_header(t: &Theme) -> Div {
     let (c, m) = (t.colors, t.metrics.clone());
     div()
+        .w_full()
         .flex()
         .items_center()
         .gap(m.space_3)
@@ -197,16 +198,25 @@ pub fn render(
             } else {
                 column_header(&t).into_any_element()
             };
+            // Stavke liste ne dobijaju širinu same od sebe: w_full da zaglavlje
+            // i kolone idu do desne ivice kao i redovi.
+            // Blok (ne flex) kao i omotač reda: deca se rastežu do pune širine.
             return div()
-                .flex()
-                .flex_col()
-                .child(hero(&vm, &tracks, &shell, &t))
-                .child(div().px(m.space_6).pt(m.space_6 - m.space_2).child(below))
+                .w_full()
+                .child(hero(&vm, &tracks, &shell, &t).w_full())
+                .child(
+                    div()
+                        .w_full()
+                        .px(m.space_6)
+                        .pt(m.space_6 - m.space_2)
+                        .child(below),
+                )
                 .into_any_element();
         }
         let row = i - 1;
         match vm.rows.get(row) {
             Some(data) => div()
+                .w_full()
                 .px(m.space_6)
                 .child(track_row("track", row, data, &tracks, &vm.context, &shell))
                 .into_any_element(),

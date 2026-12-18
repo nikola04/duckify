@@ -283,7 +283,7 @@ impl Shell {
 }
 
 impl Render for Shell {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = cx.theme().clone();
         let (c, m) = (t.colors, t.metrics.clone());
         let shell_vm = self.vm.clone();
@@ -374,7 +374,14 @@ impl Render for Shell {
             })
             .child(body)
             .child(notices::render(&notices, &app, &t))
-            .child(player_bar::render(&now, &self.vm, &app, &t, queue_open));
+            .child(player_bar::render(
+                &now,
+                &self.vm,
+                &app,
+                &t,
+                queue_open,
+                window.viewport_size().width - m.sidebar_width,
+            ));
 
         let root =
             div()
