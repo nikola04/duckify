@@ -666,7 +666,7 @@ pub fn render(
         });
 
     let all = shell.clone();
-    let library_title = library_header(vm, "library-create", shell, t).child(
+    let library_title = library_header(vm, None, shell, t).child(
         div()
             .id("library-show-all")
             .px(m.space_3)
@@ -740,7 +740,8 @@ fn library_items(
 /// "Library (n)" with the create button.
 fn library_header(
     vm: &SidebarVm,
-    create_id: &'static str,
+    // `None` leaves out the create button (home shows only "Show all").
+    create_id: Option<&'static str>,
     shell: &Entity<ShellVm>,
     t: &Theme,
 ) -> Div {
@@ -754,16 +755,18 @@ fn library_header(
                 .child(format!("({})", vm.playlists.len() + 1)),
         )
         .child(div().flex_1())
-        .child(
-            IconButton::new(create_id, IconName::Plus)
-                .size(m.icon_button + px(4.))
-                .icon_size(m.icon_md)
-                .color(c.text)
-                .on_click(move |w, cx| {
-                    let pos = w.mouse_position();
-                    create.update(cx, |s, cx| s.open_menu(MenuKind::Create, pos, cx));
-                }),
-        )
+        .when_some(create_id, |d, create_id| {
+            d.child(
+                IconButton::new(create_id, IconName::Plus)
+                    .size(m.icon_button + px(4.))
+                    .icon_size(m.icon_md)
+                    .color(c.text)
+                    .on_click(move |w, cx| {
+                        let pos = w.mouse_position();
+                        create.update(cx, |s, cx| s.open_menu(MenuKind::Create, pos, cx));
+                    }),
+            )
+        })
 }
 
 /// The full library page: everything as a wrapping grid of cards.
@@ -799,7 +802,7 @@ pub fn render_library(
         .px(m.space_6)
         .pt(m.space_3)
         .child(section(
-            library_header(vm, "library-page-create", shell, t),
+            library_header(vm, Some("library-page-create"), shell, t),
             body,
             t,
         ))
