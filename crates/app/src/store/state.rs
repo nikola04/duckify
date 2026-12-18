@@ -172,4 +172,6 @@ pub struct CachedList {
 pub struct LibraryState {
     pub playlists: Loadable<Vec<Playlist>>,
     pub open: Option<TrackList>,
+    /// Omiljene pesme za koje znamo (iz liste omiljenih, provere ili izmene).
+    pub liked: std::collections::HashSet<TrackId>,
 }

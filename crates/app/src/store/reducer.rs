@@ -56,6 +56,10 @@ pub fn reduce(state: &mut AppState, action: Action) {
                 list.total = c.total;
                 list.complete = true;
                 list.refreshing = true;
+                if list.source == ListSource::Saved {
+                    let ids = list.tracks.iter().map(|t| t.id.clone());
+                    state.library.liked.extend(ids);
+                }
                 let known = list.tracks.clone();
                 state.library.open = Some(list);
                 remember_tracks(state, known);
@@ -88,6 +92,20 @@ pub fn reduce(state: &mut AppState, action: Action) {
                         list.complete = last;
                         list.tracks.extend(new.iter().cloned());
                     }
+                    let fresh_saved = last && list.source == ListSource::Saved && !list.refreshing;
+                    let saved_ids: Vec<_> = if fresh_saved {
+                        list.tracks.iter().map(|t| t.id.clone()).collect()
+                    } else if list.source == ListSource::Saved {
+                        new.iter().map(|t| t.id.clone()).collect()
+                    } else {
+                        Vec::new()
+                    };
+                    if fresh_saved {
+                        // Cela sveža lista omiljenih je merodavna.
+                        state.library.liked = saved_ids.into_iter().collect();
+                    } else {
+                        state.library.liked.extend(saved_ids);
+                    }
                     remember_tracks(state, new);
                 }
                 Err(e) if list.refreshing => {
@@ -106,6 +124,15 @@ pub fn reduce(state: &mut AppState, action: Action) {
             state.playback.track = Some(track);
             state.playback.position = position;
             state.playback.status = PlaybackStatus::Paused;
+        }
+        Action::LikedState(ids) => {
+            for (id, liked) in ids {
+                if liked {
+                    state.library.liked.insert(id);
+                } else {
+                    state.library.liked.remove(&id);
+                }
+            }
         }
         Action::TracksKnown(tracks) => remember_tracks(state, tracks),
         Action::Notice(text) => push_notice(state, text),
