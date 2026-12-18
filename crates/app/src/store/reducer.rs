@@ -49,13 +49,14 @@ pub fn reduce(state: &mut AppState, action: Action) {
             source,
             title,
             cached,
+            refresh,
         } => match cached {
             Some(c) => {
                 let mut list = TrackList::empty(source, title.or(c.title));
                 list.tracks = c.tracks;
                 list.total = c.total;
                 list.complete = true;
-                list.refreshing = true;
+                list.refreshing = refresh;
                 if list.source == ListSource::Saved {
                     let ids = list.tracks.iter().map(|t| t.id.clone());
                     state.library.liked.extend(ids);
@@ -134,6 +135,7 @@ pub fn reduce(state: &mut AppState, action: Action) {
                 }
             }
         }
+        Action::LikedAll(ids) => state.library.liked = ids.into_iter().collect(),
         Action::TracksKnown(tracks) => remember_tracks(state, tracks),
         Action::Notice(text) => push_notice(state, text),
         Action::DismissNotice(id) => state.notices.retain(|n| n.id != id),
@@ -204,7 +206,10 @@ fn remember_tracks(state: &mut AppState, tracks: impl IntoIterator<Item = duckif
 }
 
 fn push_notice(state: &mut AppState, text: String) {
-    let id = state.notices.last().map_or(1, |n| n.id + 1);
+    // Ista poruka dvaput: ostaje samo nova (ne gomilaju se iste greške).
+    state.notices.retain(|n| n.text != text);
+    state.notice_seq += 1;
+    let id = state.notice_seq;
     state.notices.push(Notice { id, text });
     if state.notices.len() > MAX_NOTICES {
         state.notices.remove(0);
@@ -251,6 +256,7 @@ mod tests {
                 source: src.clone(),
                 title: None,
                 cached: None,
+                refresh: true,
             },
         );
         let p1 = Page {
@@ -299,7 +305,9 @@ mod tests {
                     title: Some("Omiljene".into()),
                     tracks: vec![fake_track("old", "a", "x", "y")],
                     total: 1,
+                    fetched_at_ms: 0,
                 }),
+                refresh: true,
             },
         );
         let list = s.library.open.as_ref().unwrap();
@@ -346,6 +354,7 @@ mod tests {
                 source: ListSource::Saved,
                 title: None,
                 cached: None,
+                refresh: true,
             },
         );
         let page = Err(CatalogError::NotFound);

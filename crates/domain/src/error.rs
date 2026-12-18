@@ -44,7 +44,7 @@ pub enum CatalogError {
     Unauthorized,
     #[error("zabranjeno")]
     Forbidden,
-    #[error("previše zahteva (retry posle {retry_after:?})")]
+    #[error("Spotify je privremeno ograničio zahteve{}", wait_text(*retry_after))]
     RateLimited { retry_after: Option<Duration> },
     #[error("mrežna greška: {0}")]
     Network(String),
@@ -54,6 +54,22 @@ pub enum CatalogError {
     Decode(String),
     #[error("{0}")]
     Other(String),
+}
+
+/// „, pokušaj ponovo za 18 h 42 min“ (čitljivo vreme čekanja).
+fn wait_text(d: Option<Duration>) -> String {
+    let Some(d) = d else {
+        return ", pokušaj ponovo malo kasnije".into();
+    };
+    let s = d.as_secs();
+    let t = if s >= 3600 {
+        format!("{} h {} min", s / 3600, (s % 3600) / 60)
+    } else if s >= 60 {
+        format!("{} min", s.div_ceil(60))
+    } else {
+        format!("{} s", s.max(1))
+    };
+    format!(", pokušaj ponovo za {t}")
 }
 
 impl CatalogError {
@@ -99,4 +115,24 @@ pub enum SystemError {
     Unsupported,
     #[error("{0}")]
     Backend(String),
+}
+
+#[cfg(test)]
+mod wait_tests {
+    use super::*;
+
+    #[test]
+    fn rate_limit_message_is_readable() {
+        let e = CatalogError::RateLimited {
+            retry_after: Some(Duration::from_secs_f64(67350.3)),
+        };
+        assert_eq!(
+            e.to_string(),
+            "Spotify je privremeno ograničio zahteve, pokušaj ponovo za 18 h 42 min"
+        );
+        let e = CatalogError::RateLimited {
+            retry_after: Some(Duration::from_secs(90)),
+        };
+        assert!(e.to_string().ends_with("za 2 min"));
+    }
 }

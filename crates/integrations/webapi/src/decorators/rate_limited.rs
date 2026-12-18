@@ -1,4 +1,8 @@
-//! `RateLimited<T>`: poštuje 429 i `Retry-After`.
+//! `RateLimited<T>`: klijentski limit (token bucket) + poštovanje 429 i `Retry-After`.
+//!
+//! Svaki zahtev prvo uzima žeton iz zajedničke kofe (`burst` žetona, puni se
+//! `rate_per_sec` u sekundi), pa ni nalet klikova ne pravi nalet zahteva: Spotify
+//! za nalet kažnjava satima (`Retry-After` od više sati).
 //!
 //! Posle 429 svi zahtevi kroz ovaj dekorator čekaju dok blokada ne prođe
 //! (ne samo onaj koji je dobio 429), pa se zahtev ponovi. Ako servis traži
@@ -12,7 +16,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 use tokio::time::Instant;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RateLimitConfig {
     /// Koliko puta se zahtev ponavlja posle 429.
     pub max_retries: u32,
@@ -20,6 +24,10 @@ pub struct RateLimitConfig {
     pub default_wait: Duration,
     /// Najduže čekanje koje ima smisla u UI-ju; preko toga greška ide gore.
     pub max_wait: Duration,
+    /// Prosečan broj zahteva u sekundi (klijentski limit).
+    pub rate_per_sec: f64,
+    /// Koliko zahteva sme odjednom pre nego što limit počne da usporava.
+    pub burst: f64,
 }
 
 impl Default for RateLimitConfig {
@@ -28,6 +36,8 @@ impl Default for RateLimitConfig {
             max_retries: 3,
             default_wait: Duration::from_secs(1),
             max_wait: Duration::from_secs(30),
+            rate_per_sec: 2.5,
+            burst: 6.0,
         }
     }
 }
@@ -36,6 +46,13 @@ pub struct RateLimited<T> {
     inner: T,
     config: RateLimitConfig,
     blocked_until: Mutex<Option<Instant>>,
+    bucket: Mutex<Bucket>,
+}
+
+/// Kofa žetona: `tokens` se puni do `burst` brzinom `rate_per_sec`.
+struct Bucket {
+    tokens: f64,
+    last: Instant,
 }
 
 impl<T> RateLimited<T> {
@@ -48,6 +65,10 @@ impl<T> RateLimited<T> {
             inner,
             config,
             blocked_until: Mutex::new(None),
+            bucket: Mutex::new(Bucket {
+                tokens: config.burst,
+                last: Instant::now(),
+            }),
         }
     }
 
@@ -60,6 +81,28 @@ impl<T> RateLimited<T> {
         let now = Instant::now();
         let guard = self.blocked_until.lock().unwrap_or_else(|p| p.into_inner());
         guard.and_then(|until| until.checked_duration_since(now).filter(|d| !d.is_zero()))
+    }
+
+    /// Čeka slobodan žeton (klijentski limit) i uzima ga.
+    async fn acquire(&self) {
+        if self.config.rate_per_sec <= 0.0 {
+            return;
+        }
+        loop {
+            let wait = {
+                let mut b = self.bucket.lock().unwrap_or_else(|p| p.into_inner());
+                let now = Instant::now();
+                let refill = now.duration_since(b.last).as_secs_f64() * self.config.rate_per_sec;
+                b.tokens = (b.tokens + refill).min(self.config.burst);
+                b.last = now;
+                if b.tokens >= 1.0 {
+                    b.tokens -= 1.0;
+                    return;
+                }
+                Duration::from_secs_f64((1.0 - b.tokens) / self.config.rate_per_sec)
+            };
+            tokio::time::sleep(wait).await;
+        }
     }
 
     fn block_for(&self, wait: Duration) {
@@ -87,6 +130,7 @@ impl<T> RateLimited<T> {
                 }
                 tokio::time::sleep(left).await;
             }
+            self.acquire().await;
             match f().await {
                 Err(CatalogError::RateLimited { retry_after }) => {
                     let wait = retry_after.unwrap_or(self.config.default_wait);

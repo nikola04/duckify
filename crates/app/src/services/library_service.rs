@@ -57,6 +57,14 @@ impl ListCache {
         Some(list)
     }
 
+    /// Označava listu zastarelom (posle izmene), pa se sledeći put preuzima ponovo.
+    pub fn mark_stale(&self, source: &ListSource) {
+        if let Some(mut l) = self.get(source) {
+            l.fetched_at_ms = 0;
+            self.put(source, l);
+        }
+    }
+
     pub fn put(&self, source: &ListSource, list: CachedList) {
         let key = cache_key(source);
         if let Some(disk) = &self.disk {
@@ -136,6 +144,7 @@ where
                     // Posle prijave odmah učitaj plejliste.
                     Ok(Action::Session(SessionStatus::LoggedIn(_))) => {
                         self.handle(LibraryRequest::LoadPlaylists).await;
+                        self.sync_liked();
                     }
                     // Srce u traci: proveri pesmu koja je upravo krenula.
                     Ok(Action::Player(duckify_player::PlayerEvent::TrackChanged { track, .. })) => {
@@ -217,12 +226,53 @@ where
         } else {
             self.catalog.unsave(&ids).await
         };
+        self.cache.mark_stale(&ListSource::Saved);
         if let Err(e) = r {
             self.bus.publish(Action::LikedState(state(!liked)));
             let what = if liked { "Čuvanje" } else { "Uklanjanje" };
             self.bus
                 .publish(Action::Notice(format!("{what} nije uspelo: {e}")));
         }
+    }
+
+    /// Skup omiljenih iz liste omiljenih: iz keša ako je svež, inače jedno
+    /// preuzimanje cele liste u pozadini (umesto provere svake pesme posebno).
+    fn sync_liked(&self) {
+        if let Some(c) = self.cache.get(&ListSource::Saved) {
+            self.bus.publish(Action::LikedAll(
+                c.tracks.iter().map(|t| t.id.clone()).collect(),
+            ));
+            if is_fresh(&c) {
+                return;
+            }
+        }
+        let (catalog, bus, cache) = (self.catalog.clone(), self.bus.clone(), self.cache.clone());
+        tokio::spawn(async move {
+            let c = catalog.clone();
+            let all = collect_pages(|p| {
+                let c = c.clone();
+                async move { c.saved(p).await }
+            })
+            .await;
+            match all {
+                Ok(tracks) => {
+                    bus.publish(Action::LikedAll(
+                        tracks.iter().map(|t| t.id.clone()).collect(),
+                    ));
+                    let total = tracks.len() as u32;
+                    cache.put(
+                        &ListSource::Saved,
+                        CachedList {
+                            title: Some("Omiljene pesme".into()),
+                            tracks,
+                            total,
+                            fetched_at_ms: now_ms(),
+                        },
+                    );
+                }
+                Err(e) => tracing::warn!(error = %e, "omiljene nisu učitane"),
+            }
+        });
     }
 
     /// Pita server koje od ovih pesama su omiljene (u pozadini, po 50).
@@ -254,14 +304,20 @@ where
             t.abort();
         }
         let cached = self.cache.get(&source);
+        // Sveža keširana lista se ne preuzima ponovo: svako otvaranje plejliste od
+        // 800 pesama bilo bi ~17 zahteva, a Spotify kažnjava nalet zahteva satima.
+        let refresh = !cached.as_ref().is_some_and(is_fresh);
         self.bus.publish(Action::ListOpened {
             source: source.clone(),
             title: title.clone(),
             cached,
+            refresh,
         });
+        if !refresh {
+            return;
+        }
         let bus = self.bus.clone();
         let cache = self.cache.clone();
-        let catalog = self.catalog.clone();
         self.open_task = Some(tokio::spawn(async move {
             let mut title = title;
             if let Some(f) = fetch_title {
@@ -290,11 +346,6 @@ where
                 match next {
                     Some(n) => req = n,
                     None => {
-                        // Lista omiljenih je sama po sebi merodavna; ostale proveravamo.
-                        if source != ListSource::Saved {
-                            let ids = all.iter().map(|t| t.id.clone()).collect();
-                            check_liked(catalog.clone(), bus.clone(), ids);
-                        }
                         if ok {
                             cache.put(
                                 &source,
@@ -302,6 +353,7 @@ where
                                     title,
                                     tracks: all,
                                     total,
+                                    fetched_at_ms: now_ms(),
                                 },
                             );
                         }
@@ -311,6 +363,19 @@ where
             }
         }));
     }
+}
+
+/// Koliko dugo se keširana lista smatra svežom (bez ponovnog preuzimanja).
+const LIST_FRESH: std::time::Duration = std::time::Duration::from_secs(15 * 60);
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
+
+fn is_fresh(c: &CachedList) -> bool {
+    c.fetched_at_ms > 0 && now_ms().saturating_sub(c.fetched_at_ms) < LIST_FRESH.as_millis() as u64
 }
 
 /// Proverava na serveru da li su pesme omiljene i javlja rezultat.

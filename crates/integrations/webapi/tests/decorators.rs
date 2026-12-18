@@ -282,3 +282,26 @@ async fn full_stack_composes() {
     fn assert_send<F: std::future::Future + Send>(_: F) {}
     assert_send(api.search("x", SearchKinds::ALL, PageReq::default()));
 }
+
+#[tokio::test(start_paused = true)]
+async fn rate_limited_spreads_bursts_with_token_bucket() {
+    let http = album_route(FakeHttp::default(), ok(fixture("album.json")));
+    let api = RateLimited::with_config(
+        catalog(&http),
+        RateLimitConfig {
+            rate_per_sec: 2.0,
+            burst: 3.0,
+            ..RateLimitConfig::default()
+        },
+    );
+    let start = Instant::now();
+    for _ in 0..7 {
+        api.album(&AlbumId::new(ALBUM)).await.unwrap();
+    }
+    // 3 odmah iz kofe, ostala 4 po 0,5 s: oko 2 s ukupno.
+    let took = start.elapsed();
+    assert!(
+        took >= Duration::from_millis(1900) && took < Duration::from_millis(2600),
+        "{took:?}"
+    );
+}
