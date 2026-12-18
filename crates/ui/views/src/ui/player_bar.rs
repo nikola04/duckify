@@ -6,7 +6,55 @@ use crate::vm::NowPlayingVm;
 use duckify_app::{AppHandle, RepeatMode};
 use duckify_components::{Cover, Icon, IconButton, IconName, ThinSlider};
 use duckify_theme::Theme;
-use gpui::{div, point, prelude::*, px, BoxShadow, Entity, FontWeight, Pixels};
+use gpui::{div, point, prelude::*, px, BoxShadow, Div, Entity, FontWeight, Pixels};
+
+/// Oznaka kvaliteta (npr. „Ogg Vorbis · 320 kbps“).
+fn quality_badge(q: String, t: &Theme) -> Div {
+    let (c, m) = (t.colors, t.metrics.clone());
+    div()
+        .flex_none()
+        .px(m.space_2 + m.space_1)
+        .py(px(2.))
+        .rounded(m.radius_sm)
+        .border_1()
+        .border_color(c.separator)
+        .text_size(m.text_xs)
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(c.text_muted)
+        .whitespace_nowrap()
+        .child(q)
+}
+
+/// U uskom prozoru: mala ikonica, a kvalitet iskače iznad nje na prelaz mišem.
+fn quality_icon(q: String, t: &Theme) -> Div {
+    let (c, m) = (t.colors, t.metrics.clone());
+    let group = "bar-quality";
+    div()
+        .group(group)
+        .relative()
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .size(m.bar_button)
+        .rounded(m.radius_sm)
+        .child(Icon::new(IconName::Quality).size(m.icon_md))
+        .child(
+            div()
+                .absolute()
+                .bottom(m.bar_button + m.space_2)
+                .right_0()
+                .invisible()
+                .group_hover(group, |s| s.visible())
+                .child(quality_badge(q, t).bg(c.bar).shadow(vec![BoxShadow {
+                    color: c.bar_shadow,
+                    offset: point(px(0.), px(2.)),
+                    blur_radius: px(8.),
+                    spread_radius: px(0.),
+                    inset: false,
+                }])),
+        )
+}
 
 /// Najmanja širina trake na kojoj se prikazuje kvalitet zvuka.
 const QUALITY_MIN_BAR_WIDTH: f32 = 1260.;
@@ -20,7 +68,7 @@ pub fn render(
     available_width: Pixels,
 ) -> impl IntoElement {
     // Oznaka kvaliteta staje desno tek kad ima mesta pored centra (koji je
-    // ograničen na `bar_center_max_width`); u uskom prozoru se ne prikazuje.
+    // ograničen na `bar_center_max_width`); u uskom prozoru ostaje samo ikonica.
     let show_quality = available_width >= px(QUALITY_MIN_BAR_WIDTH);
     let (c, m) = (t.colors, t.metrics.clone());
 
@@ -182,23 +230,12 @@ pub fn render(
                     .on_click(move |_, cx| s3.update(cx, |s, cx| s.toggle_queue(cx))),
             )
         })
-        .overflow_hidden()
-        .when_some(vm.quality.clone().filter(|_| show_quality), |d, q| {
-            d.child(
-                div()
-                    .flex_none()
-                    .mr(m.space_3)
-                    .px(m.space_2 + m.space_1)
-                    .py(px(2.))
-                    .rounded(m.radius_sm)
-                    .border_1()
-                    .border_color(c.separator)
-                    .text_size(m.text_xs)
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(c.text_muted)
-                    .whitespace_nowrap()
-                    .child(q),
-            )
+        .when_some(vm.quality.clone(), |d, q| {
+            if show_quality {
+                d.child(quality_badge(q, t).mr(m.space_3))
+            } else {
+                d.child(quality_icon(q, t).mr(m.space_2))
+            }
         })
         .child(
             div()

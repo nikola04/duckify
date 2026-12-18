@@ -82,6 +82,7 @@ struct ListKey {
     playlists: usize,
     current: Option<TrackId>,
     liked: usize,
+    refreshing: bool,
 }
 
 impl ListKey {
@@ -97,6 +98,7 @@ impl ListKey {
             playlists: s.library.playlists.loaded().map_or(0, |p| p.len()),
             current: s.playback.track.clone(),
             liked: liked.len(),
+            refreshing: open.is_some_and(|l| l.refreshing),
         }
     }
 }
@@ -208,11 +210,15 @@ impl Shell {
             .window_control_area(WindowControlArea::Drag)
             .child(
                 IconButton::new("nav-back", IconName::Back)
+                    .size(m.icon_button + gpui::px(6.))
+                    .icon_size(m.icon_md + gpui::px(2.))
                     .color(if can_back { c.text } else { c.text_muted })
                     .on_click(move |_, cx| v1.update(cx, |s, cx| s.back(cx))),
             )
             .child(
                 IconButton::new("nav-forward", IconName::Forward)
+                    .size(m.icon_button + gpui::px(6.))
+                    .icon_size(m.icon_md + gpui::px(2.))
                     .color(if can_fwd { c.text } else { c.text_muted })
                     .on_click(move |_, cx| v2.update(cx, |s, cx| s.forward(cx))),
             )
@@ -226,11 +232,15 @@ impl Shell {
             .child(div().flex_1())
             .child(
                 IconButton::new("toggle-queue", IconName::Queue)
+                    .size(m.icon_button + gpui::px(6.))
+                    .icon_size(m.icon_md + gpui::px(2.))
                     .pressed(queue_open)
                     .on_click(move |_, cx| v3.update(cx, |s, cx| s.toggle_queue(cx))),
             )
             .child(
                 IconButton::new("open-settings", IconName::Settings)
+                    .size(m.icon_button + gpui::px(6.))
+                    .icon_size(m.icon_md + gpui::px(2.))
                     .on_click(move |_, cx| v4.update(cx, |s, cx| s.navigate(Route::Settings, cx))),
             )
     }
@@ -254,6 +264,8 @@ impl Shell {
                     .w(m.sidebar_width - m.space_3)
                     .child(
                         IconButton::new("nav-back", IconName::Back)
+                            .size(m.icon_button + gpui::px(6.))
+                            .icon_size(m.icon_md + gpui::px(2.))
                             .color(if can_back { c.text } else { c.text_muted })
                             .on_click(move |_, cx| v.update(cx, |s, cx| s.back(cx))),
                     )
@@ -360,7 +372,9 @@ impl Render for Shell {
             .flex_1()
             .min_h(Pixels::ZERO)
             .child(main_scroll)
-            .when_some(queue_vm, |d, q| d.child(queue::render(&q, &self.vm, &t)));
+            .when_some(queue_vm, |d, q| {
+                d.child(queue::render(&q, &self.vm, &t, cx))
+            });
 
         let content_column = div()
             .relative()
@@ -417,7 +431,14 @@ impl Render for Shell {
                 .on_action(cx.listener(|this, _: &GoForward, _, cx| {
                     this.vm.update(cx, |s, cx| s.forward(cx))
                 }))
-                .on_click(cx.listener(|this, _, window, cx| this.focus.focus(window, cx)));
+                .on_click(cx.listener(|this, _, window, cx| {
+                    // Klik na polje za pretragu ne sme da mu vrati fokus nazad na
+                    // prozor (fokus je dobilo na pritisak, klik stiže na otpuštanje).
+                    let search = this.search.read(cx).focus_handle(cx);
+                    if !search.contains_focused(window, cx) {
+                        this.focus.focus(window, cx)
+                    }
+                }));
 
         if windows {
             // Mica pozadina, naslovna traka gore, zaobljen panel sadržaja.

@@ -208,6 +208,8 @@ mod tests {
             total: 1,
             complete: true,
             error: None,
+            refreshing: false,
+            pending: Vec::new(),
         });
         sync_liked(&mut liked, &s);
         assert!(liked.contains(&TrackId::new("t1")));

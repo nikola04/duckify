@@ -3,13 +3,21 @@
 use super::section_label;
 use crate::shell_vm::ShellVm;
 use crate::vm::{QueueEntry, QueueVm};
+use duckify_app::AppHandle;
 use duckify_components::{Cover, IconButton, IconName};
 use duckify_theme::Theme;
-use gpui::{div, prelude::*, Div, Entity, FontWeight, Pixels};
+use gpui::{div, prelude::*, App, Div, Entity, FontWeight, Pixels, Stateful};
 
-fn entry_row(e: &QueueEntry, t: &Theme) -> Div {
+/// Red u panelu; klik pušta tu pesmu (skok kroz red).
+fn entry_row(e: &QueueEntry, app: &AppHandle, t: &Theme) -> Stateful<Div> {
     let (c, m) = (t.colors, t.metrics.clone());
+    let (app, id) = (app.clone(), e.id.clone());
+    let hover = c.hover;
     div()
+        .id(gpui::ElementId::Name(format!("queue-{}", e.id).into()))
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover))
+        .on_click(move |_, _, _| app.skip_to(id.clone()))
         .flex()
         .items_center()
         .gap(m.space_4 - m.space_1)
@@ -40,8 +48,9 @@ fn entry_row(e: &QueueEntry, t: &Theme) -> Div {
         )
 }
 
-pub fn render(vm: &QueueVm, shell: &Entity<ShellVm>, t: &Theme) -> impl IntoElement {
+pub fn render(vm: &QueueVm, shell: &Entity<ShellVm>, t: &Theme, cx: &App) -> impl IntoElement {
     let (c, m) = (t.colors, t.metrics.clone());
+    let app = shell.read(cx).app().clone();
     let shell = shell.clone();
     let inner = m.queue_width - m.space_6 * 2.;
     let mut col = div()
@@ -111,12 +120,12 @@ pub fn render(vm: &QueueVm, shell: &Entity<ShellVm>, t: &Theme) -> impl IntoElem
     if !vm.up_next.is_empty() {
         col = col
             .child(section_label(t, "Sledeće u redu").mt(m.space_3))
-            .children(vm.up_next.iter().map(|e| entry_row(e, t)));
+            .children(vm.up_next.iter().map(|e| entry_row(e, &app, t)));
     }
     if !vm.next_in_context.is_empty() {
         col = col
             .child(section_label(t, "Sledeće").mt(m.space_3))
-            .children(vm.next_in_context.iter().map(|e| entry_row(e, t)));
+            .children(vm.next_in_context.iter().map(|e| entry_row(e, &app, t)));
     }
     col
 }

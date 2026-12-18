@@ -1,6 +1,10 @@
 //! Tanak slajder (3 px linija) za napredak pesme i jačinu zvuka.
 //!
 //! Klik postavlja vrednost, prevlačenje je menja. Kružić se vidi samo pod mišem.
+//!
+//! Kružić se kreće unutar linije (centar od `r` do `širina − r`), pa nikad ne
+//! izlazi van nje; ista „staza“ se koristi i za preračun pozicije miša, tako da
+//! kružić, popunjeni deo i vrednost uvek odgovaraju jedno drugom.
 
 use crate::ValueHandler;
 use duckify_theme::ActiveTheme;
@@ -76,22 +80,27 @@ impl RenderOnce for ThinSlider {
             None => el.flex_1().min_w(Pixels::ZERO),
         };
 
+        let r = m.thumb_size / 2.;
+        // Cela linija (pozadina).
         let track = div()
-            .w_full()
+            .absolute()
+            .left_0()
+            .right_0()
             .h(m.track_thickness)
             .rounded(m.track_thickness)
-            .bg(c.fill)
-            .child(
-                div()
-                    .h_full()
-                    .w(relative(self.value))
-                    .rounded(m.track_thickness)
-                    .bg(c.slider_fill),
-            );
+            .bg(c.fill);
+        // Popunjeni deo: od leve ivice linije do centra kružića.
+        let fill = div()
+            .absolute()
+            .left(-r)
+            .right(relative(1.0 - self.value))
+            .h(m.track_thickness)
+            .rounded(m.track_thickness)
+            .bg(c.slider_fill);
         let thumb = div()
             .absolute()
             .left(relative(self.value))
-            .ml(-(m.thumb_size / 2.))
+            .ml(-r)
             .size(m.thumb_size)
             .rounded(m.thumb_size)
             .bg(c.slider_thumb)
@@ -134,7 +143,19 @@ impl RenderOnce for ThinSlider {
         .absolute()
         .size_full();
 
-        el = el.child(tracker).child(track).child(thumb);
+        // Staza kružića: linija umanjena za poluprečnik sa obe strane.
+        let travel = div()
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .left(r)
+            .right(r)
+            .flex()
+            .items_center()
+            .child(tracker)
+            .child(fill)
+            .child(thumb);
+        el = el.child(track).child(travel);
         if let Some(f) = self.on_change {
             el = el.on_mouse_down(MouseButton::Left, move |e, w, cx| {
                 cx.stop_propagation();

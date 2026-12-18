@@ -166,6 +166,8 @@ mod tests {
             total: 2,
             complete: true,
             error: None,
+            refreshing: false,
+            pending: Vec::new(),
         });
         s.playback.track = Some(TrackId::new("t2"));
         s

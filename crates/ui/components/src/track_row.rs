@@ -49,7 +49,7 @@ impl TrackRow {
         self
     }
 
-    /// Dupli klik na red ili klik na naslov.
+    /// Dupli klik na red ili jedan klik na dugme „Pusti“ (umesto broja).
     pub fn on_play(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.on_play = Some(Rc::new(f));
         self
@@ -60,6 +60,9 @@ impl TrackRow {
         self
     }
 }
+
+/// Ime grupe reda (za prikaz dugmeta „Pusti“ na prelaz mišem).
+const ROW_GROUP: &str = "track-row";
 
 /// Širine kolona; zaglavlje liste koristi iste vrednosti.
 pub mod columns {
@@ -90,8 +93,29 @@ impl RenderOnce for TrackRow {
             d.number.to_string().into()
         };
 
+        // Na prelaz mišem redni broj se menja u dugme „Pusti“ (jedan klik pušta).
+        let play_btn = self.on_play.clone().map(|f| {
+            div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .right_0()
+                .flex()
+                .items_center()
+                .invisible()
+                .group_hover(ROW_GROUP, |s| s.visible())
+                .child(
+                    IconButton::new("row-play", IconName::Play)
+                        .size(columns::NUMBER)
+                        .icon_size(m.icon_sm)
+                        .color(c.text)
+                        .on_click(move |w, cx| f(w, cx)),
+                )
+        });
+        let has_play = play_btn.is_some();
         let mut row = div()
             .id(self.id)
+            .group(ROW_GROUP)
             .flex()
             .items_center()
             .gap(m.space_3)
@@ -104,12 +128,20 @@ impl RenderOnce for TrackRow {
             .when(d.active, |r| r.bg(c.selected))
             .child(
                 div()
+                    .relative()
                     .w(columns::NUMBER)
+                    .h_full()
                     .flex_none()
                     .flex()
+                    .items_center()
                     .justify_end()
                     .text_color(if d.active { c.accent_text } else { muted })
-                    .child(number),
+                    .child(
+                        div()
+                            .when(has_play, |d| d.group_hover(ROW_GROUP, |s| s.invisible()))
+                            .child(number),
+                    )
+                    .children(play_btn),
             )
             .child(
                 div()
