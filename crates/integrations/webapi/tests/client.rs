@@ -284,6 +284,19 @@ async fn saved_tracks_use_library_endpoints() {
 }
 
 #[tokio::test]
+async fn unfollow_removes_the_playlist_from_the_library() {
+    let http = FakeHttp::default().route(Method::Delete, "me/library", ok(""));
+    let api = catalog(&http);
+    let id = "3cEYpjA9oz9GiPac4AsH4n";
+    api.unfollow(&PlaylistId::new(id)).await.unwrap();
+    let reqs = http.requests();
+    assert_eq!(reqs.len(), 1);
+    assert_eq!(reqs[0].method, Method::Delete);
+    assert_eq!(query_of(&reqs[0])["uris"], format!("spotify:playlist:{id}"));
+    assert!(api.unfollow(&PlaylistId::new("../me")).await.is_err());
+}
+
+#[tokio::test]
 async fn contains_rejects_wrong_length() {
     let http = FakeHttp::default().route(Method::Get, "me/library/contains", ok("[true]"));
     let api = catalog(&http);

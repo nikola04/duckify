@@ -32,6 +32,9 @@ pub trait PlaylistWriter: Send + Sync {
         id: &PlaylistId,
         tracks: &[TrackId],
     ) -> impl Future<Output = Result<(), CatalogError>> + Send;
+    /// Takes the playlist out of the user's library (Spotify's "delete": the
+    /// owner unfollows it; the server keeps it for its other followers).
+    fn unfollow(&self, id: &PlaylistId) -> impl Future<Output = Result<(), CatalogError>> + Send;
 }
 
 /// Omiljene ("lajkovane") pesme.

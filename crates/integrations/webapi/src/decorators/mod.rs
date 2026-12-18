@@ -141,6 +141,13 @@ macro_rules! delegate_ports {
             ) -> Result<(), duckify_domain::CatalogError> {
                 self.run(true, || self.inner.remove(id, tracks)).await
             }
+
+            async fn unfollow(
+                &self,
+                id: &duckify_domain::PlaylistId,
+            ) -> Result<(), duckify_domain::CatalogError> {
+                self.run(true, || self.inner.unfollow(id)).await
+            }
         }
 
         impl<T: duckify_domain::ports::SavedTracks> duckify_domain::ports::SavedTracks for $ty<T> {

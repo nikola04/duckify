@@ -94,7 +94,8 @@ fn entries(kind: &MenuKind, shell: &Entity<ShellVm>, cx: &App) -> Vec<Entry> {
             let layout = vm.layout();
             let current = layout.folder_of(id);
             let mut out = Vec::new();
-            {
+            // On the playlist's own page "Open" would do nothing.
+            if *vm.route() != Route::Playlist(id.clone()) {
                 let (s, id) = (s.clone(), id.clone());
                 out.push(Entry::Item(
                     Item::new(t("sidebar.open"), move |_, cx| {
@@ -134,6 +135,56 @@ fn entries(kind: &MenuKind, shell: &Entity<ShellVm>, cx: &App) -> Vec<Entry> {
                     move |_, cx| s.update(cx, |s, cx| s.move_playlist(id.clone(), None, cx)),
                 )));
             }
+            if !out.is_empty() {
+                out.push(Entry::Separator);
+            }
+            {
+                let (s, id) = (s.clone(), id.clone());
+                let own = owns_playlist(vm, &id);
+                out.push(Entry::Item(
+                    Item::new(
+                        t(if own {
+                            "menu.delete_playlist"
+                        } else {
+                            "menu.remove_from_library"
+                        }),
+                        move |_, cx| s.update(cx, |s, cx| s.ask_delete_playlist(id.clone(), cx)),
+                    )
+                    .icon(IconName::Trash)
+                    .danger()
+                    .keep(),
+                ));
+            }
+            out
+        }
+        MenuKind::DeletePlaylist(id) => {
+            let name = vm
+                .state()
+                .library
+                .playlists
+                .loaded()
+                .and_then(|ps| ps.iter().find(|p| &p.id == id))
+                .map_or_else(|| id.to_string(), |p| p.name.clone());
+            let own = owns_playlist(vm, id);
+            let question = if own {
+                duckify_i18n::tf("menu.delete_confirm", &[("name", &name)])
+            } else {
+                duckify_i18n::tf("menu.remove_confirm", &[("name", &name)])
+            };
+            let (s2, id2) = (s.clone(), id.clone());
+            let mut out = vec![Entry::Note(question)];
+            out.push(Entry::Item(
+                Item::new(
+                    t(if own { "menu.delete" } else { "menu.remove" }),
+                    move |_, cx| s.update(cx, |s, cx| s.delete_playlist(id2.clone(), cx)),
+                )
+                .icon(IconName::Trash)
+                .hint(t("menu.delete_confirm_hint"))
+                .danger(),
+            ));
+            out.push(Entry::Item(Item::new(t("menu.cancel"), move |_, cx| {
+                s2.update(cx, |s, cx| s.close_menu(cx))
+            })));
             out
         }
         MenuKind::Folder(id) => {
@@ -307,6 +358,19 @@ fn entries(kind: &MenuKind, shell: &Entity<ShellVm>, cx: &App) -> Vec<Entry> {
             out
         }
     }
+}
+
+/// Whether the signed-in user owns the playlist (Delete vs Remove from library).
+fn owns_playlist(vm: &ShellVm, id: &duckify_domain::PlaylistId) -> bool {
+    let duckify_app::SessionStatus::LoggedIn(u) = &vm.state().session else {
+        return false;
+    };
+    vm.state()
+        .library
+        .playlists
+        .loaded()
+        .and_then(|ps| ps.iter().find(|p| &p.id == id))
+        .is_some_and(|p| p.owner.id == u.id)
 }
 
 /// The open menu, drawn above everything at the click position.

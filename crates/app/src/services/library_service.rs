@@ -155,6 +155,8 @@ pub enum LibraryRequest {
         playlist: PlaylistId,
         tracks: Vec<TrackId>,
     },
+    /// Takes the playlist out of the library (unfollow).
+    DeletePlaylist(PlaylistId),
 }
 
 pub struct LibraryService<C> {
@@ -380,6 +382,23 @@ where
                     self.bus.publish(Action::TracksRemoved { source, tracks });
                 }
                 self.report(r, "notice.action_remove_from_playlist")
+            }
+            LibraryRequest::DeletePlaylist(playlist) => {
+                let r = self.catalog.unfollow(&playlist).await;
+                if r.is_ok() {
+                    self.cache
+                        .mark_stale(&ListSource::Playlist(playlist.clone()));
+                    self.playlists_at = None;
+                    self.snapshots.remove(&playlist);
+                    let name = self.playlist_name(&playlist);
+                    self.playlist_names.remove(&playlist);
+                    self.bus.publish(Action::PlaylistDeleted(playlist));
+                    self.bus.publish(Action::Toast(duckify_i18n::tf(
+                        "notice.playlist_deleted",
+                        &[("name", &name)],
+                    )));
+                }
+                self.report(r, "notice.action_delete_playlist")
             }
         }
     }

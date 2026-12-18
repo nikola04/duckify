@@ -336,6 +336,15 @@ impl<A: AuthProvider, H: HttpTransport> PlaylistWriter for WebApiCatalog<A, H> {
         }
         Ok(())
     }
+
+    /// `DELETE /me/library` with the playlist's URI (replaced
+    /// `DELETE /playlists/{id}/followers` in February 2026).
+    async fn unfollow(&self, id: &PlaylistId) -> Result<(), CatalogError> {
+        let uri = format!("spotify:playlist:{}", seg(id.as_str())?);
+        self.call(Method::Delete, "me/library", &[("uris", uri)], None)
+            .await?;
+        Ok(())
+    }
 }
 
 impl<A: AuthProvider, H: HttpTransport> duckify_domain::ports::ConnectDevices

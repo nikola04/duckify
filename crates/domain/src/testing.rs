@@ -450,6 +450,16 @@ impl PlaylistWriter for FakeCatalog {
         p.total_tracks = t.len() as u32;
         Ok(())
     }
+
+    async fn unfollow(&self, id: &PlaylistId) -> Result<(), CatalogError> {
+        let mut g = self.playlists.lock().expect("lock");
+        let before = g.len();
+        g.retain(|(p, _)| &p.id != id);
+        if g.len() == before {
+            return Err(CatalogError::NotFound);
+        }
+        Ok(())
+    }
 }
 
 impl crate::ports::ConnectDevices for FakeCatalog {

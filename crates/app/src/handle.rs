@@ -229,6 +229,10 @@ impl AppHandle {
         self.lib(LibraryRequest::CreatePlaylist { name, tracks });
     }
 
+    pub fn delete_playlist(&self, playlist: PlaylistId) {
+        self.lib(LibraryRequest::DeletePlaylist(playlist));
+    }
+
     pub fn remove_from_playlist(&self, playlist: PlaylistId, tracks: Vec<TrackId>) {
         self.lib(LibraryRequest::RemoveFromPlaylist { playlist, tracks });
     }

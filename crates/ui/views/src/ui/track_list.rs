@@ -4,7 +4,9 @@ use super::message;
 use crate::shell_vm::{MenuKind, ShellVm};
 use crate::vm::TrackListVm;
 use duckify_app::PlayContext;
-use duckify_components::{columns, Cover, IconName, PillButton, PillStyle, TrackRow, TrackRowData};
+use duckify_components::{
+    columns, Cover, IconButton, IconName, PillButton, PillStyle, TrackRow, TrackRowData,
+};
 use duckify_domain::Track;
 use duckify_theme::Theme;
 use gpui::{div, list, prelude::*, AnyElement, Div, Entity, FontWeight, ListState, Pixels};
@@ -120,6 +122,11 @@ fn hero(vm: &TrackListVm, tracks: &Rc<Vec<Track>>, shell: &Entity<ShellVm>, t: &
     let (s_play, s_shuffle) = (shell.clone(), shell.clone());
     let (tr1, tr2) = (tracks.clone(), tracks.clone());
     let (ctx1, ctx2) = (vm.context.clone(), vm.context.clone());
+    let playlist = match &vm.context {
+        PlayContext::Playlist(p) => Some(p.clone()),
+        _ => None,
+    };
+    let s_menu = shell.clone();
     div()
         .flex()
         .items_end()
@@ -180,7 +187,20 @@ fn hero(vm: &TrackListVm, tracks: &Rc<Vec<Track>>, shell: &Entity<ShellVm>, t: &
                                     s.app().set_shuffle(true);
                                     s.play(&tr2, 0, ctx2.clone());
                                 }),
-                        ),
+                        )
+                        .when_some(playlist, |d, id| {
+                            d.child(
+                                IconButton::new("list-more", IconName::More)
+                                    .size(m.pill_height)
+                                    .icon_size(m.icon_md)
+                                    .color(c.text_muted)
+                                    .on_click(move |w, cx| {
+                                        let pos = w.mouse_position();
+                                        let kind = MenuKind::Playlist(id.clone());
+                                        s_menu.update(cx, |s, cx| s.open_menu(kind, pos, cx));
+                                    }),
+                            )
+                        }),
                 ),
         )
 }

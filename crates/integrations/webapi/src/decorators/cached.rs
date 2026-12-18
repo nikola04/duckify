@@ -341,6 +341,13 @@ impl<T: PlaylistWriter> PlaylistWriter for Cached<T> {
         self.invalidate_playlist(id);
         r
     }
+
+    async fn unfollow(&self, id: &PlaylistId) -> Result<(), CatalogError> {
+        let r = self.inner.unfollow(id).await;
+        self.invalidate_playlist(id);
+        self.invalidate(|k| matches!(k, Key::MyPlaylists(_)));
+        r
+    }
 }
 
 /// Devices change all the time: never cached.

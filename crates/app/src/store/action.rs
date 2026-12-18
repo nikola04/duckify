@@ -26,6 +26,8 @@ pub enum Action {
     },
     /// A playlist the user just created (shown at the top of the library).
     PlaylistCreated(Playlist),
+    /// A playlist taken out of the library (gone from the sidebar and Home).
+    PlaylistDeleted(duckify_domain::PlaylistId),
     ListOpened {
         source: ListSource,
         title: Option<String>,

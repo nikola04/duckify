@@ -67,6 +67,11 @@ pub fn reduce(state: &mut AppState, action: Action) {
             Loadable::Loaded(list) => list.insert(0, p),
             other => *other = Loadable::Loaded(vec![p]),
         },
+        Action::PlaylistDeleted(id) => {
+            if let Loadable::Loaded(list) = &mut state.library.playlists {
+                list.retain(|p| p.id != id);
+            }
+        }
         Action::ListOpened {
             source,
             title,

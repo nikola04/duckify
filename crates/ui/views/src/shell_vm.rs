@@ -59,6 +59,8 @@ pub enum MenuKind {
     /// "+" in the library: new playlist or folder.
     Create,
     Playlist(PlaylistId),
+    /// "Delete playlist?" asked in place of the playlist menu.
+    DeletePlaylist(PlaylistId),
     Folder(u64),
     Track {
         track: Box<Track>,
@@ -589,6 +591,27 @@ impl ShellVm {
     ) {
         self.menu = None;
         self.app.add_to_playlist(playlist, vec![track]);
+        cx.notify();
+    }
+
+    /// Turns the open playlist menu into the "Delete playlist?" question.
+    pub fn ask_delete_playlist(&mut self, id: PlaylistId, cx: &mut Context<Self>) {
+        if let Some(m) = self.menu.as_mut() {
+            m.kind = MenuKind::DeletePlaylist(id);
+            cx.notify();
+        }
+    }
+
+    /// Takes the playlist out of the library; leaves its page if it is open.
+    pub fn delete_playlist(&mut self, id: PlaylistId, cx: &mut Context<Self>) {
+        self.menu = None;
+        if self.layout.folder_of(&id).is_some() {
+            self.edit_layout(|l| l.move_playlist(&id, None), cx);
+        }
+        if *self.route() == Route::Playlist(id.clone()) {
+            self.navigate(Route::Home, cx);
+        }
+        self.app.delete_playlist(id);
         cx.notify();
     }
 
