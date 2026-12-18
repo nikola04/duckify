@@ -416,7 +416,16 @@ impl Render for Shell {
                     },
                     None => home::Hero::Saved,
                 };
-                home::render(&sidebar_vm, &greeting, &hero, rename, &self.vm, &t).into_any_element()
+                home::render(
+                    &sidebar_vm,
+                    &greeting,
+                    &hero,
+                    rename,
+                    &self.vm,
+                    &t,
+                    window.viewport_size().width - m.sidebar_width,
+                )
+                .into_any_element()
             }
             Route::Library => {
                 home::render_library(&sidebar_vm, rename, &self.vm, &t).into_any_element()

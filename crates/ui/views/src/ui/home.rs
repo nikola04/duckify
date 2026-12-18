@@ -120,7 +120,7 @@ fn play_disc(id: impl Into<gpui::ElementId>, size: Pixels) -> Stateful<Div> {
         )
 }
 
-fn hero(h: &Hero, shell: &Entity<ShellVm>, t: &Theme) -> AnyElement {
+fn hero(h: &Hero, shell: &Entity<ShellVm>, t: &Theme, available_width: Pixels) -> AnyElement {
     let (c, m) = (t.colors, t.metrics.clone());
     let (label, title, subtitle, seed, cover, art): (String, String, String, String, _, bool) =
         match h {
@@ -203,8 +203,23 @@ fn hero(h: &Hero, shell: &Entity<ShellVm>, t: &Theme) -> AnyElement {
         }
     };
 
+    // Preserve enough room for the title and action buttons as the content
+    // column narrows. The image shrinks smoothly until it reaches a compact size.
+    let preferred_art_size = HERO - m.space_8;
+    let width_based_art_size = available_width - m.space_6 - m.space_6 - px(800.);
+    let art_size = if width_based_art_size < preferred_art_size {
+        if width_based_art_size < px(140.) {
+            px(140.)
+        } else {
+            width_based_art_size
+        }
+    } else {
+        preferred_art_size
+    };
+    let compact_art = art_size < preferred_art_size;
+
     let artwork: AnyElement = if art {
-        Cover::new(seed.clone(), HERO - m.space_8)
+        Cover::new(seed.clone(), art_size)
             .url(cover)
             .radius(m.radius_xl - px(6.))
             .into_any_element()
@@ -214,7 +229,7 @@ fn hero(h: &Hero, shell: &Entity<ShellVm>, t: &Theme) -> AnyElement {
             .flex_none()
             .items_center()
             .justify_center()
-            .size(HERO - m.space_8)
+            .size(art_size)
             .rounded(m.radius_xl - px(6.))
             .bg(linear_gradient(
                 135.,
@@ -233,6 +248,7 @@ fn hero(h: &Hero, shell: &Entity<ShellVm>, t: &Theme) -> AnyElement {
         .relative()
         .flex()
         .items_center()
+        .when(compact_art, |d| d.items_start())
         .gap(m.space_8)
         .h(HERO)
         .p(m.space_4)
@@ -292,7 +308,12 @@ fn hero(h: &Hero, shell: &Entity<ShellVm>, t: &Theme) -> AnyElement {
                 )
                 .child(buttons),
         )
-        .child(div().relative().child(artwork))
+        .child(
+            div()
+                .relative()
+                .when(compact_art, |d| d.mt(m.space_4))
+                .child(artwork),
+        )
         .into_any_element()
 }
 
@@ -618,6 +639,7 @@ pub fn render(
     rename: Option<(u64, &Entity<TextField>)>,
     shell: &Entity<ShellVm>,
     t: &Theme,
+    available_width: Pixels,
 ) -> impl IntoElement {
     let (c, m) = (t.colors, t.metrics.clone());
 
@@ -694,7 +716,7 @@ pub fn render(
                 .text_color(c.text)
                 .child(greeting.to_string()),
         )
-        .child(hero(hero_vm, shell, t))
+        .child(hero(hero_vm, shell, t, available_width))
         .when(ready && !vm.playlists.is_empty(), |d| {
             d.child(section(
                 section_title(duckify_i18n::t("home.for_you"), t),
