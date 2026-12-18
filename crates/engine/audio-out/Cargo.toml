@@ -16,3 +16,6 @@ tracing.workspace = true
 rtrb.workspace = true
 cpal.workspace = true
 rubato.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+coreaudio-rs = { version = "0.11", default-features = false, features = ["audio_unit", "core_audio"] }

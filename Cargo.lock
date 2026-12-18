@@ -1429,6 +1429,7 @@ dependencies = [
 name = "duckify-audio-out"
 version = "0.1.0"
 dependencies = [
+ "coreaudio-rs",
  "cpal",
  "duckify-domain",
  "rtrb",

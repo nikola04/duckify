@@ -143,7 +143,16 @@ impl Control {
                 }
                 Some(Msg::Device(ev)) => self.on_device(ev),
                 Some(Msg::Select(device)) => {
-                    if device != self.preferred {
+                    tracing::info!(
+                        target: "audio_devices",
+                        requested = ?device,
+                        current = ?self.current,
+                        preferred = ?self.preferred,
+                        "switching output"
+                    );
+                    // The configured choice can differ from the actual stream
+                    // after a failed open fell back to the system default.
+                    if device != self.preferred || device.as_ref() != self.current.as_ref() {
                         self.preferred = device;
                         let _ = self.reopen(true);
                     }
@@ -162,12 +171,19 @@ impl Control {
             DeviceEvent::DevicesChanged => {
                 self.broken
                     || match &self.preferred {
-                        // Izabrani uređaj se vratio (npr. ponovo uključen DAC).
-                        Some(p) if self.current.as_ref() != Some(p) => self
-                            .backend
-                            .devices()
-                            .map(|d| d.contains(p))
-                            .unwrap_or(false),
+                        Some(p) => self.backend.devices().map_or(false, |devices| {
+                            let available = devices.contains(p);
+                            if self.current.as_ref() == Some(p) {
+                                // Izabrani uređaj je nestao: zatvori njegov
+                                // stream i pređi na trenutni default dok se ne
+                                // vrati.
+                                !available
+                            } else {
+                                // Izabrani uređaj se vratio (npr. ponovo
+                                // uključen DAC).
+                                available
+                            }
+                        }),
                         _ => false,
                     }
             }
@@ -207,7 +223,12 @@ impl Control {
                 .backend
                 .open(Some(name), render.clone(), on_error.clone())
                 .or_else(|e| {
-                    tracing::warn!("device {name:?} unavailable ({e}); using default");
+                    tracing::warn!(
+                        target: "audio_devices",
+                        device = ?name,
+                        error = %e,
+                        "selected device unavailable; using current system default"
+                    );
                     self.backend.open(None, render, on_error)
                 }),
             None => self.backend.open(None, render, on_error),
@@ -231,7 +252,7 @@ impl Control {
                 self.broken = false;
                 self.failures = 0;
                 if announce {
-                    tracing::info!("output reopened on {name:?}");
+                    tracing::info!(target: "audio_devices", device = ?name, "output reopened");
                     let _ = self.events.send(SinkEvent::DeviceChanged { name });
                 }
                 Ok(())
