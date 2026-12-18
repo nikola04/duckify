@@ -275,13 +275,32 @@ pub fn render(
         .bg(c.bar)
         .border(px(0.5))
         .border_color(c.bar_border)
-        .shadow(vec![BoxShadow {
-            color: c.bar_shadow,
-            offset: point(px(0.), px(4.)),
-            blur_radius: px(16.),
-            spread_radius: px(0.),
-            inset: false,
-        }])
+        // GPUI nema zamućenje pozadine, pa „mutno staklo“ glumimo: mekani oreol
+        // boje trake oko nje utapa sadržaj koji prilazi traci, svetla unutrašnja
+        // ivica daje staklen izgled, a tamna senka je odvaja od sadržaja.
+        .shadow(vec![
+            BoxShadow {
+                color: c.bar.opacity(0.75),
+                offset: point(px(0.), px(0.)),
+                blur_radius: px(28.),
+                spread_radius: px(6.),
+                inset: false,
+            },
+            BoxShadow {
+                color: c.bar_shadow,
+                offset: point(px(0.), px(4.)),
+                blur_radius: px(16.),
+                spread_radius: px(0.),
+                inset: false,
+            },
+            BoxShadow {
+                color: c.bar_border.opacity(0.6),
+                offset: point(px(0.), px(1.)),
+                blur_radius: px(0.),
+                spread_radius: px(0.),
+                inset: true,
+            },
+        ])
         // Klikovi kroz traku ne idu na sadržaj ispod nje.
         .occlude()
         .child(left)
