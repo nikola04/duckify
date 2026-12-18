@@ -217,8 +217,6 @@ impl Shell {
             .gap(m.space_2)
             .h(m.titlebar_height)
             .px(m.space_4)
-            .border_b_1()
-            .border_color(c.separator)
             .window_control_area(WindowControlArea::Drag)
             .child(
                 IconButton::new("nav-back", IconName::Back)
@@ -389,6 +387,9 @@ impl Render for Shell {
                 };
                 home::render(&sidebar_vm, &greeting, &hero, rename, &self.vm, &t).into_any_element()
             }
+            Route::Library => {
+                home::render_library(&sidebar_vm, rename, &self.vm, &t).into_any_element()
+            }
             Route::Search => {
                 search::render(&SearchVm::from_state(state, liked), &self.vm, &t).into_any_element()
             }
@@ -531,6 +532,8 @@ impl Render for Shell {
                 .min_w(Pixels::ZERO)
                 .h_full()
                 .overflow_y_scroll()
+                // A sideways swipe on a card row must not move the page.
+                .restrict_scroll_to_axis()
                 .child(div().pb(m.bar_clearance()).child(content))
                 .into_any_element(),
         };

@@ -2,6 +2,7 @@
 # Placeholders: {name}. Plurals: .one / .other (other languages may add .few).
 
 [nav]
+library = "Library"
 home = "Home"
 saved = "Liked Songs"
 search = "Search"
@@ -37,6 +38,7 @@ one = "{n} song"
 other = "{n} songs"
 
 [home]
+show_all = "Show all"
 greeting = "Hi, {name}"
 welcome = "Welcome"
 your_playlists = "Your playlists"

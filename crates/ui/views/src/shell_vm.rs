@@ -427,7 +427,7 @@ impl ShellVm {
             Route::Saved => self.app.open_saved_tracks(),
             Route::Playlist(id) => self.app.open_playlist(id.clone()),
             Route::Album(id) => self.app.open_album(id.clone()),
-            Route::Home => {
+            Route::Home | Route::Library => {
                 if self.state.library.playlists.loaded().is_none() {
                     self.app.load_playlists();
                 }
@@ -750,6 +750,13 @@ impl ShellVm {
     pub fn search(&mut self, query: String, cx: &mut Context<Self>) {
         if !query.trim().is_empty() && self.route() != &Route::Search {
             self.navigate(Route::Search, cx);
+        } else if query.is_empty() && self.route() == &Route::Search {
+            // Search cleared: back to the page the user came from.
+            if self.history.can_back() {
+                self.back(cx);
+            } else {
+                self.navigate(Route::Home, cx);
+            }
         }
         self.app.search(query);
     }

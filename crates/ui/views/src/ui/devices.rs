@@ -219,19 +219,16 @@ pub fn render(menu: &DevicesMenu, shell: &Entity<ShellVm>, t: &Theme) -> impl In
         },
     };
 
-    div()
+    let panel = div()
         .id("devices-panel")
         .flex()
         .flex_col()
-        .flex_none()
-        .w(m.queue_width)
-        .h_full()
+        .flex_1()
+        .min_h(Pixels::ZERO)
         .gap(m.space_4)
-        .px(m.space_6)
-        .pt(m.space_6)
-        .pb(m.bar_clearance())
-        .border_l_1()
-        .border_color(c.separator)
+        .p(m.space_6)
+        .rounded(m.radius_xl)
+        .bg(c.card)
         .overflow_y_scroll()
         .child(
             div()
@@ -292,5 +289,15 @@ pub fn render(menu: &DevicesMenu, shell: &Entity<ShellVm>, t: &Theme) -> impl In
                     },
                 )),
         )
-        .child(div().flex().flex_col().gap(m.space_1).children(body))
+        .child(div().flex().flex_col().gap(m.space_1).children(body));
+    div()
+        .flex()
+        .flex_col()
+        .flex_none()
+        .w(m.queue_width)
+        .h_full()
+        .pr(m.space_4)
+        .pt(m.space_3)
+        .pb(m.bar_clearance())
+        .child(panel)
 }

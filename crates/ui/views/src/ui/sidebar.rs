@@ -16,6 +16,7 @@ fn icon(s: NavSection, selected: bool) -> IconName {
         NavSection::Home => IconName::Home,
         NavSection::Saved if selected => IconName::HeartFilled,
         NavSection::Saved => IconName::Heart,
+        NavSection::Library => IconName::Library,
         NavSection::Search => IconName::Search,
         NavSection::Settings => IconName::Settings,
     }

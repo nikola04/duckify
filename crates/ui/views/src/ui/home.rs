@@ -241,11 +241,17 @@ fn hero(h: &Hero, shell: &Entity<ShellVm>, t: &Theme) -> AnyElement {
         .overflow_hidden()
         .bg(c.card)
         // Soft colour wash taken from the artwork's seed.
-        .child(div().absolute().inset_0().bg(linear_gradient(
-            110.,
-            linear_color_stop(Hsla { a: 0.30, ..from }, 0.),
-            linear_color_stop(Hsla { a: 0.10, ..to }, 1.),
-        )))
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .rounded(m.radius_xl)
+                .bg(linear_gradient(
+                    110.,
+                    linear_color_stop(Hsla { a: 0.30, ..from }, 0.),
+                    linear_color_stop(Hsla { a: 0.10, ..to }, 1.),
+                )),
+        )
         .child(
             div()
                 .relative()
@@ -317,6 +323,7 @@ fn feature_card(p: &PlaylistEntry, shell: &Entity<ShellVm>, t: &Theme) -> AnyEle
                 .left_0()
                 .right_0()
                 .h(FEATURE * 0.45)
+                .rounded_t(radius)
                 .bg(linear_gradient(
                     180.,
                     linear_color_stop(black(0.55), 0.),
@@ -330,6 +337,7 @@ fn feature_card(p: &PlaylistEntry, shell: &Entity<ShellVm>, t: &Theme) -> AnyEle
                 .left_0()
                 .right_0()
                 .h(FEATURE * 0.45)
+                .rounded_b(radius)
                 .bg(linear_gradient(
                     180.,
                     linear_color_stop(black(0.), 0.),
@@ -510,6 +518,7 @@ fn folder_tiles(
     open: bool,
     children: &[PlaylistEntry],
     rename: Option<&Entity<TextField>>,
+    wrap: bool,
     shell: &Entity<ShellVm>,
     t: &Theme,
 ) -> AnyElement {
@@ -581,6 +590,8 @@ fn folder_tiles(
         .flex()
         .flex_none()
         .items_start()
+        // In the full library grid an open folder takes a whole row and wraps.
+        .when(wrap, |d| d.w_full().flex_wrap())
         .rounded(m.radius_xl - px(4.))
         .bg(c.hover)
         .child(card)
@@ -631,6 +642,8 @@ pub fn render(
         .gap(m.space_4)
         .px(m.space_6)
         .overflow_x_scroll()
+        // A vertical swipe must not move the row sideways.
+        .restrict_scroll_to_axis()
         .children(
             vm.playlists
                 .iter()
@@ -646,48 +659,28 @@ pub fn render(
         .gap(m.space_2)
         .px(m.space_4)
         .overflow_x_scroll()
-        .children(vm.library.iter().map(|e| match e {
-            LibraryEntry::Saved { selected } => saved_tile(*selected, shell, t),
-            LibraryEntry::Folder {
-                id,
-                name,
-                open,
-                children,
-            } => folder_tiles(
-                *id,
-                name,
-                *open,
-                children,
-                rename.filter(|(r, _)| r == id).map(|(_, f)| f),
-                shell,
-                t,
-            ),
-            LibraryEntry::Playlist(p) => playlist_tile(p, shell, t),
-        }))
+        // A vertical swipe must not move the row sideways.
+        .restrict_scroll_to_axis()
+        .children(library_items(vm, rename, false, shell, t))
         // Dropped anywhere outside a folder: back to the top level.
         .on_drop(move |d: &DraggedPlaylist, _, cx| {
             root_drop.update(cx, |s, cx| s.move_playlist(d.id.clone(), None, cx))
         });
 
-    let create = shell.clone();
-    let library_title = section_title(duckify_i18n::t("home.library"), t)
-        .child(
-            div()
-                .text_size(m.text_title)
-                .text_color(c.text_muted)
-                .child(format!("({})", vm.playlists.len() + 1)),
-        )
-        .child(div().flex_1())
-        .child(
-            IconButton::new("library-create", IconName::Plus)
-                .size(m.icon_button + px(4.))
-                .icon_size(m.icon_md)
-                .color(c.text)
-                .on_click(move |w, cx| {
-                    let pos = w.mouse_position();
-                    create.update(cx, |s, cx| s.open_menu(MenuKind::Create, pos, cx));
-                }),
-        );
+    let all = shell.clone();
+    let library_title = library_header(vm, "library-create", shell, t).child(
+        div()
+            .id("library-show-all")
+            .px(m.space_3)
+            .py(m.space_2)
+            .rounded(m.radius_lg)
+            .cursor_pointer()
+            .text_size(m.text_small)
+            .text_color(c.text_muted)
+            .hover(|s| s.opacity(0.8))
+            .child(duckify_i18n::t("home.show_all"))
+            .on_click(move |_, _, cx| all.update(cx, |s, cx| s.navigate(Route::Library, cx))),
+    );
 
     div()
         .flex()
@@ -712,4 +705,107 @@ pub fn render(
             ))
         })
         .child(section(library_title, status(div()).child(strip), t))
+}
+
+/// Liked Songs, folders and top-level playlists as cards.
+fn library_items(
+    vm: &SidebarVm,
+    rename: Option<(u64, &Entity<TextField>)>,
+    wrap: bool,
+    shell: &Entity<ShellVm>,
+    t: &Theme,
+) -> Vec<AnyElement> {
+    vm.library
+        .iter()
+        .map(|e| match e {
+            LibraryEntry::Saved { selected } => saved_tile(*selected, shell, t),
+            LibraryEntry::Folder {
+                id,
+                name,
+                open,
+                children,
+            } => folder_tiles(
+                *id,
+                name,
+                *open,
+                children,
+                rename.filter(|(r, _)| r == id).map(|(_, f)| f),
+                wrap,
+                shell,
+                t,
+            ),
+            LibraryEntry::Playlist(p) => playlist_tile(p, shell, t),
+        })
+        .collect()
+}
+
+/// "Library (n)" with the create button.
+fn library_header(
+    vm: &SidebarVm,
+    create_id: &'static str,
+    shell: &Entity<ShellVm>,
+    t: &Theme,
+) -> Div {
+    let (c, m) = (t.colors, t.metrics.clone());
+    let create = shell.clone();
+    section_title(duckify_i18n::t("home.library"), t)
+        .child(
+            div()
+                .text_size(m.text_title)
+                .text_color(c.text_muted)
+                .child(format!("({})", vm.playlists.len() + 1)),
+        )
+        .child(div().flex_1())
+        .child(
+            IconButton::new(create_id, IconName::Plus)
+                .size(m.icon_button + px(4.))
+                .icon_size(m.icon_md)
+                .color(c.text)
+                .on_click(move |w, cx| {
+                    let pos = w.mouse_position();
+                    create.update(cx, |s, cx| s.open_menu(MenuKind::Create, pos, cx));
+                }),
+        )
+}
+
+/// The full library page: everything as a wrapping grid of cards.
+pub fn render_library(
+    vm: &SidebarVm,
+    rename: Option<(u64, &Entity<TextField>)>,
+    shell: &Entity<ShellVm>,
+    t: &Theme,
+) -> impl IntoElement {
+    let m = t.metrics.clone();
+    let root_drop = shell.clone();
+    let grid = div()
+        .flex()
+        .flex_wrap()
+        .items_start()
+        .gap(m.space_2)
+        .px(m.space_4)
+        .children(library_items(vm, rename, true, shell, t))
+        .on_drop(move |d: &DraggedPlaylist, _, cx| {
+            root_drop.update(cx, |s, cx| s.move_playlist(d.id.clone(), None, cx))
+        });
+    let body = if vm.loading {
+        div().child(message(t, duckify_i18n::t("common.loading")))
+    } else if let Some(e) = &vm.error {
+        div().child(message(
+            t,
+            duckify_i18n::tf("common.error", &[("error", e)]),
+        ))
+    } else {
+        div()
+    }
+    .child(grid);
+    div()
+        .flex()
+        .flex_col()
+        .px(m.space_6)
+        .pt(m.space_3)
+        .child(section(
+            library_header(vm, "library-page-create", shell, t),
+            body,
+            t,
+        ))
 }

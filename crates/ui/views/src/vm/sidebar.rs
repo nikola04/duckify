@@ -8,6 +8,7 @@ use duckify_domain::PlaylistId;
 pub enum NavSection {
     Home,
     Saved,
+    Library,
     Search,
     Settings,
 }
@@ -17,6 +18,7 @@ impl NavSection {
         match self {
             Self::Home => Route::Home,
             Self::Saved => Route::Saved,
+            Self::Library => Route::Library,
             Self::Search => Route::Search,
             Self::Settings => Route::Settings,
         }
@@ -26,6 +28,7 @@ impl NavSection {
         duckify_i18n::t(match self {
             Self::Home => "nav.home",
             Self::Saved => "nav.saved",
+            Self::Library => "nav.library",
             Self::Search => "nav.search",
             Self::Settings => "nav.settings",
         })
@@ -87,7 +90,7 @@ impl SidebarVm {
         settings_in_nav: bool,
         layout: &LibraryLayout,
     ) -> Self {
-        let mut sections = vec![NavSection::Home, NavSection::Search, NavSection::Saved];
+        let mut sections = vec![NavSection::Home, NavSection::Saved, NavSection::Library];
         if settings_in_nav {
             sections.push(NavSection::Settings);
         }

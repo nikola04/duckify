@@ -2,6 +2,7 @@
 # Množina: .one (1, 21…) / .few (2–4, 22–24…) / .other.
 
 [nav]
+library = "Biblioteka"
 home = "Početna"
 saved = "Omiljene pesme"
 search = "Pretraga"
@@ -38,6 +39,7 @@ few = "{n} pesme"
 other = "{n} pesama"
 
 [home]
+show_all = "Prikaži sve"
 greeting = "Zdravo, {name}"
 welcome = "Dobro došao"
 your_playlists = "Tvoje plejliste"
