@@ -4,9 +4,9 @@
 use crate::shell_vm::ShellVm;
 use crate::vm::NowPlayingVm;
 use duckify_app::{AppHandle, RepeatMode};
-use duckify_components::{Cover, Icon, IconButton, IconName, ThinSlider};
-use duckify_theme::Theme;
-use gpui::{div, point, prelude::*, px, BoxShadow, Div, Entity, FontWeight, Pixels};
+use duckify_components::{Cover, Icon, IconButton, IconName, ThinSlider, SPOTIFY_ICON_PATH};
+use duckify_theme::{Appearance, Theme};
+use gpui::{div, point, prelude::*, px, svg, BoxShadow, Div, Entity, FontWeight, Hsla, Pixels};
 
 /// Oznaka kvaliteta (npr. „Ogg Vorbis · 320 kbps“).
 fn quality_badge(q: String, t: &Theme) -> Div {
@@ -53,6 +53,54 @@ fn quality_icon(q: String, t: &Theme) -> Div {
                     spread_radius: px(0.),
                     inset: false,
                 }])),
+        )
+}
+
+/// Spotify guidelines: the icon is at least 21 px, with clear space of half its height.
+const SPOTIFY_ICON_SIZE: f32 = 21.;
+
+/// Content attribution: the official Spotify icon, monochrome (white on dark,
+/// black on light), with a "Spotify" tooltip on hover.
+fn spotify_mark(t: &Theme) -> Div {
+    let (c, m) = (t.colors, t.metrics.clone());
+    let group = "bar-spotify";
+    let color = match t.appearance {
+        Appearance::Dark => Hsla::white(),
+        Appearance::Light => Hsla::black(),
+    };
+    div()
+        .group(group)
+        .relative()
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .px(px(SPOTIFY_ICON_SIZE / 2.))
+        .child(
+            svg()
+                .path(SPOTIFY_ICON_PATH)
+                .size(px(SPOTIFY_ICON_SIZE))
+                .flex_none()
+                .text_color(color),
+        )
+        .child(
+            div()
+                .absolute()
+                .bottom(px(SPOTIFY_ICON_SIZE) + m.space_3)
+                .right_0()
+                .invisible()
+                .group_hover(group, |s| s.visible())
+                .child(
+                    quality_badge("Spotify".into(), t)
+                        .bg(c.bar)
+                        .shadow(vec![BoxShadow {
+                            color: c.bar_shadow,
+                            offset: point(px(0.), px(2.)),
+                            blur_radius: px(8.),
+                            spread_radius: px(0.),
+                            inset: false,
+                        }]),
+                ),
         )
 }
 
@@ -234,6 +282,7 @@ pub fn render(
                     .on_click(move |_, cx| s3.update(cx, |s, cx| s.toggle_queue(cx))),
             )
         })
+        .when(vm.track.is_some(), |d| d.child(spotify_mark(t)))
         .when_some(vm.quality.clone(), |d, q| {
             if show_quality {
                 d.child(quality_badge(q, t).mr(m.space_3))

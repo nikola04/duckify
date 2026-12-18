@@ -69,12 +69,21 @@ impl IconName {
     }
 }
 
+/// Official Spotify icon, served unchanged (see `assets/brand/README.md`).
+/// Used only as content attribution; GPUI draws it as a mask, so the colour
+/// comes from `text_color` (pure white or black, as the guidelines allow).
+pub const SPOTIFY_ICON_PATH: &str = "brand/spotify-icon.svg";
+const SPOTIFY_ICON_SVG: &[u8] = include_bytes!("../assets/brand/spotify-icon.svg");
+
 /// Izvor sredstava za `Application::with_assets`: služi ugrađene ikone.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct IconAssets;
 
 impl AssetSource for IconAssets {
     fn load(&self, path: &str) -> anyhow::Result<Option<Cow<'static, [u8]>>> {
+        if path == SPOTIFY_ICON_PATH {
+            return Ok(Some(Cow::Borrowed(SPOTIFY_ICON_SVG)));
+        }
         Ok(IconName::from_path(path).map(|i| Cow::Owned(i.svg_source().into_bytes())))
     }
 

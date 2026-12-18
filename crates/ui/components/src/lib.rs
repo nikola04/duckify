@@ -20,7 +20,7 @@ pub use button::{IconButton, PillButton, PillStyle};
 pub use caption::WindowCaption;
 pub use cover::{Cover, Covers};
 pub use format::{format_duration, format_total};
-pub use icon::{Icon, IconAssets, IconName};
+pub use icon::{Icon, IconAssets, IconName, SPOTIFY_ICON_PATH};
 pub use nav::{NavItem, NavLeading};
 pub use slider::ThinSlider;
 pub use text_field::{TextField, TextFieldEvent, TEXT_FIELD_CONTEXT};
