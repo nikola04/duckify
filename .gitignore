@@ -1,3 +1,4 @@
 /target
 .duckify-sync*
 .sync-*
+*.log
