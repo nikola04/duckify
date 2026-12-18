@@ -224,5 +224,5 @@ pub fn render(
         }
     })
     .size_full()
-    .pb(m.space_6)
+    .pb(m.bar_clearance())
 }

@@ -63,7 +63,7 @@ pub fn render(vm: &QueueVm, shell: &Entity<ShellVm>, t: &Theme, cx: &App) -> imp
         .gap(m.space_4)
         .px(m.space_6)
         .pt(m.space_6)
-        .pb(m.space_6)
+        .pb(m.bar_clearance())
         .border_l_1()
         .border_color(c.separator)
         .overflow_y_scroll()

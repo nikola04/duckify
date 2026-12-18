@@ -363,7 +363,7 @@ impl Render for Shell {
                 .min_w(Pixels::ZERO)
                 .h_full()
                 .overflow_y_scroll()
-                .child(div().pb(m.space_6).child(content))
+                .child(div().pb(m.bar_clearance()).child(content))
                 .into_any_element(),
         };
 

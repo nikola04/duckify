@@ -1,4 +1,4 @@
-//! Donja traka (jedan red, neprozirna). Kontrole su u sredini, levo i desno
+//! Donja traka (jedan red, providna, lebdi iznad sadržaja). Kontrole su u sredini, levo i desno
 //! su jednako široki, a napredak ima ograničenu širinu.
 
 use crate::shell_vm::ShellVm;
@@ -257,14 +257,14 @@ pub fn render(
                 .on_change(move |v, _, _| a.set_volume(v)),
         );
 
-    // U toku rasporeda (ne lebdi): sadržaj se završava iznad trake i ništa ne
-    // prolazi ispod nje.
+    // Lebdi iznad sadržaja i providna je; liste imaju donji razmak
+    // (`bar_clearance`), pa poslednji red može da se odskroluje iznad nje.
     div()
         .id("player-bar")
-        .flex_none()
-        .mx(m.bar_margin_x)
-        .mt(m.space_2)
-        .mb(m.bar_margin_bottom)
+        .absolute()
+        .left(m.bar_margin_x)
+        .right(m.bar_margin_x)
+        .bottom(m.bar_margin_bottom)
         .h(m.bar_height)
         .flex()
         .items_center()
