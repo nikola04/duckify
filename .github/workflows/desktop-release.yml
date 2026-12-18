@@ -11,7 +11,7 @@ permissions:
 jobs:
   checks:
     name: Shared checks
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
 
     steps:
       - name: Check out tag
@@ -19,6 +19,24 @@ jobs:
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
+
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes \
+            libasound2-dev \
+            libfontconfig1-dev \
+            libudev-dev \
+            libwayland-dev \
+            libx11-dev \
+            libx11-xcb-dev \
+            libxcb-render0-dev \
+            libxcb-shape0-dev \
+            libxcb-xfixes0-dev \
+            libxcb-xkb-dev \
+            libxkbcommon-dev \
+            libxkbcommon-x11-dev \
+            pkg-config
 
       - name: Check formatting
         run: cargo fmt --all -- --check
