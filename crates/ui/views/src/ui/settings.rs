@@ -3,10 +3,13 @@
 use super::section_label;
 use crate::shell_vm::ShellVm;
 use crate::vm::SettingsVm;
-use duckify_components::{PillButton, PillStyle};
+use duckify_components::{Icon, IconName, PillButton, PillStyle};
 use duckify_i18n::{t as t_, Lang};
 use duckify_theme::{Appearance, Theme};
-use gpui::{div, prelude::*, Div, Entity, FontWeight, SharedString};
+use gpui::{
+    anchored, deferred, div, point, prelude::*, px, BoxShadow, Div, Entity, FontWeight,
+    SharedString,
+};
 
 fn row(t: &Theme, label: &str, value: impl IntoElement) -> Div {
     let (c, m) = (t.colors, t.metrics.clone());
@@ -24,7 +27,12 @@ fn row(t: &Theme, label: &str, value: impl IntoElement) -> Div {
         .child(value)
 }
 
-pub fn render(vm: &SettingsVm, shell: &Entity<ShellVm>, t: &Theme) -> impl IntoElement {
+pub fn render(
+    vm: &SettingsVm,
+    shell: &Entity<ShellVm>,
+    t: &Theme,
+    lang_menu_open: bool,
+) -> impl IntoElement {
     let (c, m) = (t.colors, t.metrics.clone());
     let muted = |s: String| div().text_color(c.text_muted).child(s);
 
@@ -56,15 +64,64 @@ pub fn render(vm: &SettingsVm, shell: &Entity<ShellVm>, t: &Theme) -> impl IntoE
             .on_click(move |_, cx| shell.update(cx, |s, cx| s.set_appearance(ap, cx)))
     };
 
-    let lang_btn = |lang: Lang| {
-        let shell = shell.clone();
-        PillButton::new(lang.code(), lang.native_name())
-            .style(if duckify_i18n::lang() == lang {
-                PillStyle::Primary
-            } else {
-                PillStyle::Secondary
-            })
-            .on_click(move |_, cx| shell.update(cx, |s, cx| s.set_language(lang, cx)))
+    let lang_select = {
+        let open = lang_menu_open;
+        let current = duckify_i18n::lang();
+        let toggle = shell.clone();
+        let trigger = div()
+            .id("lang-select")
+            .flex()
+            .items_center()
+            .gap(m.space_2)
+            .min_w(px(160.))
+            .justify_between()
+            .px(m.space_3)
+            .py(m.space_1 + px(2.))
+            .rounded(m.radius_sm)
+            .border_1()
+            .border_color(c.separator)
+            .bg(c.hover)
+            .cursor_pointer()
+            .text_color(c.text)
+            .child(current.native_name())
+            .child(Icon::new(IconName::ChevronDown).size(m.icon_sm))
+            .on_click(move |_, _, cx| toggle.update(cx, |s, cx| s.set_lang_menu(!open, cx)));
+        let close = shell.clone();
+        let menu = div()
+            .id("lang-menu")
+            .mt(m.space_1)
+            .min_w(px(160.))
+            .p(m.space_1)
+            .rounded(m.radius_sm)
+            .border_1()
+            .border_color(c.separator)
+            .bg(c.panel)
+            .shadow(vec![BoxShadow {
+                color: c.bar_shadow,
+                offset: point(px(0.), px(4.)),
+                blur_radius: px(12.),
+                spread_radius: px(0.),
+                inset: false,
+            }])
+            .occlude()
+            .on_mouse_down_out(move |_, _, cx| close.update(cx, |s, cx| s.set_lang_menu(false, cx)))
+            .children(Lang::ALL.iter().map(|&lang| {
+                let pick = shell.clone();
+                div()
+                    .id(lang.code())
+                    .px(m.space_3)
+                    .py(m.space_1 + px(2.))
+                    .rounded(m.radius_sm)
+                    .cursor_pointer()
+                    .text_color(c.text)
+                    .when(lang == current, |d| d.font_weight(FontWeight::SEMIBOLD))
+                    .hover(|s| s.bg(c.hover))
+                    .child(lang.native_name())
+                    .on_click(move |_, _, cx| pick.update(cx, |s, cx| s.set_language(lang, cx)))
+            }));
+        div().flex().flex_col().child(trigger).when(open, |d| {
+            d.child(deferred(anchored().child(menu)).with_priority(1))
+        })
     };
 
     let p = t.platform.shortcut_prefix();
@@ -117,14 +174,7 @@ pub fn render(vm: &SettingsVm, shell: &Entity<ShellVm>, t: &Theme) -> impl IntoE
                 .child(theme_btn(Appearance::Dark, "settings.dark"))
                 .child(theme_btn(Appearance::Light, "settings.light")),
         ))
-        .child(row(
-            t,
-            &t_("settings.language"),
-            div()
-                .flex()
-                .gap(m.space_3)
-                .children(Lang::ALL.iter().map(|&l| lang_btn(l))),
-        ))
+        .child(row(t, &t_("settings.language"), lang_select))
         .child(section_label(t, t_("settings.sound")).mt(m.space_4))
         .child(row(
             t,

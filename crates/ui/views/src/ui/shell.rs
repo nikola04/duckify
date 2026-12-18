@@ -233,15 +233,15 @@ impl Shell {
             .child(div().flex_1())
             .child(
                 IconButton::new("toggle-queue", IconName::Queue)
-                    .size(m.icon_button + gpui::px(6.))
-                    .icon_size(m.icon_md + gpui::px(2.))
+                    .size(m.icon_button)
+                    .icon_size(m.icon_md)
                     .pressed(queue_open)
                     .on_click(move |_, cx| v3.update(cx, |s, cx| s.toggle_queue(cx))),
             )
             .child(
                 IconButton::new("open-settings", IconName::Settings)
-                    .size(m.icon_button + gpui::px(6.))
-                    .icon_size(m.icon_md + gpui::px(2.))
+                    .size(m.icon_button)
+                    .icon_size(m.icon_md)
                     .on_click(move |_, cx| v4.update(cx, |s, cx| s.navigate(Route::Settings, cx))),
             )
     }
@@ -330,8 +330,14 @@ impl Render for Shell {
                 search::render(&SearchVm::from_state(state, liked), &self.vm, &t).into_any_element()
             }
             Route::Settings => {
-                settings::render(&SettingsVm::from_state(state, t.appearance), &self.vm, &t)
-                    .into_any_element()
+                let lang_open = self.vm.read(cx).lang_menu_open();
+                settings::render(
+                    &SettingsVm::from_state(state, t.appearance),
+                    &self.vm,
+                    &t,
+                    lang_open,
+                )
+                .into_any_element()
             }
             Route::Saved | Route::Playlist(_) | Route::Album(_) => div().into_any_element(),
         };

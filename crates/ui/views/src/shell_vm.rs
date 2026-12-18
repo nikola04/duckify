@@ -17,6 +17,8 @@ pub struct ShellVm {
     state: AppState,
     history: History,
     queue_open: bool,
+    /// Language dropdown in Settings is open.
+    lang_menu_open: bool,
     /// Jačina pre utišavanja (za vraćanje klikom na ikonu).
     volume_before_mute: Option<f32>,
     _bridge: Task<()>,
@@ -47,6 +49,7 @@ impl ShellVm {
             state,
             history: History::default(),
             queue_open: true,
+            lang_menu_open: false,
             volume_before_mute: None,
             _bridge: bridge,
         }
@@ -155,7 +158,19 @@ impl ShellVm {
     }
 
     /// Menja jezik UI-ja odmah i pamti izbor (ako je sastavljač dao gde).
+    pub fn lang_menu_open(&self) -> bool {
+        self.lang_menu_open
+    }
+
+    pub fn set_lang_menu(&mut self, open: bool, cx: &mut Context<Self>) {
+        if self.lang_menu_open != open {
+            self.lang_menu_open = open;
+            cx.notify();
+        }
+    }
+
     pub fn set_language(&mut self, lang: duckify_i18n::Lang, cx: &mut Context<Self>) {
+        self.lang_menu_open = false;
         duckify_i18n::set_lang(lang);
         if let Some(hooks) = cx.try_global::<crate::Hooks>() {
             if let Some(save) = &hooks.save_language {
