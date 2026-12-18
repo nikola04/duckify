@@ -301,3 +301,27 @@ fn drop_zatvara_stream() {
     drop(out);
     assert!(dev.active().is_none());
 }
+
+/// Regresija: plejer piše samo kad `free_space` kaže da ima mesta. Sa resamplerom
+/// (44,1 → 48 kHz) međubafer nije smeo da drži `free_space` na nuli zauvek.
+#[test]
+fn resampler_ne_zaglavljuje_pisca_koji_pita_free_space() {
+    let (mut out, dev, _) = open(&[("A", AudioFormat::new(48_000, 2))]);
+    let chunk = vec![0.25f32; 2048];
+    let mut written = 0usize;
+    let mut played = 0usize;
+    for _ in 0..400 {
+        let mut guard = 0;
+        while out.free_space() >= chunk.len() && guard < 64 {
+            written += out.write(&chunk);
+            guard += 1;
+        }
+        played += dev.pump(512).len();
+    }
+    // 400 × 512 frejmova na 48 kHz ≈ 4,3 s; pisac mora da prati potrošnju.
+    let expected_in = 400 * 512 * 2 * 44_100 / 48_000;
+    assert!(
+        written > expected_in / 2,
+        "upisano {written} uzoraka, očekivano ~{expected_in} (pušteno {played})"
+    );
+}

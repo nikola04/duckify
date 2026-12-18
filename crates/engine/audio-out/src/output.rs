@@ -256,7 +256,11 @@ impl AudioSink for AudioOutput {
     }
 
     fn free_space(&self) -> usize {
-        let w = self.shared.writer();
+        // Plejer piše samo kad ovde vidi mesto, pa međubafer resamplera mora da se
+        // isprazni i ovde; inače bi `staged() > 0` zauvek vraćao 0 i zvuk bi stao.
+        let ch = self.shared.channels();
+        let mut w = self.shared.writer();
+        w.flush_staging(ch);
         if w.staged() > 0 {
             return 0;
         }
