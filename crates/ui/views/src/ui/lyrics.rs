@@ -6,10 +6,23 @@ use duckify_components::{Cover, IconButton, IconName};
 use duckify_lyrics::Lyrics;
 use duckify_theme::Theme;
 use gpui::{
-    div, linear_color_stop, linear_gradient, prelude::*, px, AnyElement, Entity, FontWeight,
-    Pixels, ScrollHandle, SharedString,
+    div, ease_in_out, ease_out_quint, linear_color_stop, linear_gradient, prelude::*, px,
+    Animation, AnimationExt, AnyElement, Entity, FontWeight, Hsla, Pixels, ScrollHandle,
+    SharedString,
 };
 use std::time::Duration;
+
+/// Mix of two colors: `t` = 0 is `a`, 1 is `b`.
+fn mix(a: Hsla, b: Hsla, t: f32) -> Hsla {
+    let t = t.clamp(0., 1.);
+    let l = |x: f32, y: f32| x + (y - x) * t;
+    Hsla {
+        h: l(a.h, b.h),
+        s: l(a.s, b.s),
+        l: l(a.l, b.l),
+        a: l(a.a, b.a),
+    }
+}
 
 /// What the view shows besides the lines.
 pub struct LyricsHeader {
@@ -19,11 +32,13 @@ pub struct LyricsHeader {
     pub cover_url: Option<String>,
 }
 
-fn message(text: String, t: &Theme) -> AnyElement {
+fn message(text: String, full: bool, t: &Theme) -> AnyElement {
     div()
+        .w_full()
         .py(t.metrics.space_8)
         .text_size(t.metrics.text_title)
         .text_color(t.colors.text_muted)
+        .when(full, |d| d.text_center())
         .child(text)
         .into_any_element()
 }
@@ -32,6 +47,8 @@ fn message(text: String, t: &Theme) -> AnyElement {
 pub fn render(
     header: Option<LyricsHeader>,
     state: Option<&LyricsState>,
+    // Changes when the song or what is shown changes: the lines fade in again.
+    body_key: String,
     position: Duration,
     full: bool,
     scroll: &ScrollHandle,
@@ -41,22 +58,27 @@ pub fn render(
     let (c, m) = (t.colors, t.metrics.clone());
     let big = if full { px(40.) } else { px(30.) };
     let lines: Vec<AnyElement> = match (header.as_ref(), state) {
-        (None, _) => vec![message(duckify_i18n::t("lyrics.nothing_playing"), t)],
+        (None, _) => vec![message(duckify_i18n::t("lyrics.nothing_playing"), full, t)],
         (_, None | Some(LyricsState::Loading)) => {
-            vec![message(duckify_i18n::t("lyrics.loading"), t)]
+            vec![message(duckify_i18n::t("lyrics.loading"), full, t)]
         }
-        (_, Some(LyricsState::Missing)) => vec![message(duckify_i18n::t("lyrics.missing"), t)],
+        (_, Some(LyricsState::Missing)) => {
+            vec![message(duckify_i18n::t("lyrics.missing"), full, t)]
+        }
         (_, Some(LyricsState::Failed(e))) => vec![message(
             duckify_i18n::tf("lyrics.failed", &[("error", e)]),
+            full,
             t,
         )],
         (_, Some(LyricsState::Ready(Lyrics::Instrumental))) => {
-            vec![message(duckify_i18n::t("lyrics.instrumental"), t)]
+            vec![message(duckify_i18n::t("lyrics.instrumental"), full, t)]
         }
         (_, Some(LyricsState::Ready(Lyrics::Plain(text)))) => text
             .lines()
             .map(|l| {
                 div()
+                    .w_full()
+                    .when(full, |d| d.text_center())
                     .min_h(big * 0.6)
                     .text_size(big * 0.8)
                     .font_weight(FontWeight::SEMIBOLD)
@@ -72,18 +94,22 @@ pub fn render(
                 .map(|(i, l)| {
                     let seek = shell.clone();
                     let at = l.at;
+                    let (past, future) = (c.text_muted.opacity(0.75), c.text_muted.opacity(0.45));
+                    let active = now == Some(i);
                     let color = match now {
                         Some(n) if i == n => c.text,
-                        Some(n) if i < n => c.text_muted.opacity(0.75),
-                        _ => c.text_muted.opacity(0.45),
+                        Some(n) if i < n => past,
+                        _ => future,
                     };
                     let text = if l.text.is_empty() {
                         "♪".to_string()
                     } else {
                         l.text.clone()
                     };
-                    div()
+                    let line = div()
                         .id(SharedString::from(format!("lyric-{i}")))
+                        .w_full()
+                        .when(full, |d| d.text_center())
                         .py(m.space_2)
                         .text_size(big)
                         .font_weight(FontWeight::BOLD)
@@ -91,8 +117,26 @@ pub fn render(
                         .cursor_pointer()
                         .hover(|s| s.text_color(c.text))
                         .child(text)
-                        .on_click(move |_, _, cx| seek.read(cx).app().seek(at))
+                        .on_click(move |_, _, cx| seek.read(cx).app().seek(at));
+                    // The sung line lights up, the one before it fades out; a new
+                    // id each time the line changes starts the animation again.
+                    let n = now.unwrap_or(usize::MAX);
+                    if active || now.is_some_and(|n| n > 0 && i == n - 1) {
+                        let (from, to) = if active {
+                            (future, c.text)
+                        } else {
+                            (c.text, past)
+                        };
+                        line.with_animation(
+                            SharedString::from(format!("lyric-glow-{i}-{n}")),
+                            Animation::new(Duration::from_millis(if active { 350 } else { 500 }))
+                                .with_easing(ease_in_out),
+                            move |d, v| d.text_color(mix(from, to, v)),
+                        )
                         .into_any_element()
+                    } else {
+                        line.into_any_element()
+                    }
                 })
                 .collect()
         }
@@ -152,7 +196,25 @@ pub fn render(
             )
         });
 
+    let body = div()
+        .id("lyrics-scroll")
+        .flex_1()
+        .min_h(Pixels::ZERO)
+        .overflow_y_scroll()
+        .track_scroll(scroll)
+        .px(m.space_8)
+        .pb(m.bar_clearance() + px(120.))
+        .when(full, |d| d.flex().flex_col().items_center().px(px(96.)))
+        .children(lines)
+        .with_animation(
+            SharedString::from(format!("lyrics-body-{body_key}")),
+            Animation::new(Duration::from_millis(420)).with_easing(ease_out_quint()),
+            |d, v| d.opacity(v),
+        );
+
+    // Opening the view, and switching to and from the full window, slide it in.
     div()
+        .relative()
         .flex()
         .flex_col()
         .flex_1()
@@ -164,16 +226,10 @@ pub fn render(
             linear_color_stop(c.panel, 0.9),
         ))
         .child(top)
-        .child(
-            div()
-                .id("lyrics-scroll")
-                .flex_1()
-                .min_h(Pixels::ZERO)
-                .overflow_y_scroll()
-                .track_scroll(scroll)
-                .px(m.space_8)
-                .pb(m.bar_clearance() + px(120.))
-                .when(full, |d| d.flex().flex_col().items_center().text_center())
-                .children(lines),
+        .child(body)
+        .with_animation(
+            SharedString::from(format!("lyrics-view-{full}")),
+            Animation::new(Duration::from_millis(380)).with_easing(ease_out_quint()),
+            |d, v| d.opacity(v).top(px(24. * (1. - v))),
         )
 }

@@ -124,7 +124,10 @@ pub struct Shell {
     _rename_sub: Option<Subscription>,
     /// Scroll of the lyrics view and the line it last scrolled to.
     lyrics_scroll: gpui::ScrollHandle,
-    lyrics_line: Option<(TrackId, usize)>,
+    /// Song, line and full-window state the lyrics last scrolled for.
+    lyrics_line: Option<(TrackId, usize, bool)>,
+    /// Smooth scroll to the sung line under way.
+    lyrics_glide: Option<LyricsGlide>,
     _subs: Vec<Subscription>,
 }
 
@@ -157,6 +160,7 @@ impl Shell {
             _rename_sub: None,
             lyrics_scroll: gpui::ScrollHandle::new(),
             lyrics_line: None,
+            lyrics_glide: None,
             _subs: subs,
         }
     }
@@ -427,19 +431,60 @@ impl Render for Shell {
             });
             let lyr = vm.current_lyrics();
             let pos = state.playback.position;
-            // Keep the sung line a few lines below the top.
+            // The sung line glides to a third of the way down (a bit lower in
+            // the full window); a new song or layout jumps there at once.
             if let (Some(id), Some(LyricsState::Ready(l))) = (state.playback.track.clone(), lyr) {
                 if let Some(ix) = l.line_at(pos) {
-                    if self.lyrics_line.as_ref() != Some(&(id.clone(), ix)) {
-                        self.lyrics_scroll
-                            .scroll_to_top_of_item(ix.saturating_sub(3));
-                        self.lyrics_line = Some((id, ix));
+                    let key = (id, ix, lyrics_full);
+                    if self.lyrics_line.as_ref() != Some(&key) {
+                        let same = self
+                            .lyrics_line
+                            .as_ref()
+                            .is_some_and(|(t, _, f)| *t == key.0 && *f == lyrics_full);
+                        self.lyrics_line = Some(key);
+                        self.lyrics_glide = None;
+                        match lyrics_target(&self.lyrics_scroll, ix, lyrics_full) {
+                            Some(to) if same && !cx.reduce_motion() => {
+                                self.lyrics_glide = Some(LyricsGlide {
+                                    from: self.lyrics_scroll.offset().y,
+                                    to,
+                                    start: std::time::Instant::now(),
+                                })
+                            }
+                            _ => self
+                                .lyrics_scroll
+                                .scroll_to_top_of_item(ix.saturating_sub(3)),
+                        }
                     }
                 }
             }
+            if let Some(g) = &self.lyrics_glide {
+                let t = (g.start.elapsed().as_secs_f32() / LYRICS_GLIDE_SECS).min(1.);
+                let e = 1. - (1. - t).powi(3);
+                let y = g.from + (g.to - g.from) * e;
+                let x = self.lyrics_scroll.offset().x;
+                self.lyrics_scroll.set_offset(gpui::point(x, y));
+                if t >= 1. {
+                    self.lyrics_glide = None;
+                }
+            }
+            let body_key = format!(
+                "{}-{}",
+                state
+                    .playback
+                    .track
+                    .as_ref()
+                    .map_or_else(String::new, |t| t.to_string()),
+                match lyr {
+                    None | Some(LyricsState::Loading) => "loading",
+                    Some(LyricsState::Ready(_)) => "ready",
+                    _ => "other",
+                }
+            );
             lyrics::render(
                 header,
                 lyr,
+                body_key,
                 pos,
                 lyrics_full,
                 &self.lyrics_scroll,
@@ -448,6 +493,9 @@ impl Render for Shell {
             )
             .into_any_element()
         });
+        if self.lyrics_glide.is_some() {
+            window.request_animation_frame();
+        }
         let is_list = matches!(route, Route::Saved | Route::Playlist(_) | Route::Album(_));
         let list = if is_list {
             self.track_list(state, &route, liked)
@@ -613,4 +661,26 @@ mod key_tests {
     fn all_bindings_parse() {
         assert_eq!(super::key_bindings().len(), 9);
     }
+}
+
+/// How long the lyrics take to glide to the next line.
+const LYRICS_GLIDE_SECS: f32 = 0.45;
+
+struct LyricsGlide {
+    from: Pixels,
+    to: Pixels,
+    start: std::time::Instant,
+}
+
+/// Scroll offset that puts line `ix` a third of the way down the lyrics view
+/// (40% in the full window); `None` before the lines have been laid out.
+fn lyrics_target(h: &gpui::ScrollHandle, ix: usize, full: bool) -> Option<Pixels> {
+    let item = h.bounds_for_item(ix)?;
+    let view = h.bounds();
+    if view.size.height <= Pixels::ZERO {
+        return None;
+    }
+    let anchor = view.size.height * if full { 0.4 } else { 0.3 };
+    let y = view.top() + anchor - item.top();
+    Some(y.clamp(-h.max_offset().y, Pixels::ZERO))
 }
