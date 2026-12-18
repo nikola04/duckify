@@ -50,7 +50,8 @@ impl gpui::Global for Hooks {}
 const WINDOW_SIZE: (f32, f32) = (1280., 820.);
 const WINDOW_MIN: (f32, f32) = (880., 560.);
 
-/// Pokreće GPUI aplikaciju i otvara glavni prozor. Blokira do zatvaranja prozora.
+/// Pokreće GPUI aplikaciju i otvara glavni prozor. Na macOS-u aplikacija ostaje
+/// aktivna i kada se poslednji prozor zatvori, pa playback može da nastavi u pozadini.
 ///
 /// Mora se zvati na glavnoj niti (macOS to zahteva), dok tokio runtime sa servisima
 /// aplikacije radi u pozadinskim nitima (`AppBuilder::build` u `rt.block_on`/`enter`).
@@ -59,40 +60,50 @@ const WINDOW_MIN: (f32, f32) = (880., 560.);
 /// podešavanja, keš na disku).
 pub fn run(app: AppHandle, mut hooks: Hooks) {
     let covers = hooks.covers.take();
-    gpui_platform::application()
-        .with_assets(IconAssets)
-        .run(move |cx: &mut App| {
-            Theme::for_current_platform(Appearance::Dark).install(cx);
-            cx.set_global(hooks);
-            if let Some((covers, mut ready)) = covers {
-                cx.set_global(covers);
-                cx.spawn(async move |cx| {
-                    while ready.recv().await.is_some() {
-                        // Više slika stiže odjednom: jedno crtanje za sve, najviše 10 puta u sekundi.
-                        cx.background_executor()
-                            .timer(std::time::Duration::from_millis(100))
-                            .await;
-                        while ready.try_recv().is_ok() {}
-                        cx.update(|cx| cx.refresh_windows());
-                    }
-                })
-                .detach();
+    let application = gpui_platform::application().with_assets(IconAssets);
+    #[cfg(target_os = "macos")]
+    {
+        let reopen_app = app.clone();
+        application.on_reopen(move |cx| {
+            if cx.windows().is_empty() {
+                open_main_window(reopen_app.clone(), cx);
             }
-            bind_keys(cx);
-            let options = window_options(Platform::current(), cx);
-            cx.open_window(options, move |window, cx| {
-                let vm = cx.new(|cx| ShellVm::new(app, cx));
-                cx.new(|cx| Shell::new(vm, window, cx))
-            })
-            .detach_and_log_err(cx);
-            cx.on_window_closed(|cx, _| {
-                if cx.windows().is_empty() {
-                    cx.quit();
+            cx.activate(true);
+        });
+    }
+    application.run(move |cx: &mut App| {
+        Theme::for_current_platform(Appearance::Dark).install(cx);
+        cx.set_global(hooks);
+        if let Some((covers, mut ready)) = covers {
+            cx.set_global(covers);
+            cx.spawn(async move |cx| {
+                while ready.recv().await.is_some() {
+                    // Više slika stiže odjednom: jedno crtanje za sve, najviše 10 puta u sekundi.
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_millis(100))
+                        .await;
+                    while ready.try_recv().is_ok() {}
+                    cx.update(|cx| cx.refresh_windows());
                 }
             })
             .detach();
-            cx.activate(true);
-        });
+        }
+        bind_keys(cx);
+        open_main_window(app.clone(), cx);
+        cx.activate(true);
+    });
+}
+
+/// Opens the main window without owning the player lifetime. On macOS the
+/// process remains alive after the last window closes, and `on_reopen` calls
+/// this again when the Dock icon is activated.
+fn open_main_window(app: AppHandle, cx: &mut App) {
+    let options = window_options(Platform::current(), cx);
+    cx.open_window(options, move |window, cx| {
+        let vm = cx.new(|cx| ShellVm::new(app, cx));
+        cx.new(|cx| Shell::new(vm, window, cx))
+    })
+    .detach_and_log_err(cx);
 }
 
 /// Opcije prozora po platformi.
