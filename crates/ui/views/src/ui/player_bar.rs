@@ -1,14 +1,12 @@
 //! Donja traka (jedan red, providna, lebdi iznad sadržaja). Kontrole su u sredini, levo i desno
 //! su jednako široki, a napredak ima ograničenu širinu.
 
-use crate::shell_vm::{DevicesMenu, ShellVm};
+use crate::shell_vm::ShellVm;
 use crate::vm::NowPlayingVm;
 use duckify_app::{AppHandle, RepeatMode};
 use duckify_components::{Cover, Icon, IconButton, IconName, ThinSlider, SPOTIFY_ICON_PATH};
 use duckify_theme::{Appearance, Theme};
-use gpui::{
-    div, point, prelude::*, px, svg, BoxShadow, Div, Entity, FontWeight, Hsla, Pixels, SharedString,
-};
+use gpui::{div, point, prelude::*, px, svg, BoxShadow, Div, Entity, FontWeight, Hsla, Pixels};
 
 /// Oznaka kvaliteta (npr. „Ogg Vorbis · 320 kbps“).
 fn quality_badge(q: String, t: &Theme) -> Div {
@@ -106,105 +104,16 @@ fn spotify_mark(t: &Theme) -> Div {
         )
 }
 
-/// Device picker: a button next to the volume and, when open, a list above it.
-/// `menu` is `Some` while open.
-fn devices_button(
-    shell: &Entity<ShellVm>,
-    menu: Option<DevicesMenu>,
-    t: &Theme,
-) -> impl IntoElement {
-    let (c, m) = (t.colors, t.metrics.clone());
-    let open = menu.is_some();
+/// Devices button next to the volume: opens the devices panel on the right.
+fn devices_button(shell: &Entity<ShellVm>, open: bool, t: &Theme) -> impl IntoElement {
+    let m = t.metrics.clone();
     let toggle = shell.clone();
-    let button = IconButton::new("bar-devices", IconName::Devices)
-        .size(m.bar_button)
-        .icon_size(m.bar_icon)
-        .pressed(open)
-        .on_click(move |_, cx| toggle.update(cx, |s, cx| s.toggle_devices(cx)));
-    let Some(menu) = menu else {
-        return div().flex_none().child(button);
-    };
-    let item = |id: SharedString, label: String, chosen: bool, device: Option<String>| {
-        let pick = shell.clone();
-        div()
-            .id(id)
-            .flex()
-            .items_center()
-            .gap(m.space_2)
-            .px(m.space_3)
-            .py(m.space_2)
-            .rounded(m.radius_sm)
-            .cursor_pointer()
-            .hover(|s| s.bg(c.hover))
-            .text_size(m.text_base)
-            .text_color(if chosen { c.accent_text } else { c.text })
-            .child(div().w(m.icon_sm).flex_none().when(chosen, |d| {
-                d.child(
-                    Icon::new(IconName::Check)
-                        .size(m.icon_sm)
-                        .color(c.accent_text),
-                )
-            }))
-            .child(div().flex_1().min_w(Pixels::ZERO).truncate().child(label))
-            .on_click(move |_, _, cx| pick.update(cx, |s, cx| s.select_output(device.clone(), cx)))
-    };
-    let default_label = match &menu.current {
-        Some(name) if menu.selected.is_none() => {
-            format!("{} ({name})", duckify_i18n::t("devices.system_default"))
-        }
-        _ => duckify_i18n::t("devices.system_default"),
-    };
-    let close = shell.clone();
-    let list = div()
-        .id("devices-menu")
-        .w(px(300.))
-        .max_h(px(420.))
-        .overflow_y_scroll()
-        .p(m.space_2)
-        .rounded(m.radius_md)
-        .border_1()
-        .border_color(c.bar_border)
-        .bg(c.panel)
-        .shadow(vec![BoxShadow {
-            color: c.bar_shadow,
-            offset: point(px(0.), px(6.)),
-            blur_radius: px(18.),
-            spread_radius: px(0.),
-            inset: false,
-        }])
-        .occlude()
-        .on_mouse_down_out(move |_, _, cx| close.update(cx, |s, cx| s.close_devices(cx)))
-        .child(
-            div()
-                .px(m.space_3)
-                .py(m.space_1)
-                .text_size(m.text_xs)
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(c.text_muted)
-                .child(duckify_i18n::t("devices.this_computer")),
-        )
-        .child(item(
-            "dev-default".into(),
-            default_label,
-            menu.selected.is_none(),
-            None,
-        ))
-        .children(menu.outputs.iter().enumerate().map(|(i, name)| {
-            item(
-                SharedString::from(format!("dev-{i}")),
-                name.clone(),
-                menu.selected.as_ref() == Some(name),
-                Some(name.clone()),
-            )
-        }));
-    // Above the button, right-aligned with it (same as the quality tooltip);
-    // the bar floats over the content, so the menu does too.
-    div().relative().flex_none().child(button).child(
-        div()
-            .absolute()
-            .bottom(m.bar_button + m.space_3)
-            .right(-m.space_2)
-            .child(list),
+    div().flex_none().child(
+        IconButton::new("bar-devices", IconName::Devices)
+            .size(m.bar_button)
+            .icon_size(m.bar_icon)
+            .pressed(open)
+            .on_click(move |_, cx| toggle.update(cx, |s, cx| s.toggle_devices(cx))),
     )
 }
 
@@ -218,7 +127,7 @@ pub fn render(
     t: &Theme,
     queue_open: bool,
     available_width: Pixels,
-    devices: Option<(bool, Option<DevicesMenu>)>,
+    devices_open: bool,
 ) -> impl IntoElement {
     // Oznaka kvaliteta staje desno tek kad ima mesta pored centra (koji je
     // ograničen na `bar_center_max_width`); u uskom prozoru ostaje samo ikonica.
@@ -395,9 +304,7 @@ pub fn render(
                 d.child(quality_icon(q, t).mr(m.space_2))
             }
         })
-        .when_some(devices, |d, (_, menu)| {
-            d.child(devices_button(shell, menu, t))
-        })
+        .child(devices_button(shell, devices_open, t))
         .child(
             div()
                 .id("bar-mute")

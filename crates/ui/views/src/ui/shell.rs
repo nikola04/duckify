@@ -1,6 +1,8 @@
 //! Glavni prozor: sidebar + sadržaj + desni panel + tanka donja traka, i prečice.
 
-use super::{home, menu, notices, player_bar, queue, search, settings, sidebar, track_list};
+use super::{
+    devices, home, menu, notices, player_bar, queue, search, settings, sidebar, track_list,
+};
 use crate::shell_vm::{ShellVm, SEEK_STEP};
 use crate::vm::{NowPlayingVm, QueueVm, Route, SearchVm, SettingsVm, SidebarVm, TrackListVm};
 use duckify_app::AppState;
@@ -348,17 +350,10 @@ impl Render for Shell {
         let liked = vm.liked();
         let windows = t.metrics.chrome == PlatformChrome::WindowsCaption;
         let queue_open = vm.queue_open();
-        // Device picker only when there is a real output to switch.
-        let devices = cx
-            .try_global::<crate::Hooks>()
-            .is_some_and(|h| h.outputs.is_some())
-            .then(|| {
-                let menu = vm.devices_menu().cloned().map(|mut m| {
-                    m.connect = state.library.connect.clone();
-                    m
-                });
-                (true, menu)
-            });
+        let devices_panel = vm.devices_menu().cloned().map(|mut m| {
+            m.connect = state.library.connect.clone();
+            m
+        });
         let (can_back, can_fwd) = (vm.history().can_back(), vm.history().can_forward());
         let app = vm.app().clone();
 
@@ -443,6 +438,9 @@ impl Render for Shell {
             .child(main_scroll)
             .when_some(queue_vm, |d, q| {
                 d.child(queue::render(&q, &self.vm, &t, cx))
+            })
+            .when_some(devices_panel.clone(), |d, menu| {
+                d.child(devices::render(&menu, &self.vm, &t))
             });
 
         let content_column = div()
@@ -464,7 +462,7 @@ impl Render for Shell {
                 &t,
                 queue_open,
                 window.viewport_size().width - m.sidebar_width,
-                devices,
+                devices_panel.is_some(),
             ));
 
         let root =

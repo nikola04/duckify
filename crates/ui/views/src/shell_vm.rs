@@ -63,6 +63,19 @@ pub struct DevicesMenu {
     pub selected: Option<String>,
     /// Spotify Connect devices on the account (filled from app state at render).
     pub connect: duckify_app::Loadable<Vec<duckify_domain::ConnectDevice>>,
+    /// Local outputs can be switched (false in demo mode).
+    pub local: bool,
+    pub tab: DevicesTab,
+}
+
+/// The two tabs of the devices panel.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DevicesTab {
+    /// Speakers and headphones on this computer.
+    #[default]
+    Local,
+    /// The account's other devices (phone, watch, speakers).
+    Connect,
 }
 
 /// Koliko dugo poruka stoji pre nego što se sama skloni.
@@ -189,8 +202,12 @@ impl ShellVm {
         }
     }
 
+    /// The right panel shows the queue or the devices, never both.
     pub fn toggle_queue(&mut self, cx: &mut Context<Self>) {
         self.queue_open = !self.queue_open;
+        if self.queue_open {
+            self.devices = None;
+        }
         cx.notify();
     }
 
@@ -231,36 +248,48 @@ impl ShellVm {
         self.devices.as_ref()
     }
 
-    /// Opens (reading the device list) or closes the device picker.
+    /// Opens the devices panel (in place of the queue) or closes it.
     pub fn toggle_devices(&mut self, cx: &mut Context<Self>) {
-        self.devices = match self.devices.take() {
-            Some(_) => None,
-            None => {
-                let sel = cx
-                    .try_global::<crate::Hooks>()
-                    .and_then(|h| h.outputs.clone());
-                self.app.load_devices();
-                sel.map(|o| {
-                    let outputs = o.devices();
-                    let current = o.current();
-                    let selected = o.selected();
-                    tracing::info!(
-                        target: "audio_devices",
-                        devices = ?outputs,
-                        current = ?current,
-                        selected = ?selected,
-                        "device picker opened"
-                    );
-                    DevicesMenu {
-                        outputs,
-                        current,
-                        selected,
-                        connect: duckify_app::Loadable::Loading,
-                    }
-                })
-            }
-        };
+        if self.devices.take().is_some() {
+            cx.notify();
+            return;
+        }
+        self.queue_open = false;
+        self.app.load_devices();
+        self.devices = Some(self.read_outputs(cx));
         cx.notify();
+    }
+
+    /// Local outputs as the system reports them now.
+    fn read_outputs(&self, cx: &Context<Self>) -> DevicesMenu {
+        let tab = self.devices.as_ref().map(|d| d.tab).unwrap_or_default();
+        let Some(o) = cx
+            .try_global::<crate::Hooks>()
+            .and_then(|h| h.outputs.clone())
+        else {
+            return DevicesMenu {
+                tab,
+                ..DevicesMenu::default()
+            };
+        };
+        let outputs = o.devices();
+        let current = o.current();
+        let selected = o.selected();
+        tracing::info!(
+            target: "audio_devices",
+            devices = ?outputs,
+            current = ?current,
+            selected = ?selected,
+            "devices panel opened"
+        );
+        DevicesMenu {
+            outputs,
+            current,
+            selected,
+            connect: duckify_app::Loadable::Loading,
+            local: true,
+            tab,
+        }
     }
 
     pub fn close_devices(&mut self, cx: &mut Context<Self>) {
@@ -269,7 +298,17 @@ impl ShellVm {
         }
     }
 
-    /// Plays on `device` (`None` = follow the system default).
+    pub fn set_devices_tab(&mut self, tab: DevicesTab, cx: &mut Context<Self>) {
+        if let Some(d) = self.devices.as_mut() {
+            d.tab = tab;
+            if tab == DevicesTab::Connect {
+                self.app.load_devices();
+            }
+            cx.notify();
+        }
+    }
+
+    /// Plays on `device` (`None` = follow the system default); the panel stays open.
     pub fn select_output(&mut self, device: Option<String>, cx: &mut Context<Self>) {
         if let Some(o) = cx
             .try_global::<crate::Hooks>()
@@ -277,14 +316,27 @@ impl ShellVm {
         {
             o.select(device.clone());
         }
-        self.devices = None;
+        if self.devices.is_some() {
+            let mut fresh = self.read_outputs(cx);
+            // The switch happens in the background: show the choice at once.
+            fresh.selected = device;
+            self.devices = Some(fresh);
+        }
         cx.notify();
     }
 
     /// Continues the current track on a Spotify Connect device.
     pub fn play_on_device(&mut self, id: String, cx: &mut Context<Self>) {
         self.app.play_on_device(id);
-        self.devices = None;
+        cx.notify();
+    }
+
+    /// Reads the account's Connect devices again.
+    pub fn refresh_devices(&mut self, cx: &mut Context<Self>) {
+        self.app.load_devices();
+        if self.devices.is_some() {
+            self.devices = Some(self.read_outputs(cx));
+        }
         cx.notify();
     }
 
@@ -307,7 +359,6 @@ impl ShellVm {
     }
 
     pub fn open_menu(&mut self, kind: MenuKind, position: Point<Pixels>, cx: &mut Context<Self>) {
-        self.devices = None;
         self.menu = Some(Menu { kind, position });
         cx.notify();
     }
