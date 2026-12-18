@@ -7,12 +7,12 @@
 use crate::bus::EventBus;
 use crate::store::Action;
 use duckify_domain::ports::{KeyValueStore, TrackReader};
-use duckify_domain::{AlbumId, ArtistId, PlaylistId, TrackId};
+use duckify_domain::{AlbumId, ArtistId, PlaylistId, Track, TrackId};
 use duckify_player::{
     PlayContext, PlayerCommand, PlayerEvent, PlayerHandle, QueueItem, RepeatMode,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
@@ -42,6 +42,10 @@ enum SavedContext {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct SavedSession {
     track: Option<TrackId>,
+    /// Title, artists and cover of `track`, so the bar shows them at startup
+    /// without a request (and never a bare track ID).
+    #[serde(default)]
+    meta: Option<Track>,
     position_ms: u64,
     queue: Vec<SavedItem>,
     context: SavedContext,
@@ -55,6 +59,7 @@ impl Default for SavedSession {
     fn default() -> Self {
         Self {
             track: None,
+            meta: None,
             position_ms: 0,
             queue: Vec::new(),
             context: SavedContext::None,
@@ -175,6 +180,8 @@ pub struct PlayerService<T: TrackReader> {
     tracks: Arc<T>,
     bus: EventBus,
     known: HashSet<TrackId>,
+    /// Metadata fetched by this service (for the saved session).
+    metas: HashMap<TrackId, Track>,
     session: SessionStore,
     /// Sačuvana pesma koja čeka prvi „Pusti“ (ne pušta se sama pri pokretanju).
     restore: Option<SavedSession>,
@@ -210,6 +217,7 @@ impl<T: TrackReader + 'static> PlayerService<T> {
             tracks,
             bus,
             known: HashSet::new(),
+            metas: HashMap::new(),
             session,
             restore,
             pending_seek: None,
@@ -226,6 +234,11 @@ impl<T: TrackReader + 'static> PlayerService<T> {
         self.player.send(PlayerCommand::SetRepeat(s.repeat_mode()));
         match s.track.clone() {
             Some(track) => {
+                if let Some(meta) = s.meta.clone().filter(|m| m.id == track) {
+                    self.known.insert(track.clone());
+                    self.metas.insert(track.clone(), meta.clone());
+                    self.bus.publish(Action::TracksKnown(vec![meta]));
+                }
                 self.bus.publish(Action::Player(PlayerEvent::Position {
                     track: track.clone(),
                     position: Duration::from_millis(s.position_ms),
@@ -295,6 +308,7 @@ impl<T: TrackReader + 'static> PlayerService<T> {
         match e {
             PlayerEvent::TrackChanged { track, .. } => {
                 s.track = Some(track.clone());
+                s.meta = self.metas.get(track).cloned();
                 s.position_ms = 0;
             }
             PlayerEvent::Position { position, .. } => {
@@ -372,6 +386,18 @@ impl<T: TrackReader + 'static> PlayerService<T> {
             match self.tracks.tracks(chunk).await {
                 Ok(tracks) => {
                     self.known.extend(chunk.iter().cloned());
+                    let current = self.session.session.track.clone();
+                    let mut save = false;
+                    for t in &tracks {
+                        if Some(&t.id) == current.as_ref() && self.session.session.meta.is_none() {
+                            self.session.session.meta = Some(t.clone());
+                            save = true;
+                        }
+                        self.metas.insert(t.id.clone(), t.clone());
+                    }
+                    if save {
+                        self.session.save();
+                    }
                     self.bus.publish(Action::TracksKnown(tracks));
                 }
                 Err(e) => tracing::debug!(error = %e, "failed to fetch track metadata"),

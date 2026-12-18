@@ -45,7 +45,8 @@ impl NowPlayingVm {
                     .as_ref()
                     .map_or_else(|| t.id.to_string(), |a| a.id.to_string()),
             ),
-            (None, Some(id)) => (id.to_string(), String::new(), id.to_string()),
+            // Metadata not here yet: an empty title instead of a bare track ID.
+            (None, Some(id)) => (String::new(), String::new(), id.to_string()),
             (None, None) => (
                 duckify_i18n::t("player.nothing_playing"),
                 String::new(),
