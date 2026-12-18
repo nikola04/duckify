@@ -9,7 +9,7 @@
 
 use crate::command::{PlayerCommand, QueueItem};
 use crate::event::PlayerEvent;
-use crate::policy::shuffle::{ShuffleStrategy, SmartShuffle};
+use crate::policy::shuffle::{BalancedShuffle, ShuffleStrategy};
 use crate::queue::Queue;
 use crate::state::{transition, Effect, Input, PlaybackError, PlayerState};
 use duckify_domain::ports::{AudioSink, PcmStream, SinkEvent, TrackSource};
@@ -45,7 +45,7 @@ impl Default for PlayerConfig {
             fade: FadePolicy::default(),
             chunk_frames: 1024,
             position_interval: Duration::from_millis(250),
-            shuffle: Arc::new(SmartShuffle),
+            shuffle: Arc::new(BalancedShuffle),
         }
     }
 }
