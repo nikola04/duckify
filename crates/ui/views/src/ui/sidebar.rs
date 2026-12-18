@@ -111,7 +111,7 @@ pub fn render(vm: &SidebarVm, shell: &Entity<ShellVm>, t: &Theme) -> impl IntoEl
         .items_center()
         .w(m.sidebar_width)
         .h_full()
-        .pb(m.bar_clearance() - m.space_3)
+        .pb(m.space_4)
         // macOS: room for the traffic lights; also a drag area for the window.
         .child(
             div()
