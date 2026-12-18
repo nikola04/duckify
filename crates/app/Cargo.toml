@@ -13,6 +13,8 @@ workspace = true
 duckify-domain.workspace = true
 duckify-player.workspace = true
 thiserror.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 tracing.workspace = true
 tokio.workspace = true
 

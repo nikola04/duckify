@@ -138,6 +138,34 @@ pub struct TrackList {
     pub total: u32,
     pub complete: bool,
     pub error: Option<String>,
+    /// Prikazuje se keširana verzija dok se sveža učitava u pozadini.
+    pub refreshing: bool,
+    /// Sveže stranice tokom osvežavanja; menjaju `tracks` tek kad stignu sve.
+    pub pending: Vec<Track>,
+}
+
+impl TrackList {
+    /// Prazna lista koja se tek učitava.
+    pub fn empty(source: ListSource, title: Option<String>) -> Self {
+        Self {
+            source,
+            title,
+            tracks: Vec::new(),
+            total: 0,
+            complete: false,
+            error: None,
+            refreshing: false,
+            pending: Vec::new(),
+        }
+    }
+}
+
+/// Poslednja cela verzija liste (u memoriji i na disku), za trenutni prikaz.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct CachedList {
+    pub title: Option<String>,
+    pub tracks: Vec<Track>,
+    pub total: u32,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]

@@ -92,3 +92,104 @@ async fn open_playlist_and_play_from_it() {
     h.pause();
     until(&h, |s| s.playback.status == PlaybackStatus::Paused).await;
 }
+
+/// Trajno skladište u memoriji, deljeno između dve „pokrenute“ aplikacije.
+#[derive(Default)]
+struct MemKv(std::sync::Mutex<std::collections::HashMap<String, Vec<u8>>>);
+
+impl duckify_domain::ports::KeyValueStore for MemKv {
+    fn get(&self, key: &str) -> Result<Option<Vec<u8>>, duckify_domain::StorageError> {
+        Ok(self.0.lock().unwrap().get(key).cloned())
+    }
+    fn put(
+        &self,
+        key: &str,
+        value: &[u8],
+        _ttl: Option<Duration>,
+    ) -> Result<(), duckify_domain::StorageError> {
+        self.0.lock().unwrap().insert(key.into(), value.to_vec());
+        Ok(())
+    }
+    fn delete(&self, key: &str) -> Result<(), duckify_domain::StorageError> {
+        self.0.lock().unwrap().remove(key);
+        Ok(())
+    }
+}
+
+fn app_with_store(store: Arc<MemKv>) -> App {
+    let src = FakeTrackSource::new()
+        .with_track("t1", 440.0, Duration::from_secs(30))
+        .with_track("t3", 440.0, Duration::from_secs(30));
+    let mut sink = FakeSink::new(AudioFormat::CD);
+    sink.capacity = Some(AudioFormat::CD.samples_for(Duration::from_millis(300)));
+    App::builder(src, sink, catalog(), Arc::new(FakeAuth::default()))
+        .store(store)
+        .build()
+        .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn player_session_survives_restart_without_autoplay() {
+    let store = Arc::new(MemKv::default());
+    {
+        let app = app_with_store(store.clone());
+        let h = app.handle();
+        h.open_playlist("p1".into());
+        let s = until(&h, |s| s.library.open.as_ref().is_some_and(|l| l.complete)).await;
+        let tracks = s.library.open.unwrap().tracks;
+        h.set_volume(0.4);
+        h.set_shuffle(true);
+        h.play(&tracks, 1, PlayContext::Playlist("p1".into()));
+        until(&h, |s| {
+            s.playback.status == PlaybackStatus::Playing
+                && s.playback.track == Some(TrackId::new("t3"))
+                && (s.playback.volume - 0.4).abs() < 1e-3
+                && s.playback.shuffle
+        })
+        .await;
+        h.pause();
+        until(&h, |s| s.playback.status == PlaybackStatus::Paused).await;
+    }
+    tokio::time::sleep(Duration::from_millis(100)).await;
+
+    let app = app_with_store(store);
+    let h = app.handle();
+    let s = until(&h, |s| {
+        s.playback.track == Some(TrackId::new("t3"))
+            && (s.playback.volume - 0.4).abs() < 1e-3
+            && s.playback.shuffle
+            && s.current_track().is_some()
+    })
+    .await;
+    assert_eq!(
+        s.playback.status,
+        PlaybackStatus::Paused,
+        "ne pušta se samo"
+    );
+    h.toggle_pause();
+    until(&h, |s| {
+        s.playback.status == PlaybackStatus::Playing && s.playback.track == Some(TrackId::new("t3"))
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn reopened_list_shows_cached_version_at_once() {
+    let store = Arc::new(MemKv::default());
+    {
+        let app = app_with_store(store.clone());
+        let h = app.handle();
+        h.open_playlist("p1".into());
+        until(&h, |s| s.library.open.as_ref().is_some_and(|l| l.complete)).await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let app = app_with_store(store);
+    let h = app.handle();
+    h.open_playlist("p1".into());
+    // Prvo stanje sa otvorenom listom već ima sve pesme (iz keša).
+    let s = until(&h, |s| s.library.open.is_some()).await;
+    let list = s.library.open.unwrap();
+    assert!(list.complete);
+    assert_eq!(list.tracks.len(), 2);
+    assert_eq!(list.title.as_deref(), Some("Moja lista"));
+}

@@ -10,7 +10,9 @@ use duckify_domain::{AudioFormat, TrackId};
 use duckify_librespot::LibrespotConfig;
 use duckify_mixer::{EqualPower, FadePolicy, Linear};
 use duckify_player::PlayerConfig;
-use duckify_storage::{AppPaths, Config, ConfigStore, CrossfadeCurve, KeyringSecretStore};
+use duckify_storage::{
+    AppPaths, Config, ConfigStore, CrossfadeCurve, KeyringSecretStore, RedbStore,
+};
 use duckify_webapi::{Cached, RateLimited, Retrying, WebApiCatalog};
 use std::sync::Arc;
 use std::time::Duration;
@@ -177,8 +179,14 @@ pub fn build(args: &Args) -> anyhow::Result<App> {
     let catalog = Cached::new(RateLimited::new(Retrying::new(WebApiCatalog::new(
         auth.clone(),
     )?)));
-    let app = App::builder(source, output, Arc::new(catalog), auth)
-        .player_config(player)
-        .build()?;
+    let mut builder = App::builder(source, output, Arc::new(catalog), auth).player_config(player);
+    // Keš na disku: liste za trenutni prikaz i sesija plejera (bez tajni).
+    if let Some(p) = &paths {
+        match RedbStore::open(p.cache_file()) {
+            Ok(store) => builder = builder.store(Arc::new(store)),
+            Err(e) => tracing::warn!(error = %e, "keš na disku nije dostupan"),
+        }
+    }
+    let app = builder.build()?;
     Ok(app)
 }

@@ -45,15 +45,27 @@ pub fn reduce(state: &mut AppState, action: Action) {
                 Err(e) => Loadable::Failed(e.to_string()),
             }
         }
-        Action::ListOpened { source, title } => {
-            state.library.open = Some(TrackList {
-                source,
-                title,
-                tracks: Vec::new(),
-                total: 0,
-                complete: false,
-                error: None,
-            });
+        Action::ListOpened {
+            source,
+            title,
+            cached,
+        } => match cached {
+            Some(c) => {
+                let mut list = TrackList::empty(source, title.or(c.title));
+                list.tracks = c.tracks;
+                list.total = c.total;
+                list.complete = true;
+                list.refreshing = true;
+                let known = list.tracks.clone();
+                state.library.open = Some(list);
+                remember_tracks(state, known);
+            }
+            None => state.library.open = Some(TrackList::empty(source, title)),
+        },
+        Action::ListTitle { source, title } => {
+            if let Some(list) = state.library.open.as_mut().filter(|l| l.source == source) {
+                list.title = Some(title);
+            }
         }
         Action::ListPage { source, page } => {
             let Some(list) = state.library.open.as_mut().filter(|l| l.source == source) else {
@@ -61,18 +73,39 @@ pub fn reduce(state: &mut AppState, action: Action) {
             };
             match page {
                 Ok(page) => {
-                    let complete = page.next().is_none();
-                    list.total = page.total;
-                    list.complete = complete;
+                    let last = page.next().is_none();
                     let new: Vec<_> = page.items;
-                    list.tracks.extend(new.iter().cloned());
+                    if list.refreshing {
+                        // Keširana verzija ostaje na ekranu dok ne stigne cela sveža.
+                        list.pending.extend(new.iter().cloned());
+                        if last {
+                            list.tracks = std::mem::take(&mut list.pending);
+                            list.total = page.total;
+                            list.refreshing = false;
+                        }
+                    } else {
+                        list.total = page.total;
+                        list.complete = last;
+                        list.tracks.extend(new.iter().cloned());
+                    }
                     remember_tracks(state, new);
+                }
+                Err(e) if list.refreshing => {
+                    // Osvežavanje nije uspelo: ostaje keširana verzija.
+                    tracing::warn!(error = %e, "osvežavanje liste nije uspelo");
+                    list.refreshing = false;
+                    list.pending.clear();
                 }
                 Err(e) => {
                     list.complete = true;
                     list.error = Some(e.to_string());
                 }
             }
+        }
+        Action::Restored { track, position } => {
+            state.playback.track = Some(track);
+            state.playback.position = position;
+            state.playback.status = PlaybackStatus::Paused;
         }
         Action::TracksKnown(tracks) => remember_tracks(state, tracks),
         Action::Notice(text) => push_notice(state, text),
@@ -190,6 +223,7 @@ mod tests {
             Action::ListOpened {
                 source: src.clone(),
                 title: None,
+                cached: None,
             },
         );
         let p1 = Page {
@@ -226,6 +260,57 @@ mod tests {
     }
 
     #[test]
+    fn cached_list_shows_at_once_and_is_replaced_when_fresh_arrives() {
+        let mut s = AppState::default();
+        let src = ListSource::Saved;
+        reduce(
+            &mut s,
+            Action::ListOpened {
+                source: src.clone(),
+                title: None,
+                cached: Some(CachedList {
+                    title: Some("Omiljene".into()),
+                    tracks: vec![fake_track("old", "a", "x", "y")],
+                    total: 1,
+                }),
+            },
+        );
+        let list = s.library.open.as_ref().unwrap();
+        assert!(list.complete && list.refreshing);
+        assert_eq!(list.tracks.len(), 1);
+        let page = |id: &str, offset: u32| Page {
+            items: vec![fake_track(id, "b", "x", "y")],
+            offset,
+            limit: 1,
+            total: 2,
+        };
+        reduce(
+            &mut s,
+            Action::ListPage {
+                source: src.clone(),
+                page: Ok(page("n1", 0)),
+            },
+        );
+        // Dok ne stigne sve, na ekranu je keširana verzija.
+        assert_eq!(
+            s.library.open.as_ref().unwrap().tracks[0].id.as_str(),
+            "old"
+        );
+        reduce(
+            &mut s,
+            Action::ListPage {
+                source: src,
+                page: Ok(page("n2", 1)),
+            },
+        );
+        let list = s.library.open.as_ref().unwrap();
+        assert!(!list.refreshing && list.complete);
+        let ids: Vec<_> = list.tracks.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(ids, vec!["n1", "n2"]);
+        assert_eq!(list.total, 2);
+    }
+
+    #[test]
     fn page_for_other_list_is_ignored() {
         let mut s = AppState::default();
         reduce(
@@ -233,6 +318,7 @@ mod tests {
             Action::ListOpened {
                 source: ListSource::Saved,
                 title: None,
+                cached: None,
             },
         );
         let page = Err(CatalogError::NotFound);

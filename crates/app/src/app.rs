@@ -3,11 +3,11 @@
 use crate::bus::EventBus;
 use crate::error::AppError;
 use crate::handle::AppHandle;
-use crate::services::{LibraryService, PlayerService, SearchService, SessionService};
+use crate::services::{LibraryService, ListCache, PlayerService, SearchService, SessionService};
 use crate::store::spawn_store;
 use duckify_domain::ports::{
-    AlbumReader, ArtistReader, AudioSink, AuthProvider, CatalogSearch, PlaylistReader,
-    PlaylistWriter, SavedTracks, TrackReader, TrackSource,
+    AlbumReader, ArtistReader, AudioSink, AuthProvider, CatalogSearch, KeyValueStore,
+    PlaylistReader, PlaylistWriter, SavedTracks, TrackReader, TrackSource,
 };
 use duckify_player::{Player, PlayerConfig};
 use std::sync::Arc;
@@ -47,6 +47,7 @@ pub struct AppBuilder<S, O, C, A> {
     auth: Arc<A>,
     player: PlayerConfig,
     search_debounce: Duration,
+    store: Option<Arc<dyn KeyValueStore>>,
 }
 
 impl<S, O, C, A> AppBuilder<S, O, C, A>
@@ -63,6 +64,12 @@ where
 
     pub fn search_debounce(mut self, d: Duration) -> Self {
         self.search_debounce = d;
+        self
+    }
+
+    /// Trajni keš (disk): liste za trenutni prikaz i sesija plejera.
+    pub fn store(mut self, store: Arc<dyn KeyValueStore>) -> Self {
+        self.store = Some(store);
         self
     }
 
@@ -84,6 +91,7 @@ where
             player_events,
             self.catalog.clone(),
             bus.clone(),
+            self.store.clone(),
         )?;
         let tasks = vec![
             store_task,
@@ -97,7 +105,15 @@ where
                 )
                 .run(),
             ),
-            tokio::spawn(LibraryService::new(library_rx, self.catalog.clone(), bus.clone()).run()),
+            tokio::spawn(
+                LibraryService::new(
+                    library_rx,
+                    self.catalog.clone(),
+                    bus.clone(),
+                    ListCache::new(self.store.clone()),
+                )
+                .run(),
+            ),
             tokio::spawn(SessionService::new(session_rx, self.auth, bus.clone()).run()),
         ];
 
@@ -138,6 +154,7 @@ impl App {
             auth,
             player: PlayerConfig::default(),
             search_debounce: Duration::from_millis(250),
+            store: None,
         }
     }
 

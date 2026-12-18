@@ -1,17 +1,79 @@
 //! Biblioteka: plejliste, albumi, omiljene pesme. Liste se pune po stranicama.
 
 use crate::bus::EventBus;
-use crate::store::{Action, ListSource, SessionStatus};
-use duckify_domain::ports::{AlbumReader, PlaylistReader, PlaylistWriter, SavedTracks};
+use crate::store::{Action, CachedList, ListSource, SessionStatus};
+use duckify_domain::ports::{
+    AlbumReader, KeyValueStore, PlaylistReader, PlaylistWriter, SavedTracks,
+};
 use duckify_domain::{AlbumId, CatalogError, Page, PageReq, Playlist, PlaylistId, Track, TrackId};
+use std::collections::HashMap;
 use std::future::Future;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
 const PAGE: u32 = 50;
 /// Zaštita od beskonačnih lista.
 const MAX_PAGES: usize = 400;
+/// Koliko dugo keširana lista važi na disku (posle toga se ne prikazuje).
+const LIST_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(30 * 24 * 3600);
+
+/// Ključ liste u kešu (memorija i disk).
+fn cache_key(source: &ListSource) -> String {
+    match source {
+        ListSource::Saved => "list:saved".into(),
+        ListSource::Playlist(id) => format!("list:playlist:{id}"),
+        ListSource::Album(id) => format!("list:album:{id}"),
+    }
+}
+
+/// Keš celih lista: u memoriji, i (ako je dat) na disku da preživi restart.
+#[derive(Clone, Default)]
+pub struct ListCache {
+    memory: Arc<Mutex<HashMap<String, CachedList>>>,
+    disk: Option<Arc<dyn KeyValueStore>>,
+}
+
+impl ListCache {
+    pub fn new(disk: Option<Arc<dyn KeyValueStore>>) -> Self {
+        Self {
+            memory: Arc::default(),
+            disk,
+        }
+    }
+
+    pub fn get(&self, source: &ListSource) -> Option<CachedList> {
+        let key = cache_key(source);
+        if let Some(l) = self.memory.lock().ok()?.get(&key) {
+            return Some(l.clone());
+        }
+        let bytes = self.disk.as_ref()?.get(&key).ok()??;
+        let list: CachedList = serde_json::from_slice(&bytes)
+            .map_err(|e| tracing::debug!(error = %e, "keš liste nečitljiv"))
+            .ok()?;
+        if let Ok(mut m) = self.memory.lock() {
+            m.insert(key, list.clone());
+        }
+        Some(list)
+    }
+
+    pub fn put(&self, source: &ListSource, list: CachedList) {
+        let key = cache_key(source);
+        if let Some(disk) = &self.disk {
+            match serde_json::to_vec(&list) {
+                Ok(bytes) => {
+                    if let Err(e) = disk.put(&key, &bytes, Some(LIST_CACHE_TTL)) {
+                        tracing::warn!(error = %e, "keš liste nije sačuvan");
+                    }
+                }
+                Err(e) => tracing::warn!(error = %e, "keš liste nije serijalizovan"),
+            }
+        }
+        if let Ok(mut m) = self.memory.lock() {
+            m.insert(key, list);
+        }
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LibraryRequest {
@@ -39,6 +101,7 @@ pub struct LibraryService<C> {
     events: tokio::sync::broadcast::Receiver<Action>,
     /// Učitavanje otvorene liste; novo otvaranje prekida staro.
     open_task: Option<JoinHandle<()>>,
+    cache: ListCache,
 }
 
 impl<C> LibraryService<C>
@@ -49,6 +112,7 @@ where
         inbox: mpsc::UnboundedReceiver<LibraryRequest>,
         catalog: Arc<C>,
         bus: EventBus,
+        cache: ListCache,
     ) -> Self {
         let events = bus.subscribe();
         Self {
@@ -57,6 +121,7 @@ where
             bus,
             events,
             open_task: None,
+            cache,
         }
     }
 
@@ -95,25 +160,20 @@ where
                 self.bus.publish(Action::PlaylistsLoaded(all));
             }
             LibraryRequest::OpenPlaylist(id) => {
-                let title = self
-                    .catalog
-                    .playlist(&id)
-                    .await
-                    .ok()
-                    .map(|p: Playlist| p.name);
-                let c = self.catalog.clone();
-                let pid = id.clone();
-                self.open(ListSource::Playlist(id), title, move |p| {
+                let (c, c2) = (self.catalog.clone(), self.catalog.clone());
+                let (pid, tid) = (id.clone(), id.clone());
+                let title = async move { c2.playlist(&tid).await.ok().map(|p: Playlist| p.name) };
+                self.open(ListSource::Playlist(id), None, Some(title), move |p| {
                     let c = c.clone();
                     let id = pid.clone();
                     async move { PlaylistReader::tracks(&*c, &id, p).await }
                 });
             }
             LibraryRequest::OpenAlbum(id) => {
-                let title = self.catalog.album(&id).await.ok().map(|a| a.name);
-                let c = self.catalog.clone();
-                let aid = id.clone();
-                self.open(ListSource::Album(id), title, move |p| {
+                let (c, c2) = (self.catalog.clone(), self.catalog.clone());
+                let (aid, tid) = (id.clone(), id.clone());
+                let title = async move { c2.album(&tid).await.ok().map(|a| a.name) };
+                self.open(ListSource::Album(id), None, Some(title), move |p| {
                     let c = c.clone();
                     let id = aid.clone();
                     async move { c.album_tracks(&id, p).await }
@@ -121,10 +181,15 @@ where
             }
             LibraryRequest::OpenSaved => {
                 let c = self.catalog.clone();
-                self.open(ListSource::Saved, Some("Omiljene pesme".into()), move |p| {
-                    let c = c.clone();
-                    async move { c.saved(p).await }
-                });
+                self.open(
+                    ListSource::Saved,
+                    Some("Omiljene pesme".into()),
+                    None::<std::future::Ready<Option<String>>>,
+                    move |p| {
+                        let c = c.clone();
+                        async move { c.saved(p).await }
+                    },
+                );
             }
             LibraryRequest::Save(ids) => self.report(self.catalog.save(&ids).await, "Čuvanje"),
             LibraryRequest::Unsave(ids) => {
@@ -148,31 +213,70 @@ where
         }
     }
 
-    fn open<F, Fut>(&mut self, source: ListSource, title: Option<String>, fetch: F)
-    where
+    /// Otvara listu: keširana verzija (ako postoji) odmah, pa sveža po stranicama.
+    /// Kad stigne cela sveža lista, ona postaje nova keširana verzija.
+    fn open<F, Fut, T>(
+        &mut self,
+        source: ListSource,
+        title: Option<String>,
+        fetch_title: Option<T>,
+        fetch: F,
+    ) where
         F: Fn(PageReq) -> Fut + Send + 'static,
         Fut: Future<Output = Result<Page<Track>, CatalogError>> + Send,
+        T: Future<Output = Option<String>> + Send + 'static,
     {
         if let Some(t) = self.open_task.take() {
             t.abort();
         }
+        let cached = self.cache.get(&source);
         self.bus.publish(Action::ListOpened {
             source: source.clone(),
-            title,
+            title: title.clone(),
+            cached,
         });
         let bus = self.bus.clone();
+        let cache = self.cache.clone();
         self.open_task = Some(tokio::spawn(async move {
+            let mut title = title;
+            if let Some(f) = fetch_title {
+                if let Some(t) = f.await {
+                    bus.publish(Action::ListTitle {
+                        source: source.clone(),
+                        title: t.clone(),
+                    });
+                    title = Some(t);
+                }
+            }
+            let mut all = Vec::new();
             let mut req = PageReq::first(PAGE);
             for _ in 0..MAX_PAGES {
                 let page = fetch(req).await;
                 let next = page.as_ref().ok().and_then(Page::next);
+                let ok = page.is_ok();
+                if let Ok(p) = &page {
+                    all.extend(p.items.iter().cloned());
+                }
+                let total = page.as_ref().map_or(0, |p| p.total);
                 bus.publish(Action::ListPage {
                     source: source.clone(),
                     page,
                 });
                 match next {
                     Some(n) => req = n,
-                    None => break,
+                    None => {
+                        if ok {
+                            cache.put(
+                                &source,
+                                CachedList {
+                                    title,
+                                    tracks: all,
+                                    total,
+                                },
+                            );
+                        }
+                        break;
+                    }
                 }
             }
         }));
