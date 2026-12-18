@@ -103,10 +103,7 @@ fn demo_catalog() -> FakeCatalog {
 pub type Outputs = Option<Arc<dyn OutputSelector>>;
 
 /// Izlaz zvuka po argumentima (Factory).
-fn make_output(
-    args: &Args,
-    cfg: &Config,
-) -> anyhow::Result<(Box<dyn AudioSink>, Outputs)> {
+fn make_output(args: &Args, cfg: &Config) -> anyhow::Result<(Box<dyn AudioSink>, Outputs)> {
     let format = AudioFormat::CD;
     let buffer = Duration::from_millis(u64::from(cfg.audio.buffer_ms));
     if args.no_audio {
@@ -175,11 +172,7 @@ pub fn load_config() -> (Config, Option<AppPaths>) {
 }
 
 /// The app, plus the output device switch (none with `--no-audio`).
-pub fn build(
-    args: &Args,
-    cfg: Config,
-    paths: Option<AppPaths>,
-) -> anyhow::Result<(App, Outputs)> {
+pub fn build(args: &Args, cfg: Config, paths: Option<AppPaths>) -> anyhow::Result<(App, Outputs)> {
     let (output, outputs) = make_output(args, &cfg)?;
     let player = player_config(args, &cfg);
     if args.demo {
@@ -226,11 +219,7 @@ pub fn build(
 }
 
 /// Links from the UI to the rest of the app: covers, saving the language, cache folder.
-pub fn ui_hooks(
-    args: &Args,
-    rt: tokio::runtime::Handle,
-    outputs: Outputs,
-) -> duckify_views::Hooks {
+pub fn ui_hooks(args: &Args, rt: tokio::runtime::Handle, outputs: Outputs) -> duckify_views::Hooks {
     let save_language: Arc<dyn Fn(duckify_i18n::Lang) + Send + Sync> = Arc::new(|lang| {
         let r = ConfigStore::system()
             .and_then(|s| s.update(|c| c.ui.language = Some(lang.code().to_string())));

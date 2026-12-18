@@ -20,6 +20,12 @@ jobs:
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
 
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Run Clippy
+        run: cargo clippy --workspace --all-targets
+
       - name: Run audio tests
         run: cargo test -p duckify-audio-out
 
@@ -40,6 +46,8 @@ jobs:
         uses: softprops/action-gh-release@v3
         with:
           generate_release_notes: true
+          prerelease: true
+          make_latest: false
           files: |
             target/release/Duckify-${{ github.ref_name }}-macos.dmg
             target/release/Duckify-${{ github.ref_name }}-macos.dmg.sha256
