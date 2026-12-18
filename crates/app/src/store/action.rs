@@ -37,6 +37,9 @@ pub enum Action {
         track: duckify_domain::TrackId,
         position: std::time::Duration,
     },
+    /// Da li su pesme omiljene: posle izmene (odmah, pre odgovora servera),
+    /// provere na serveru ili vraćanja izmene koja nije uspela.
+    LikedState(Vec<(duckify_domain::TrackId, bool)>),
     /// Novi metapodaci pesama (za keš u stanju).
     TracksKnown(Vec<Track>),
     Notice(String),

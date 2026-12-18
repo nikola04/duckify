@@ -193,3 +193,31 @@ async fn reopened_list_shows_cached_version_at_once() {
     assert_eq!(list.tracks.len(), 2);
     assert_eq!(list.title.as_deref(), Some("Moja lista"));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn unlike_in_open_saved_list_stays_unliked() {
+    let app = app();
+    let h = app.handle();
+    h.save_tracks(vec![TrackId::new("t1")]);
+    until(&h, |s| s.library.liked.contains(&TrackId::new("t1"))).await;
+    h.open_saved_tracks();
+    until(&h, |s| s.library.open.as_ref().is_some_and(|l| l.complete)).await;
+    assert!(h.state().library.liked.contains(&TrackId::new("t1")));
+    h.unsave_tracks(vec![TrackId::new("t1")]);
+    until(&h, |s| !s.library.liked.contains(&TrackId::new("t1"))).await;
+    // Otvorena lista omiljenih (sa starom verzijom) ne sme da je vrati.
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(!h.state().library.liked.contains(&TrackId::new("t1")));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn liked_state_of_playlist_tracks_comes_from_server() {
+    let app = app();
+    let h = app.handle();
+    h.save_tracks(vec![TrackId::new("t3")]);
+    until(&h, |s| s.library.liked.contains(&TrackId::new("t3"))).await;
+    h.open_playlist("p1".into());
+    until(&h, |s| s.library.open.as_ref().is_some_and(|l| l.complete)).await;
+    let s = until(&h, |s| s.library.liked.contains(&TrackId::new("t3"))).await;
+    assert!(!s.library.liked.contains(&TrackId::new("t1")));
+}

@@ -2,7 +2,7 @@
 //! omiljene, šema). Jedan most task sluša `watch::Receiver<AppState>` i javlja promene.
 
 use crate::vm::{History, Route};
-use duckify_app::{AppHandle, AppState, ListSource, PlayContext};
+use duckify_app::{AppHandle, AppState, PlayContext};
 use duckify_domain::{Track, TrackId};
 use duckify_theme::{Appearance, Theme};
 use gpui::{Context, Task};
@@ -17,32 +17,9 @@ pub struct ShellVm {
     state: AppState,
     history: History,
     queue_open: bool,
-    liked: HashSet<TrackId>,
     /// Jačina pre utišavanja (za vraćanje klikom na ikonu).
     volume_before_mute: Option<f32>,
     _bridge: Task<()>,
-}
-
-/// Usklađuje lokalni skup omiljenih sa otvorenom listom "Omiljene pesme".
-pub(crate) fn sync_liked(liked: &mut HashSet<TrackId>, state: &AppState) {
-    if let Some(list) = state
-        .library
-        .open
-        .as_ref()
-        .filter(|l| l.source == ListSource::Saved)
-    {
-        liked.extend(list.tracks.iter().map(|t| t.id.clone()));
-    }
-}
-
-/// Uključuje/isključuje omiljenu pesmu lokalno. Vraća novo stanje (`true` = omiljena).
-pub(crate) fn toggle_in(liked: &mut HashSet<TrackId>, id: &TrackId) -> bool {
-    if liked.remove(id) {
-        false
-    } else {
-        liked.insert(id.clone());
-        true
-    }
 }
 
 impl ShellVm {
@@ -62,21 +39,17 @@ impl ShellVm {
             }
         });
         app.load_playlists();
-        let mut liked = HashSet::new();
-        sync_liked(&mut liked, &state);
         Self {
             app,
             state,
             history: History::default(),
             queue_open: true,
-            liked,
             volume_before_mute: None,
             _bridge: bridge,
         }
     }
 
     fn apply(&mut self, state: AppState) {
-        sync_liked(&mut self.liked, &state);
         self.state = state;
     }
 
@@ -98,8 +71,9 @@ impl ShellVm {
         &self.history
     }
 
+    /// Omiljene pesme; izvor istine je stanje aplikacije (server + izmene).
     pub fn liked(&self) -> &HashSet<TrackId> {
-        &self.liked
+        &self.state.library.liked
     }
 
     pub fn queue_open(&self) -> bool {
@@ -158,10 +132,11 @@ impl ShellVm {
     }
 
     pub fn toggle_like(&mut self, id: TrackId, cx: &mut Context<Self>) {
-        if toggle_in(&mut self.liked, &id) {
-            self.app.save_tracks(vec![id]);
-        } else {
+        // Prikaz menja servis (odmah, pa vraća ako server odbije); ovde samo šaljemo.
+        if self.liked().contains(&id) {
             self.app.unsave_tracks(vec![id]);
+        } else {
+            self.app.save_tracks(vec![id]);
         }
         cx.notify();
     }
@@ -188,39 +163,5 @@ impl ShellVm {
     pub fn set_appearance(&mut self, appearance: Appearance, cx: &mut Context<Self>) {
         Theme::set_appearance(cx, appearance);
         cx.notify();
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use duckify_app::TrackList;
-    use duckify_domain::testing::fake_track;
-
-    #[test]
-    fn liked_syncs_from_saved_list() {
-        let mut liked = HashSet::new();
-        let mut s = AppState::default();
-        s.library.open = Some(TrackList {
-            source: ListSource::Saved,
-            title: None,
-            tracks: vec![fake_track("t1", "A", "a", "al")],
-            total: 1,
-            complete: true,
-            error: None,
-            refreshing: false,
-            pending: Vec::new(),
-        });
-        sync_liked(&mut liked, &s);
-        assert!(liked.contains(&TrackId::new("t1")));
-    }
-
-    #[test]
-    fn toggle_like_locally() {
-        let mut liked = HashSet::new();
-        let id = TrackId::new("t1");
-        assert!(toggle_in(&mut liked, &id));
-        assert!(!toggle_in(&mut liked, &id));
-        assert!(liked.is_empty());
     }
 }
