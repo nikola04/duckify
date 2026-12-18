@@ -27,7 +27,7 @@ impl RenderOnce for WindowCaption {
             } else {
                 (c.hover, c.text)
             };
-            div()
+            let button = div()
                 .id(id)
                 .group(id)
                 .flex()
@@ -35,14 +35,20 @@ impl RenderOnce for WindowCaption {
                 .justify_center()
                 .w(m.caption_button_width)
                 .h_full()
-                .window_control_area(area)
                 .hover(move |s| s.bg(hover_bg))
                 .child(
                     div()
                         .text_color(c.text)
                         .group_hover(id, move |s| s.text_color(hover_fg))
                         .child(Icon::new(icon).size(m.icon_md).color(c.text)),
-                )
+                );
+            match area {
+                WindowControlArea::Min => button.on_click(|_, window, _| window.minimize_window()),
+                WindowControlArea::Close => button.on_click(|_, window, _| window.remove_window()),
+                // Keep the native hit-test zone for maximize and Snap Layouts.
+                WindowControlArea::Max => button.window_control_area(area),
+                WindowControlArea::Drag => button,
+            }
         };
         div()
             .flex()
