@@ -40,6 +40,8 @@ pub struct ShellVm {
     volume_drag: bool,
     /// Volume opening/closing animation: openness when it started, and when.
     volume_anim: (f32, Instant),
+    /// List to start playing as soon as its tracks arrive (play button on a home card).
+    play_when_loaded: Option<Route>,
     _bridge: Task<()>,
 }
 
@@ -151,6 +153,7 @@ impl ShellVm {
             queue_open: true,
             lang_menu_open: false,
             devices: None,
+            play_when_loaded: None,
             _bridge: bridge,
         }
     }
@@ -169,6 +172,42 @@ impl ShellVm {
         }
         self.state = state;
         self.ensure_lyrics(cx);
+        self.try_pending_play();
+    }
+
+    /// Opens a list and plays it from the first playable track once it loads.
+    pub fn open_and_play(&mut self, route: Route, cx: &mut Context<Self>) {
+        self.play_when_loaded = Some(route.clone());
+        self.navigate(route, cx);
+        self.try_pending_play();
+    }
+
+    fn try_pending_play(&mut self) {
+        let Some(route) = self.play_when_loaded.clone() else {
+            return;
+        };
+        if self.history.current() != &route {
+            self.play_when_loaded = None;
+            return;
+        }
+        let Some(open) = self.state.library.open.as_ref() else {
+            return;
+        };
+        let context = match (&route, &open.source) {
+            (Route::Playlist(a), duckify_app::ListSource::Playlist(b)) if a == b => {
+                PlayContext::Playlist(a.clone())
+            }
+            (Route::Saved, duckify_app::ListSource::Saved) => PlayContext::SavedTracks,
+            // Still showing the previous list.
+            _ => return,
+        };
+        if open.tracks.is_empty() && open.error.is_none() && !open.complete {
+            return;
+        }
+        self.play_when_loaded = None;
+        if let Some(i) = open.tracks.iter().position(|t| t.playable) {
+            self.app.play(&open.tracks, i, context);
+        }
     }
 
     // --- čitanje ---
@@ -388,7 +427,7 @@ impl ShellVm {
             Route::Saved => self.app.open_saved_tracks(),
             Route::Playlist(id) => self.app.open_playlist(id.clone()),
             Route::Album(id) => self.app.open_album(id.clone()),
-            Route::Home => {
+            Route::Home | Route::Library => {
                 if self.state.library.playlists.loaded().is_none() {
                     self.app.load_playlists();
                 }
@@ -711,6 +750,13 @@ impl ShellVm {
     pub fn search(&mut self, query: String, cx: &mut Context<Self>) {
         if !query.trim().is_empty() && self.route() != &Route::Search {
             self.navigate(Route::Search, cx);
+        } else if query.is_empty() && self.route() == &Route::Search {
+            // Search cleared: back to the page the user came from.
+            if self.history.can_back() {
+                self.back(cx);
+            } else {
+                self.navigate(Route::Home, cx);
+            }
         }
         self.app.search(query);
     }

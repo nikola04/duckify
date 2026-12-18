@@ -9,7 +9,7 @@ use duckify_components::{
 };
 use duckify_domain::Track;
 use duckify_theme::Theme;
-use gpui::{div, list, prelude::*, AnyElement, Div, Entity, FontWeight, ListState, Pixels};
+use gpui::{div, list, prelude::*, px, AnyElement, Div, Entity, FontWeight, ListState, Pixels};
 use std::rc::Rc;
 
 /// Zaglavlje kolona (#, Naslov, Album, Trajanje).
@@ -127,21 +127,57 @@ fn hero(vm: &TrackListVm, tracks: &Rc<Vec<Track>>, shell: &Entity<ShellVm>, t: &
         _ => None,
     };
     let s_menu = shell.clone();
-    div()
+    let (from, to) = duckify_theme::cover_gradient(&vm.cover_seed);
+    let cover_radius = m.radius_xl - px(6.);
+    let cover: gpui::AnyElement = if vm.context == PlayContext::SavedTracks {
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .size(m.header_cover)
+            .rounded(cover_radius)
+            .bg(gpui::linear_gradient(
+                135.,
+                gpui::linear_color_stop(c.accent, 0.),
+                gpui::linear_color_stop(c.accent_text, 1.),
+            ))
+            .child(
+                duckify_components::Icon::new(IconName::HeartFilled)
+                    .size(px(72.))
+                    .color(gpui::white()),
+            )
+            .into_any_element()
+    } else {
+        Cover::new(vm.cover_seed.clone(), m.header_cover)
+            .url(vm.cover_url.clone())
+            .radius(cover_radius)
+            .into_any_element()
+    };
+    let card = div()
+        .relative()
         .flex()
         .items_end()
         .gap(m.space_6 + m.space_3)
-        .px(m.space_8)
-        .pt(m.space_8)
-        .pb(m.space_6 + m.space_2)
-        .bg(c.header_tint)
-        .child(
-            Cover::new(vm.cover_seed.clone(), m.header_cover)
-                .url(vm.cover_url.clone())
-                .radius(m.radius_lg),
-        )
+        .p(m.space_6)
+        .rounded(m.radius_xl)
+        .bg(c.card)
+        // Soft colour wash from the cover's seed, like the home hero.
         .child(
             div()
+                .absolute()
+                .inset_0()
+                .rounded(m.radius_xl)
+                .bg(gpui::linear_gradient(
+                    110.,
+                    gpui::linear_color_stop(gpui::Hsla { a: 0.30, ..from }, 0.),
+                    gpui::linear_color_stop(gpui::Hsla { a: 0.08, ..to }, 1.),
+                )),
+        )
+        .child(div().relative().child(cover))
+        .child(
+            div()
+                .relative()
                 .flex()
                 .flex_col()
                 .flex_1()
@@ -202,7 +238,8 @@ fn hero(vm: &TrackListVm, tracks: &Rc<Vec<Track>>, shell: &Entity<ShellVm>, t: &
                             )
                         }),
                 ),
-        )
+        );
+    div().px(m.space_6).pt(m.space_3).child(card)
 }
 
 /// How many rows before the end the next page is requested.
@@ -231,8 +268,11 @@ pub fn render(
     list(state.clone(), move |i, _, cx| {
         let m = &t.metrics;
         if i == 0 {
-            let below = if let Some(e) = &vm.error {
-                message(&t, duckify_i18n::tf("common.error", &[("error", e)])).into_any_element()
+            let below = if vm.error.is_some() {
+                super::load_failed(&t)
+                    .justify_center()
+                    .py(m.space_8)
+                    .into_any_element()
             } else if vm.loading {
                 message(&t, duckify_i18n::t("common.loading")).into_any_element()
             } else if vm.rows.is_empty() {
@@ -247,11 +287,17 @@ pub fn render(
                 .w_full()
                 .child(hero(&vm, &tracks, &shell, &t).w_full())
                 .child(
-                    div()
-                        .w_full()
-                        .px(m.space_6)
-                        .pt(m.space_6 - m.space_2)
-                        .child(below),
+                    // Top of the rounded card that holds the rows.
+                    div().w_full().px(m.space_6).pt(m.space_4).child(
+                        div()
+                            .w_full()
+                            .px(m.space_4)
+                            .pt(m.space_3)
+                            .bg(t.colors.card)
+                            .when(vm.rows.is_empty(), |d| d.pb(m.space_3).rounded(m.radius_xl))
+                            .when(!vm.rows.is_empty(), |d| d.rounded_t(m.radius_xl))
+                            .child(below),
+                    ),
                 )
                 .into_any_element();
         }
@@ -265,11 +311,21 @@ pub fn render(
             shell.read(cx).app().load_more(src.clone());
         }
         match vm.rows.get(row) {
-            Some(data) => div()
-                .w_full()
-                .px(m.space_6)
-                .child(track_row("track", row, data, &tracks, &vm.context, &shell))
-                .into_any_element(),
+            Some(data) => {
+                let last = row + 1 == vm.rows.len();
+                div()
+                    .w_full()
+                    .px(m.space_6)
+                    .child(
+                        div()
+                            .w_full()
+                            .px(m.space_4)
+                            .bg(t.colors.card)
+                            .when(last, |d| d.rounded_b(m.radius_xl))
+                            .child(track_row("track", row, data, &tracks, &vm.context, &shell)),
+                    )
+                    .into_any_element()
+            }
             None => div().into_any_element(),
         }
     })

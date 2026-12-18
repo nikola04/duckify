@@ -152,9 +152,9 @@ impl Render for TextField {
             .h(m.search_height)
             .px(m.space_4 - m.space_1)
             .rounded(if t.is_windows() {
-                m.radius_md
+                m.radius_lg
             } else {
-                m.radius_lg - m.space_1
+                m.search_height / 2.
             })
             .bg(c.fill)
             .text_size(m.text_base)

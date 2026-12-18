@@ -61,6 +61,7 @@ icons! {
     Pencil => "pencil", r#"<path d="M4 20l1-4.5L15.5 5a2 2 0 0 1 3 3L8 18.5z" fill="none" stroke="black" stroke-width="1.8" stroke-linejoin="round"/>"#;
     Plus => "plus", r#"<path d="M12 5v14M5 12h14" stroke="black" stroke-width="2" stroke-linecap="round"/>"#;
     More => "more", r#"<circle cx="5" cy="12" r="1.8" fill="black"/><circle cx="12" cy="12" r="1.8" fill="black"/><circle cx="19" cy="12" r="1.8" fill="black"/>"#;
+    Warning => "warning", r#"<path fill-rule="evenodd" d="M10.3 4.2a2 2 0 0 1 3.4 0l8.3 14.3a2 2 0 0 1-1.7 3H3.7a2 2 0 0 1-1.7-3zM11 9h2v6h-2zM12 16.7a1.2 1.2 0 1 0 0 2.4a1.2 1.2 0 1 0 0-2.4z" fill="black"/>"#;
     Clock => "clock", r#"<circle cx="12" cy="12" r="8" fill="none" stroke="black" stroke-width="1.8"/><path d="M12 8v4l3 2" fill="none" stroke="black" stroke-width="1.8" stroke-linecap="round"/>"#;
     WinMinimize => "win-minimize", r#"<path d="M6 12h12" stroke="black" stroke-width="1.2"/>"#;
     WinMaximize => "win-maximize", r#"<rect x="6.5" y="6.5" width="11" height="11" rx="1.5" fill="none" stroke="black" stroke-width="1.2"/>"#;

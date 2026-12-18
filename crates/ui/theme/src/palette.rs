@@ -39,6 +39,10 @@ pub struct Palette {
     /// Hover za dugme "zatvori" u Windows naslovnoj traci.
     pub caption_close_hover: Hsla,
     pub danger: Hsla,
+    /// Rounded cards and panels on the home screen and the icon rail.
+    pub card: Hsla,
+    /// A card under the pointer.
+    pub card_hover: Hsla,
 }
 
 fn c(hex: u32) -> Hsla {
@@ -81,6 +85,8 @@ impl Palette {
             focus_ring: c(0x5e5ce699),
             caption_close_hover: c(0xc42b1cff),
             danger: c(0xff6961ff),
+            card: c(0x21212cff),
+            card_hover: c(0x2a2a37ff),
         }
     }
 
@@ -108,6 +114,8 @@ impl Palette {
             focus_ring: c(0x5856d699),
             caption_close_hover: c(0xc42b1cff),
             danger: c(0xd70015ff),
+            card: c(0xf2f2f7ff),
+            card_hover: c(0xe8e8efff),
         }
     }
 

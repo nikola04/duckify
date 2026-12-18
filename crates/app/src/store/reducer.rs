@@ -38,7 +38,10 @@ pub fn reduce(state: &mut AppState, action: Action) {
                     state.search.results = Some(r);
                     state.search.error = None;
                 }
-                Err(e) => state.search.error = Some(e.to_string()),
+                Err(e) => {
+                    state.search.error = Some(e.to_string());
+                    push_notice(state, e.to_string());
+                }
             }
         }
         Action::PlaylistsLoading => state.library.playlists = Loadable::Loading,
@@ -52,7 +55,10 @@ pub fn reduce(state: &mut AppState, action: Action) {
         Action::PlaylistsLoaded(r) => {
             state.library.playlists = match r {
                 Ok(p) => Loadable::Loaded(p),
-                Err(e) => Loadable::Failed(e.to_string()),
+                Err(e) => {
+                    push_notice(state, e.to_string());
+                    Loadable::Failed(e.to_string())
+                }
             }
         }
         Action::TracksRemoved { source, tracks } => {
@@ -146,6 +152,7 @@ pub fn reduce(state: &mut AppState, action: Action) {
                 Err(e) => {
                     list.complete = true;
                     list.error = Some(e.to_string());
+                    push_notice(state, e.to_string());
                 }
             }
         }

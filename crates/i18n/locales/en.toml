@@ -2,12 +2,14 @@
 # Placeholders: {name}. Plurals: .one / .other (other languages may add .few).
 
 [nav]
+library = "Library"
 home = "Home"
 saved = "Liked Songs"
 search = "Search"
 settings = "Settings"
 
 [common]
+load_failed = "Couldn't load."
 loading = "Loading…"
 error = "Error: {error}"
 
@@ -37,10 +39,22 @@ one = "{n} song"
 other = "{n} songs"
 
 [home]
+show_all = "Show all"
 greeting = "Hi, {name}"
 welcome = "Welcome"
 your_playlists = "Your playlists"
 no_playlists = "No playlists yet."
+now_playing = "Now playing"
+collection = "Your collection"
+saved_hint = "Every song you saved, in one place."
+for_you = "Playlists for you"
+library = "Library"
+play = "Play"
+pause = "Pause"
+open = "Open"
+lyrics = "Lyrics"
+open_album = "Open album"
+folder_empty = "Drag a playlist onto the folder"
 
 [sidebar]
 playlists = "Playlists"

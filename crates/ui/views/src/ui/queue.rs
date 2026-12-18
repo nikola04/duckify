@@ -48,49 +48,47 @@ fn entry_row(e: &QueueEntry, app: &AppHandle, t: &Theme) -> Stateful<Div> {
         )
 }
 
+/// A rounded section card of the side panel.
+fn card(t: &Theme) -> Div {
+    let (c, m) = (t.colors, t.metrics.clone());
+    div()
+        .flex()
+        .flex_col()
+        .gap(m.space_4)
+        .p(m.space_6)
+        .rounded(m.radius_xl)
+        .bg(c.card)
+}
+
 pub fn render(vm: &QueueVm, shell: &Entity<ShellVm>, t: &Theme, cx: &App) -> impl IntoElement {
     let (c, m) = (t.colors, t.metrics.clone());
     let app = shell.read(cx).app().clone();
     let shell = shell.clone();
-    let inner = m.queue_width - m.space_6 * 2.;
-    let mut col = div()
-        .id("queue-panel")
-        .flex()
-        .flex_col()
-        .flex_none()
-        .w(m.queue_width)
-        .h_full()
-        .gap(m.space_4)
-        .px(m.space_6)
-        .pt(m.space_6)
-        .pb(m.bar_clearance())
-        .border_l_1()
-        .border_color(c.separator)
-        .overflow_y_scroll()
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .child(
-                    div()
-                        .text_size(m.text_title - gpui::px(2.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(c.text)
-                        .child(duckify_i18n::t("queue.now_playing")),
-                )
-                .child(
-                    IconButton::new("queue-close", IconName::Close)
-                        .on_click(move |_, cx| shell.update(cx, |s, cx| s.toggle_queue(cx))),
-                ),
-        );
+    let inner = m.queue_width - m.space_4 - m.space_6 * 2.;
+    let mut now = card(t).flex_none().child(
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .child(
+                div()
+                    .text_size(m.text_title - gpui::px(2.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(c.text)
+                    .child(duckify_i18n::t("queue.now_playing")),
+            )
+            .child(
+                IconButton::new("queue-close", IconName::Close)
+                    .on_click(move |_, cx| shell.update(cx, |s, cx| s.toggle_queue(cx))),
+            ),
+    );
     match &vm.current {
         Some(cur) => {
-            col = col
+            now = now
                 .child(
                     Cover::new(cur.cover_seed.clone(), inner)
                         .url(cur.cover_url_large.clone())
-                        .radius(m.radius_lg),
+                        .radius(m.radius_lg + gpui::px(2.)),
                 )
                 .child(
                     div()
@@ -113,7 +111,7 @@ pub fn render(vm: &QueueVm, shell: &Entity<ShellVm>, t: &Theme, cx: &App) -> imp
                 );
         }
         None => {
-            col = col.child(
+            now = now.child(
                 div()
                     .text_size(m.text_base)
                     .text_color(c.text_muted)
@@ -121,15 +119,47 @@ pub fn render(vm: &QueueVm, shell: &Entity<ShellVm>, t: &Theme, cx: &App) -> imp
             );
         }
     }
+    let has_next = !vm.up_next.is_empty() || !vm.next_in_context.is_empty();
+    let mut next = div()
+        .id("queue-next")
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h(Pixels::ZERO)
+        .gap(m.space_2)
+        .p(m.space_4)
+        .rounded(m.radius_xl)
+        .bg(c.card)
+        .overflow_y_scroll();
     if !vm.up_next.is_empty() {
-        col = col
-            .child(section_label(t, duckify_i18n::t("queue.up_next_manual")).mt(m.space_3))
+        next = next
+            .child(
+                section_label(t, duckify_i18n::t("queue.up_next_manual"))
+                    .px(m.space_3)
+                    .pt(m.space_2),
+            )
             .children(vm.up_next.iter().map(|e| entry_row(e, &app, t)));
     }
     if !vm.next_in_context.is_empty() {
-        col = col
-            .child(section_label(t, duckify_i18n::t("queue.up_next")).mt(m.space_3))
+        next = next
+            .child(
+                section_label(t, duckify_i18n::t("queue.up_next"))
+                    .px(m.space_3)
+                    .pt(m.space_2),
+            )
             .children(vm.next_in_context.iter().map(|e| entry_row(e, &app, t)));
     }
-    col
+    div()
+        .id("queue-panel")
+        .flex()
+        .flex_col()
+        .flex_none()
+        .w(m.queue_width)
+        .h_full()
+        .gap(m.space_4)
+        .pr(m.space_4)
+        .pt(m.space_3)
+        .pb(m.bar_clearance())
+        .child(now)
+        .when(has_next, |d| d.child(next))
 }

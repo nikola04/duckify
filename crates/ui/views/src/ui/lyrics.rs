@@ -203,7 +203,11 @@ pub fn render(
         .overflow_y_scroll()
         .track_scroll(scroll)
         .px(m.space_8)
-        .pb(m.bar_clearance() + px(120.))
+        .pb(if full {
+            m.bar_clearance()
+        } else {
+            Pixels::ZERO
+        } + px(120.))
         .when(full, |d| d.flex().flex_col().items_center().px(px(96.)))
         .children(lines)
         .with_animation(
@@ -211,6 +215,24 @@ pub fn render(
             Animation::new(Duration::from_millis(420)).with_easing(ease_out_quint()),
             |d, v| d.opacity(v),
         );
+
+    // In the main view the lyrics sit on a rounded card like the other pages;
+    // the full window keeps the edge-to-edge wash.
+    let panel = div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_w(Pixels::ZERO)
+        .min_h(Pixels::ZERO)
+        .overflow_hidden()
+        .bg(linear_gradient(
+            180.,
+            linear_color_stop(c.header_tint, 0.),
+            linear_color_stop(if full { c.panel } else { c.card }, 0.9),
+        ))
+        .when(!full, |d| d.rounded(m.radius_xl))
+        .child(top)
+        .child(body);
 
     // Opening the view, and switching to and from the full window, slide it in.
     div()
@@ -220,13 +242,10 @@ pub fn render(
         .flex_1()
         .min_w(Pixels::ZERO)
         .h_full()
-        .bg(linear_gradient(
-            180.,
-            linear_color_stop(c.header_tint, 0.),
-            linear_color_stop(c.panel, 0.9),
-        ))
-        .child(top)
-        .child(body)
+        .when(!full, |d| {
+            d.px(m.space_6).pt(m.space_3).pb(m.bar_clearance())
+        })
+        .child(panel)
         .with_animation(
             SharedString::from(format!("lyrics-view-{full}")),
             Animation::new(Duration::from_millis(380)).with_easing(ease_out_quint()),

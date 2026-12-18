@@ -11,6 +11,8 @@ pub enum Route {
     Album(AlbumId),
     Search,
     Settings,
+    /// Everything in the library (Liked Songs, folders, playlists).
+    Library,
     /// Lyrics of the playing song, filling the main view.
     Lyrics,
 }

@@ -2,12 +2,14 @@
 # Množina: .one (1, 21…) / .few (2–4, 22–24…) / .other.
 
 [nav]
+library = "Biblioteka"
 home = "Početna"
 saved = "Omiljene pesme"
 search = "Pretraga"
 settings = "Podešavanja"
 
 [common]
+load_failed = "Nije moglo da se učita."
 loading = "Učitavanje…"
 error = "Greška: {error}"
 
@@ -38,10 +40,22 @@ few = "{n} pesme"
 other = "{n} pesama"
 
 [home]
+show_all = "Prikaži sve"
 greeting = "Zdravo, {name}"
 welcome = "Dobro došao"
 your_playlists = "Tvoje plejliste"
 no_playlists = "Još nema plejlista."
+now_playing = "Sada svira"
+collection = "Tvoja kolekcija"
+saved_hint = "Sve pesme koje si sačuvao, na jednom mestu."
+for_you = "Plejliste za tebe"
+library = "Biblioteka"
+play = "Pusti"
+pause = "Pauziraj"
+open = "Otvori"
+lyrics = "Tekst pesme"
+open_album = "Otvori album"
+folder_empty = "Prevuci plejlistu na folder"
 
 [sidebar]
 playlists = "Plejliste"

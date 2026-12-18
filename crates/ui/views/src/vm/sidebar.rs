@@ -8,6 +8,7 @@ use duckify_domain::PlaylistId;
 pub enum NavSection {
     Home,
     Saved,
+    Library,
     Search,
     Settings,
 }
@@ -17,6 +18,7 @@ impl NavSection {
         match self {
             Self::Home => Route::Home,
             Self::Saved => Route::Saved,
+            Self::Library => Route::Library,
             Self::Search => Route::Search,
             Self::Settings => Route::Settings,
         }
@@ -26,6 +28,7 @@ impl NavSection {
         duckify_i18n::t(match self {
             Self::Home => "nav.home",
             Self::Saved => "nav.saved",
+            Self::Library => "nav.library",
             Self::Search => "nav.search",
             Self::Settings => "nav.settings",
         })
@@ -45,6 +48,8 @@ pub struct PlaylistEntry {
     /// "Playlist · owner".
     pub subtitle: String,
     pub selected: bool,
+    /// Number of tracks (as Spotify reports it).
+    pub tracks: u32,
     pub cover_url: Option<String>,
     pub cover_url_large: Option<String>,
     /// Folder holding it (`None` = top level).
@@ -78,14 +83,14 @@ pub struct SidebarVm {
 }
 
 impl SidebarVm {
-    /// `settings_in_nav`: Windows drži Podešavanja dole u navigaciji.
+    /// `settings_in_nav`: Settings sits at the bottom of the icon rail.
     pub fn from_state(
         s: &AppState,
         route: &Route,
         settings_in_nav: bool,
         layout: &LibraryLayout,
     ) -> Self {
-        let mut sections = vec![NavSection::Home, NavSection::Search];
+        let mut sections = vec![NavSection::Home, NavSection::Saved, NavSection::Library];
         if settings_in_nav {
             sections.push(NavSection::Settings);
         }
@@ -113,6 +118,7 @@ impl SidebarVm {
                             )],
                         ),
                         folder: layout.folder_of(&p.id),
+                        tracks: p.total_tracks,
                         selected: matches!(route, Route::Playlist(id) if *id == p.id),
                         cover_url: super::image_url(&p.images, super::COVER_SMALL),
                         cover_url_large: super::image_url(&p.images, super::COVER_MEDIUM),
@@ -161,7 +167,8 @@ impl SidebarVm {
             .library
             .iter()
             .map(|e| match e {
-                LibraryEntry::Saved { selected } => usize::from(*selected),
+                // Liked Songs is also a rail button; count it once.
+                LibraryEntry::Saved { .. } => 0,
                 LibraryEntry::Folder { children, .. } => {
                     children.iter().filter(|p| p.selected).count()
                 }
@@ -198,7 +205,7 @@ mod tests {
             &LibraryLayout::default(),
         );
         assert!(vm.playlists[1].selected && !vm.playlists[0].selected);
-        assert_eq!(vm.nav.len(), 2);
+        assert_eq!(vm.nav.len(), 3);
     }
 
     #[test]

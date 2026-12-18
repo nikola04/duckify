@@ -17,7 +17,7 @@ fn quality_badge(q: String, t: &Theme) -> Div {
         .flex_none()
         .px(m.space_2 + m.space_1)
         .py(px(2.))
-        .rounded(m.radius_sm)
+        .rounded(px(10.))
         .border_1()
         .border_color(c.separator)
         .text_size(m.text_xs)
@@ -39,7 +39,7 @@ fn quality_icon(q: String, t: &Theme) -> Div {
         .items_center()
         .justify_center()
         .size(m.bar_button)
-        .rounded(m.radius_sm)
+        .rounded(m.bar_button / 2.)
         .child(Icon::new(IconName::Quality).size(m.icon_md))
         .child(
             div()
@@ -173,16 +173,24 @@ impl BarSizes {
             + l.slider * (self.slider + self.gap)
     }
 
-    /// Jačina je uvek ikonica; klizač se otvara pod mišem (`open` je koliko je
-    /// otvoren). Ako sa njim ne staje, kriju se kvalitet, uređaji pa tekst
-    /// pesme, tim redom, koliko god treba.
+    /// If everything fits, the volume slider is always shown. Otherwise volume
+    /// is an icon whose slider opens on hover (`open` is how far, animated);
+    /// while open, quality, devices and lyrics hide in that order as needed.
     fn layout(&self, bar_width: f32, open: f32) -> RightLayout {
         let budget = bar_width - self.fixed;
-        let mut l = RightLayout {
-            slider: open.clamp(0., 1.),
+        // Wide enough for everything: the slider stays out for good.
+        let full = RightLayout {
+            slider: 1.,
             quality: true,
             lyrics: true,
             devices: true,
+        };
+        if self.right_width(full) <= budget {
+            return full;
+        }
+        let mut l = RightLayout {
+            slider: open.clamp(0., 1.),
+            ..full
         };
         for hide in [
             |l: &mut RightLayout| l.quality = false,
@@ -269,7 +277,8 @@ pub fn render(
             div().flex_none().child(
                 Cover::new(vm.cover_seed.clone(), m.bar_cover)
                     .url(vm.cover_url.clone())
-                    .radius(m.radius_sm + px(1.)),
+                    // Concentric with the bar's rounded corner.
+                    .radius((m.radius_bar - (m.bar_height - m.bar_cover) / 2.).max(m.radius_sm)),
             ),
         )
         .child(
@@ -512,8 +521,8 @@ pub fn render(
         .flex()
         .items_center()
         .gap(m.space_4)
-        .pl(m.space_3)
-        .pr(m.space_4 - m.space_1)
+        .pl(m.space_3 + m.space_1)
+        .pr(m.space_4)
         .rounded(m.radius_bar)
         .bg(c.bar)
         .border(px(0.5))
@@ -567,6 +576,14 @@ mod tests {
             mute: 18.,
             slider: 104.,
         }
+    }
+
+    #[test]
+    fn wide_bar_keeps_slider_out() {
+        let s = sizes();
+        let l = s.layout(2000., 0.);
+        assert_eq!(l.slider, 1.);
+        assert!(l.quality && l.lyrics && l.devices);
     }
 
     #[test]

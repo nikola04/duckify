@@ -42,6 +42,8 @@ pub struct Metrics {
     pub radius_md: Pixels,
     pub radius_lg: Pixels,
     pub radius_bar: Pixels,
+    /// Large cards and panels (home sections).
+    pub radius_xl: Pixels,
 
     // --- raspored ---
     pub titlebar_height: Pixels,
@@ -105,7 +107,8 @@ impl Metrics {
                 radius_sm: px(4.),
                 radius_md: px(4.),
                 radius_lg: px(8.),
-                radius_bar: px(8.),
+                radius_bar: px(12.),
+                radius_xl: px(12.),
                 titlebar_height: px(48.),
                 traffic_light_inset: px(0.),
                 nav_item_height: px(40.),
@@ -139,10 +142,11 @@ impl Metrics {
             radius_sm: px(5.),
             radius_md: px(7.),
             radius_lg: px(10.),
-            radius_bar: px(14.),
+            radius_bar: px(22.),
+            radius_xl: px(22.),
             titlebar_height: px(52.),
             traffic_light_inset: px(52.),
-            sidebar_width: px(264.),
+            sidebar_width: px(76.),
             queue_width: px(300.),
             nav_item_height: px(40.),
             nav_cover: px(32.),
