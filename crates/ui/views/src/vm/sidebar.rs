@@ -43,6 +43,8 @@ pub struct PlaylistEntry {
     pub id: PlaylistId,
     pub name: String,
     pub selected: bool,
+    pub cover_url: Option<String>,
+    pub cover_url_large: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -74,6 +76,8 @@ impl SidebarVm {
                         id: p.id.clone(),
                         name: p.name.clone(),
                         selected: matches!(route, Route::Playlist(id) if *id == p.id),
+                        cover_url: super::image_url(&p.images, super::COVER_SMALL),
+                        cover_url_large: super::image_url(&p.images, super::COVER_MEDIUM),
                     })
                     .collect(),
                 false,

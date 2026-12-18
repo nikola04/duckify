@@ -1396,6 +1396,7 @@ dependencies = [
  "duckify-app",
  "duckify-audio-out",
  "duckify-domain",
+ "duckify-images",
  "duckify-librespot",
  "duckify-media-keys",
  "duckify-mixer",
@@ -1449,6 +1450,16 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "duckify-images"
+version = "0.1.0"
+dependencies = [
+ "reqwest 0.13.5",
+ "tempfile",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

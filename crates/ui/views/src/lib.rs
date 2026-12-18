@@ -19,12 +19,14 @@ pub use shell_vm::{ShellVm, SEEK_STEP};
 pub use ui::shell::{bind_keys, Shell};
 
 use duckify_app::AppHandle;
+pub use duckify_components::Covers;
 use duckify_components::IconAssets;
 use duckify_theme::{Appearance, Metrics, Platform, PlatformChrome, Theme};
 use gpui::{
     point, px, size, App, AppContext, Bounds, TaskExt, TitlebarOptions, WindowBackgroundAppearance,
     WindowBounds, WindowOptions,
 };
+use tokio::sync::mpsc;
 
 /// Početna veličina prozora.
 const WINDOW_SIZE: (f32, f32) = (1280., 820.);
@@ -34,11 +36,28 @@ const WINDOW_MIN: (f32, f32) = (880., 560.);
 ///
 /// Mora se zvati na glavnoj niti (macOS to zahteva), dok tokio runtime sa servisima
 /// aplikacije radi u pozadinskim nitima (`AppBuilder::build` u `rt.block_on`/`enter`).
-pub fn run(app: AppHandle) {
+///
+/// `covers`: izvor omota i kanal koji javlja da je nova slika stigla (prozor se
+/// tada ponovo iscrta). Bez njega se crtaju samo gradijenti.
+pub fn run(app: AppHandle, covers: Option<(Covers, mpsc::UnboundedReceiver<()>)>) {
     gpui_platform::application()
         .with_assets(IconAssets)
         .run(move |cx: &mut App| {
             Theme::for_current_platform(Appearance::Dark).install(cx);
+            if let Some((covers, mut ready)) = covers {
+                cx.set_global(covers);
+                cx.spawn(async move |cx| {
+                    while ready.recv().await.is_some() {
+                        // Više slika stiže odjednom: jedno crtanje za sve, najviše 10 puta u sekundi.
+                        cx.background_executor()
+                            .timer(std::time::Duration::from_millis(100))
+                            .await;
+                        while ready.try_recv().is_ok() {}
+                        cx.update(|cx| cx.refresh_windows());
+                    }
+                })
+                .detach();
+            }
             bind_keys(cx);
             let options = window_options(Platform::current(), cx);
             cx.open_window(options, move |window, cx| {

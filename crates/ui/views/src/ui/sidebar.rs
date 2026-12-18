@@ -49,7 +49,7 @@ pub fn render(vm: &SidebarVm, shell: &Entity<ShellVm>, t: &Theme) -> impl IntoEl
             NavItem::new(
                 gpui::SharedString::from(format!("pl-{}", p.id)),
                 p.name.clone(),
-                NavLeading::Cover(p.id.to_string().into()),
+                NavLeading::Cover(p.id.to_string().into(), p.cover_url.clone().map(Into::into)),
             )
             .selected(p.selected)
             .on_click(move |_, cx| {

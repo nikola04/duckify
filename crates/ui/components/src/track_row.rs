@@ -12,6 +12,8 @@ pub struct TrackRowData {
     pub number: usize,
     /// Seme za omot (ID pesme ili albuma).
     pub cover_seed: SharedString,
+    /// URL omota (ako ga ima).
+    pub cover_url: Option<SharedString>,
     pub title: SharedString,
     pub artist: SharedString,
     pub album: SharedString,
@@ -151,7 +153,7 @@ impl RenderOnce for TrackRow {
                     .min_w(Pixels::ZERO)
                     .items_center()
                     .gap(m.space_4 - m.space_1)
-                    .child(Cover::new(d.cover_seed, m.row_cover))
+                    .child(Cover::new(d.cover_seed, m.row_cover).url(d.cover_url))
                     .child(
                         div()
                             .flex()

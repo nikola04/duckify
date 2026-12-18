@@ -14,6 +14,7 @@ pub struct TrackListVm {
     pub title: String,
     pub subtitle: String,
     pub cover_seed: String,
+    pub cover_url: Option<String>,
     pub rows: Vec<TrackRowData>,
     pub tracks: Vec<Track>,
     pub context: PlayContext,
@@ -35,6 +36,7 @@ pub fn track_row(
             .as_ref()
             .map_or_else(|| t.id.to_string(), |a| a.id.to_string())
             .into(),
+        cover_url: super::track_cover(t, super::COVER_SMALL).map(Into::into),
         title: t.name.clone().into(),
         artist: t.artist_names().into(),
         album: t
@@ -104,6 +106,7 @@ impl TrackListVm {
                 title: fallback_title,
                 subtitle: String::new(),
                 cover_seed: seed,
+                cover_url: None,
                 rows: Vec::new(),
                 tracks: Vec::new(),
                 context,
@@ -122,6 +125,19 @@ impl TrackListVm {
                 .filter(|t| !t.is_empty())
                 .unwrap_or(fallback_title),
             subtitle,
+            cover_url: match route {
+                Route::Playlist(id) => s
+                    .library
+                    .playlists
+                    .loaded()
+                    .and_then(|ps| ps.iter().find(|p| &p.id == id))
+                    .and_then(|p| super::image_url(&p.images, super::COVER_LARGE)),
+                Route::Album(_) => list
+                    .tracks
+                    .first()
+                    .and_then(|t| super::track_cover(t, super::COVER_LARGE)),
+                _ => None,
+            },
             cover_seed: seed,
             rows: list
                 .tracks

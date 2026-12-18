@@ -13,11 +13,13 @@ pub enum SearchItem {
         id: AlbumId,
         name: String,
         subtitle: String,
+        cover_url: Option<String>,
     },
     Playlist {
         id: PlaylistId,
         name: String,
         subtitle: String,
+        cover_url: Option<String>,
     },
 }
 
@@ -51,12 +53,14 @@ impl SearchVm {
                             .map(|x| x.name.as_str())
                             .collect::<Vec<_>>()
                             .join(", "),
+                        cover_url: super::image_url(&a.images, super::COVER_SMALL),
                     })
                     .collect();
                 items.extend(r.playlists.items.iter().map(|p| SearchItem::Playlist {
                     id: p.id.clone(),
                     name: p.name.clone(),
                     subtitle: p.owner.display_name.clone().unwrap_or_default(),
+                    cover_url: super::image_url(&p.images, super::COVER_SMALL),
                 }));
                 (
                     r.tracks.items.clone(),

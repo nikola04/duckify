@@ -113,7 +113,11 @@ fn hero(vm: &TrackListVm, tracks: &Rc<Vec<Track>>, shell: &Entity<ShellVm>, t: &
         .pt(m.space_8)
         .pb(m.space_6 + m.space_2)
         .bg(c.header_tint)
-        .child(Cover::new(vm.cover_seed.clone(), m.header_cover).radius(m.radius_lg))
+        .child(
+            Cover::new(vm.cover_seed.clone(), m.header_cover)
+                .url(vm.cover_url.clone())
+                .radius(m.radius_lg),
+        )
         .child(
             div()
                 .flex()

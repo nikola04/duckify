@@ -18,3 +18,24 @@ pub use search::{SearchItem, SearchVm};
 pub use settings::SettingsVm;
 pub use sidebar::{NavEntry, NavSection, PlaylistEntry, SidebarVm};
 pub use track_list::{track_row, TrackListVm};
+
+use duckify_domain::{best_image, Image, Track};
+
+/// Mali omot (redovi, sidebar, traka): Spotify nudi 64 px.
+pub const COVER_SMALL: u32 = 64;
+/// Srednji (kartice na početnoj).
+pub const COVER_MEDIUM: u32 = 300;
+/// Veliki (zaglavlje liste, desni panel).
+pub const COVER_LARGE: u32 = 600;
+
+/// URL slike najbliže traženoj širini.
+pub fn image_url(images: &[Image], min_width: u32) -> Option<String> {
+    best_image(images, min_width).map(|i| i.url.clone())
+}
+
+/// URL omota albuma pesme.
+pub fn track_cover(t: &Track, min_width: u32) -> Option<String> {
+    t.album
+        .as_ref()
+        .and_then(|a| image_url(&a.images, min_width))
+}

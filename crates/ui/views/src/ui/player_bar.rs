@@ -81,7 +81,11 @@ pub fn render(
         .min_w(Pixels::ZERO)
         .items_center()
         .gap(m.space_3 + m.space_1)
-        .child(Cover::new(vm.cover_seed.clone(), m.bar_cover).radius(m.radius_sm + px(1.)))
+        .child(
+            Cover::new(vm.cover_seed.clone(), m.bar_cover)
+                .url(vm.cover_url.clone())
+                .radius(m.radius_sm + px(1.)),
+        )
         .child(
             div()
                 .flex()

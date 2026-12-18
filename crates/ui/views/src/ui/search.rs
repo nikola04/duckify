@@ -39,18 +39,30 @@ pub fn render(vm: &SearchVm, shell: &Entity<ShellVm>, t: &Theme) -> impl IntoEle
                 .flex_wrap()
                 .gap(m.space_4)
                 .children(vm.items.iter().map(|item| {
-                    let (key, name, sub, route) = match item {
-                        SearchItem::Album { id, name, subtitle } => (
+                    let (key, name, sub, route, url) = match item {
+                        SearchItem::Album {
+                            id,
+                            name,
+                            subtitle,
+                            cover_url,
+                        } => (
                             id.to_string(),
                             name.clone(),
                             subtitle.clone(),
                             Route::Album(id.clone()),
+                            cover_url.clone(),
                         ),
-                        SearchItem::Playlist { id, name, subtitle } => (
+                        SearchItem::Playlist {
+                            id,
+                            name,
+                            subtitle,
+                            cover_url,
+                        } => (
                             id.to_string(),
                             name.clone(),
                             subtitle.clone(),
                             Route::Playlist(id.clone()),
+                            cover_url.clone(),
                         ),
                     };
                     let shell = shell.clone();
@@ -67,7 +79,7 @@ pub fn render(vm: &SearchVm, shell: &Entity<ShellVm>, t: &Theme) -> impl IntoEle
                         .on_click(move |_, _, cx| {
                             shell.update(cx, |s, cx| s.navigate(route.clone(), cx))
                         })
-                        .child(Cover::new(key, m.row_cover + m.space_4))
+                        .child(Cover::new(key, m.row_cover + m.space_4).url(url))
                         .child(
                             div()
                                 .flex()

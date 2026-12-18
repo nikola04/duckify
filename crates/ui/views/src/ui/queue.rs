@@ -24,7 +24,7 @@ fn entry_row(e: &QueueEntry, app: &AppHandle, t: &Theme) -> Stateful<Div> {
         .px(m.space_3)
         .py(m.space_2)
         .rounded(m.radius_md)
-        .child(Cover::new(e.cover_seed.clone(), m.row_cover))
+        .child(Cover::new(e.cover_seed.clone(), m.row_cover).url(e.cover_url.clone()))
         .child(
             div()
                 .flex()
@@ -87,7 +87,11 @@ pub fn render(vm: &QueueVm, shell: &Entity<ShellVm>, t: &Theme, cx: &App) -> imp
     match &vm.current {
         Some(cur) => {
             col = col
-                .child(Cover::new(cur.cover_seed.clone(), inner).radius(m.radius_lg))
+                .child(
+                    Cover::new(cur.cover_seed.clone(), inner)
+                        .url(cur.cover_url_large.clone())
+                        .radius(m.radius_lg),
+                )
                 .child(
                     div()
                         .flex()

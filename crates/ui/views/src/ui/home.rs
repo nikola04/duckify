@@ -37,7 +37,11 @@ pub fn render(
                 .on_click(move |_, _, cx| {
                     shell.update(cx, |s, cx| s.navigate(Route::Playlist(id.clone()), cx))
                 })
-                .child(Cover::new(p.id.to_string(), px(CARD_COVER)).radius(m.radius_lg))
+                .child(
+                    Cover::new(p.id.to_string(), px(CARD_COVER))
+                        .url(p.cover_url_large.clone())
+                        .radius(m.radius_lg),
+                )
                 .child(
                     div()
                         .truncate()

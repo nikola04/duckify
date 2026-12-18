@@ -190,3 +190,20 @@ pub fn build(args: &Args) -> anyhow::Result<App> {
     let app = builder.build()?;
     Ok(app)
 }
+
+/// Omoti sa diska (preuzimaju se u pozadini). U demo režimu nema slika.
+pub fn covers(
+    args: &Args,
+    rt: tokio::runtime::Handle,
+) -> Option<(
+    duckify_views::Covers,
+    tokio::sync::mpsc::UnboundedReceiver<()>,
+)> {
+    if args.demo {
+        return None;
+    }
+    let dir = AppPaths::system().ok()?.cache_dir.join("covers");
+    let (store, ready) = duckify_images::CoverStore::new(dir, rt);
+    let lookup = move |url: &str| store.local(url);
+    Some((duckify_views::Covers(Arc::new(lookup)), ready))
+}

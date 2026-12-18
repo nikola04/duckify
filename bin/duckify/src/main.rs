@@ -41,7 +41,8 @@ fn main() -> anyhow::Result<()> {
         std::future::pending::<()>().await;
     });
     handle.login();
-    duckify_views::run(handle);
+    let covers = wiring::covers(&args, rt.handle().clone());
+    duckify_views::run(handle, covers);
     drop(app);
     Ok(())
 }

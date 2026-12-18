@@ -18,7 +18,7 @@ mod track_row;
 
 pub use button::{IconButton, PillButton, PillStyle};
 pub use caption::WindowCaption;
-pub use cover::Cover;
+pub use cover::{Cover, Covers};
 pub use format::{format_duration, format_total};
 pub use icon::{Icon, IconAssets, IconName};
 pub use nav::{NavItem, NavLeading};
