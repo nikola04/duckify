@@ -34,6 +34,8 @@ pub struct DevicesMenu {
     pub current: Option<String>,
     /// The user's choice (`None` = system default).
     pub selected: Option<String>,
+    /// Spotify Connect devices on the account (filled from app state at render).
+    pub connect: duckify_app::Loadable<Vec<duckify_domain::ConnectDevice>>,
 }
 
 /// Koliko dugo poruka stoji pre nego što se sama skloni.
@@ -197,10 +199,12 @@ impl ShellVm {
                 let sel = cx
                     .try_global::<crate::Hooks>()
                     .and_then(|h| h.outputs.clone());
+                self.app.load_devices();
                 sel.map(|o| DevicesMenu {
                     outputs: o.devices(),
                     current: o.current(),
                     selected: o.selected(),
+                    connect: duckify_app::Loadable::Loading,
                 })
             }
         };
@@ -221,6 +225,13 @@ impl ShellVm {
         {
             o.select(device.clone());
         }
+        self.devices = None;
+        cx.notify();
+    }
+
+    /// Continues the current track on a Spotify Connect device.
+    pub fn play_on_device(&mut self, id: String, cx: &mut Context<Self>) {
+        self.app.play_on_device(id);
         self.devices = None;
         cx.notify();
     }

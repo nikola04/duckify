@@ -100,9 +100,12 @@ action_save = "Saving"
 action_remove = "Removing"
 action_add_to_playlist = "Adding to playlist"
 action_remove_from_playlist = "Removing from playlist"
+action_play_on_device = "Playing on the device"
 
 [devices]
 title = "Devices"
 this_computer = "This computer"
 system_default = "System default"
 on_account = "On your account"
+none = "No other devices. Open Spotify on your phone or speaker and it will show up here."
+loading = "Looking for devices…"

@@ -163,6 +163,25 @@ impl AppHandle {
         self.lib(LibraryRequest::OpenSaved);
     }
 
+    /// Reads the account's Spotify Connect devices.
+    pub fn load_devices(&self) {
+        self.lib(LibraryRequest::LoadDevices);
+    }
+
+    /// Moves playback to a Connect device: pauses here and continues the current
+    /// track at the same position there.
+    pub fn play_on_device(&self, device: String) {
+        let s = self.state();
+        let track = s.playback.track.clone();
+        let position = s.playback.position;
+        self.pause();
+        self.lib(LibraryRequest::PlayOn {
+            device,
+            track,
+            position,
+        });
+    }
+
     /// Forgets cached lists (memory and disk); they are fetched again when opened.
     pub fn clear_list_cache(&self) {
         self.lib(LibraryRequest::ClearCache);

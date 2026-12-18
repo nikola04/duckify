@@ -46,3 +46,18 @@ pub trait SavedTracks: Send + Sync {
         ids: &[TrackId],
     ) -> impl Future<Output = Result<Vec<bool>, CatalogError>> + Send;
 }
+
+/// Spotify Connect: the account's other devices and moving playback to them.
+pub trait ConnectDevices: Send + Sync {
+    fn devices(
+        &self,
+    ) -> impl Future<Output = Result<Vec<crate::ConnectDevice>, CatalogError>> + Send;
+    /// Starts playing on `device_id`: `track` from `position` if given (continues
+    /// what Duckify was playing), otherwise moves the account's current playback.
+    fn play_on(
+        &self,
+        device_id: &str,
+        track: Option<&crate::TrackId>,
+        position: std::time::Duration,
+    ) -> impl Future<Output = Result<(), CatalogError>> + Send;
+}

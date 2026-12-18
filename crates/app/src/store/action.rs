@@ -16,6 +16,8 @@ pub enum Action {
         result: Result<SearchResults, CatalogError>,
     },
     PlaylistsLoading,
+    ConnectLoading,
+    ConnectLoaded(Result<Vec<duckify_domain::ConnectDevice>, CatalogError>),
     PlaylistsLoaded(Result<Vec<Playlist>, CatalogError>),
     ListOpened {
         source: ListSource,

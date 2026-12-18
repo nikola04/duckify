@@ -101,9 +101,12 @@ action_save = "Čuvanje"
 action_remove = "Uklanjanje"
 action_add_to_playlist = "Dodavanje u plejlistu"
 action_remove_from_playlist = "Uklanjanje iz plejliste"
+action_play_on_device = "Puštanje na uređaju"
 
 [devices]
 title = "Uređaji"
 this_computer = "Ovaj računar"
 system_default = "Sistemski podrazumevani"
 on_account = "Na tvom nalogu"
+none = "Nema drugih uređaja. Otvori Spotify na telefonu ili zvučniku i pojaviće se ovde."
+loading = "Tražim uređaje…"

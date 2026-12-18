@@ -106,6 +106,19 @@ pub struct Playlist {
     pub snapshot_id: Option<String>,
 }
 
+/// A Spotify Connect device on the user's account (phone, watch, speaker...).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConnectDevice {
+    pub id: String,
+    pub name: String,
+    /// Spotify's device type, e.g. `Smartphone`, `Computer`, `Speaker`, `Watch`.
+    pub kind: String,
+    /// Playing (or paused) on this device right now.
+    pub active: bool,
+    /// Cannot be controlled through the Web API.
+    pub restricted: bool,
+}
+
 /// Profil prijavljenog korisnika.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UserProfile {

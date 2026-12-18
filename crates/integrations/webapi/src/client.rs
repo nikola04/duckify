@@ -327,6 +327,41 @@ impl<A: AuthProvider, H: HttpTransport> PlaylistWriter for WebApiCatalog<A, H> {
     }
 }
 
+impl<A: AuthProvider, H: HttpTransport> duckify_domain::ports::ConnectDevices
+    for WebApiCatalog<A, H>
+{
+    async fn devices(&self) -> Result<Vec<duckify_domain::ConnectDevice>, CatalogError> {
+        let body = self.get("me/player/devices", &[]).await?;
+        mapping::devices(&body)
+    }
+
+    async fn play_on(
+        &self,
+        device_id: &str,
+        track: Option<&TrackId>,
+        position: std::time::Duration,
+    ) -> Result<(), CatalogError> {
+        match track {
+            Some(t) => {
+                let body = serde_json::json!({
+                    "uris": [mapping::track_uri(t)],
+                    "position_ms": position.as_millis() as u64,
+                })
+                .to_string();
+                let q = [("device_id", device_id.to_string())];
+                self.call(Method::Put, "me/player/play", &q, Some(body))
+                    .await?;
+            }
+            None => {
+                let body =
+                    serde_json::json!({ "device_ids": [device_id], "play": true }).to_string();
+                self.call(Method::Put, "me/player", &[], Some(body)).await?;
+            }
+        }
+        Ok(())
+    }
+}
+
 impl<A: AuthProvider, H: HttpTransport> SavedTracks for WebApiCatalog<A, H> {
     async fn saved(&self, page: PageReq) -> Result<Page<Track>, CatalogError> {
         let [limit, offset] = paging(page, PAGE_MAX_LIMIT);

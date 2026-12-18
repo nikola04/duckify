@@ -221,3 +221,19 @@ async fn liked_state_of_playlist_tracks_comes_from_server() {
     let s = until(&h, |s| s.library.liked.contains(&TrackId::new("t3"))).await;
     assert!(!s.library.liked.contains(&TrackId::new("t1")));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn connect_devices_are_loaded_on_request() {
+    let app = app();
+    let h = app.handle();
+    h.load_devices();
+    let s = until(
+        &h,
+        |s| matches!(&s.library.connect, duckify_app::Loadable::Loaded(d) if !d.is_empty()),
+    )
+    .await;
+    let duckify_app::Loadable::Loaded(d) = s.library.connect else {
+        unreachable!()
+    };
+    assert_eq!(d[0].name, "Phone");
+}

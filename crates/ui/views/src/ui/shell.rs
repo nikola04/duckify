@@ -310,7 +310,13 @@ impl Render for Shell {
         let devices = cx
             .try_global::<crate::Hooks>()
             .is_some_and(|h| h.outputs.is_some())
-            .then(|| (true, vm.devices_menu().cloned()));
+            .then(|| {
+                let menu = vm.devices_menu().cloned().map(|mut m| {
+                    m.connect = state.library.connect.clone();
+                    m
+                });
+                (true, menu)
+            });
         let (can_back, can_fwd) = (vm.history().can_back(), vm.history().can_forward());
         let app = vm.app().clone();
 

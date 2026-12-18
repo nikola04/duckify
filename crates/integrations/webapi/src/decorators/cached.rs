@@ -337,6 +337,22 @@ impl<T: PlaylistWriter> PlaylistWriter for Cached<T> {
     }
 }
 
+/// Devices change all the time: never cached.
+impl<T: duckify_domain::ports::ConnectDevices> duckify_domain::ports::ConnectDevices for Cached<T> {
+    async fn devices(&self) -> Result<Vec<duckify_domain::ConnectDevice>, CatalogError> {
+        self.inner.devices().await
+    }
+
+    async fn play_on(
+        &self,
+        device_id: &str,
+        track: Option<&TrackId>,
+        position: Duration,
+    ) -> Result<(), CatalogError> {
+        self.inner.play_on(device_id, track, position).await
+    }
+}
+
 impl<T: SavedTracks> SavedTracks for Cached<T> {
     async fn saved(&self, page: PageReq) -> Result<Page<Track>, CatalogError> {
         self.cached(

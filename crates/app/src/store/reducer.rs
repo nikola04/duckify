@@ -42,6 +42,13 @@ pub fn reduce(state: &mut AppState, action: Action) {
             }
         }
         Action::PlaylistsLoading => state.library.playlists = Loadable::Loading,
+        Action::ConnectLoading => state.library.connect = Loadable::Loading,
+        Action::ConnectLoaded(r) => {
+            state.library.connect = match r {
+                Ok(d) => Loadable::Loaded(d),
+                Err(e) => Loadable::Failed(e.to_string()),
+            }
+        }
         Action::PlaylistsLoaded(r) => {
             state.library.playlists = match r {
                 Ok(p) => Loadable::Loaded(p),

@@ -445,6 +445,27 @@ impl PlaylistWriter for FakeCatalog {
     }
 }
 
+impl crate::ports::ConnectDevices for FakeCatalog {
+    async fn devices(&self) -> Result<Vec<crate::ConnectDevice>, CatalogError> {
+        Ok(vec![crate::ConnectDevice {
+            id: "fake-phone".into(),
+            name: "Phone".into(),
+            kind: "Smartphone".into(),
+            active: false,
+            restricted: false,
+        }])
+    }
+
+    async fn play_on(
+        &self,
+        _device_id: &str,
+        _track: Option<&TrackId>,
+        _position: std::time::Duration,
+    ) -> Result<(), CatalogError> {
+        Ok(())
+    }
+}
+
 impl SavedTracks for FakeCatalog {
     async fn saved(&self, page: PageReq) -> Result<Page<Track>, CatalogError> {
         let ids = self.saved.lock().expect("lock").clone();

@@ -28,6 +28,44 @@ struct ErrorBody {
     message: Option<String>,
 }
 
+#[derive(Deserialize)]
+struct DevicesEnvelope {
+    #[serde(default)]
+    devices: Vec<DeviceJson>,
+}
+
+#[derive(Deserialize)]
+struct DeviceJson {
+    /// Spotify may omit the ID for some devices; those cannot be targeted.
+    id: Option<String>,
+    name: String,
+    #[serde(rename = "type", default)]
+    kind: String,
+    #[serde(default)]
+    is_active: bool,
+    #[serde(default)]
+    is_restricted: bool,
+}
+
+/// `GET /me/player/devices`.
+pub(crate) fn devices(body: &str) -> Result<Vec<duckify_domain::ConnectDevice>, CatalogError> {
+    let env: DevicesEnvelope =
+        serde_json::from_str(body).map_err(|e| CatalogError::Decode(e.to_string()))?;
+    Ok(env
+        .devices
+        .into_iter()
+        .filter_map(|d| {
+            Some(duckify_domain::ConnectDevice {
+                id: d.id?,
+                name: d.name,
+                kind: d.kind,
+                active: d.is_active,
+                restricted: d.is_restricted,
+            })
+        })
+        .collect())
+}
+
 /// Pretvara HTTP status u grešku domena; `Ok(())` za 2xx.
 pub(crate) fn check_status(resp: &HttpResponse) -> Result<(), CatalogError> {
     match resp.status {
@@ -508,6 +546,18 @@ pub(crate) fn contains(body: &str, expected: usize) -> Result<Vec<bool>, Catalog
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn devices_skip_entries_without_id() {
+        let body = r#"{"devices":[
+            {"id":"a1","name":"Phone","type":"Smartphone","is_active":true,"is_restricted":false},
+            {"id":null,"name":"Ghost","type":"Speaker"}
+        ]}"#;
+        let d = devices(body).unwrap();
+        assert_eq!(d.len(), 1);
+        assert_eq!(d[0].name, "Phone");
+        assert!(d[0].active);
+    }
     use super::*;
 
     fn resp(status: u16, body: &str) -> HttpResponse {

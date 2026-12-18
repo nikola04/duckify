@@ -165,6 +165,26 @@ macro_rules! delegate_ports {
                 self.run(true, || self.inner.contains(ids)).await
             }
         }
+
+        impl<T: duckify_domain::ports::ConnectDevices> duckify_domain::ports::ConnectDevices
+            for $ty<T>
+        {
+            async fn devices(
+                &self,
+            ) -> Result<Vec<duckify_domain::ConnectDevice>, duckify_domain::CatalogError> {
+                self.run(true, || self.inner.devices()).await
+            }
+
+            async fn play_on(
+                &self,
+                device_id: &str,
+                track: Option<&duckify_domain::TrackId>,
+                position: std::time::Duration,
+            ) -> Result<(), duckify_domain::CatalogError> {
+                self.run(true, || self.inner.play_on(device_id, track, position))
+                    .await
+            }
+        }
     };
 }
 

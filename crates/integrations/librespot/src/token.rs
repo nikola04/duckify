@@ -11,7 +11,8 @@ use tokio::sync::Mutex;
 /// Ključ pod kojim se refresh token sesije čuva u `SecretStore`.
 pub(crate) const REFRESH_TOKEN_KEY: &str = "spotify-refresh-token";
 /// Ključ za refresh token sopstvene Web API aplikacije.
-pub(crate) const WEB_REFRESH_TOKEN_KEY: &str = "spotify-webapi-refresh-token";
+/// The `-v2` suffix asks for one new login when scopes change (Connect control).
+pub(crate) const WEB_REFRESH_TOKEN_KEY: &str = "spotify-webapi-refresh-token-v2";
 
 /// Token se osvežava ovoliko pre isteka.
 const REFRESH_MARGIN: Duration = Duration::from_secs(60);
@@ -28,6 +29,7 @@ const SCOPES: &[&str] = &[
     "user-library-read",
     "user-library-modify",
     "user-read-playback-state",
+    "user-modify-playback-state",
     "user-read-recently-played",
     "user-top-read",
 ];

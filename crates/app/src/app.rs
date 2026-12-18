@@ -6,8 +6,8 @@ use crate::handle::AppHandle;
 use crate::services::{LibraryService, ListCache, PlayerService, SearchService, SessionService};
 use crate::store::spawn_store;
 use duckify_domain::ports::{
-    AlbumReader, ArtistReader, AudioSink, AuthProvider, CatalogSearch, KeyValueStore,
-    PlaylistReader, PlaylistWriter, SavedTracks, TrackReader, TrackSource,
+    AlbumReader, ArtistReader, AudioSink, AuthProvider, CatalogSearch, ConnectDevices,
+    KeyValueStore, PlaylistReader, PlaylistWriter, SavedTracks, TrackReader, TrackSource,
 };
 use duckify_player::{Player, PlayerConfig};
 use std::sync::Arc;
@@ -24,6 +24,7 @@ pub trait Catalog:
     + PlaylistReader
     + PlaylistWriter
     + SavedTracks
+    + ConnectDevices
     + 'static
 {
 }
@@ -36,6 +37,7 @@ impl<T> Catalog for T where
         + PlaylistReader
         + PlaylistWriter
         + SavedTracks
+        + ConnectDevices
         + 'static
 {
 }

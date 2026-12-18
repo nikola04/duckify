@@ -3,7 +3,7 @@
 use crate::bus::EventBus;
 use crate::store::{Action, CachedList, ListSource, SessionStatus};
 use duckify_domain::ports::{
-    AlbumReader, KeyValueStore, PlaylistReader, PlaylistWriter, SavedTracks,
+    AlbumReader, ConnectDevices, KeyValueStore, PlaylistReader, PlaylistWriter, SavedTracks,
 };
 use duckify_domain::{AlbumId, CatalogError, Page, PageReq, Playlist, PlaylistId, Track, TrackId};
 use std::collections::HashMap;
@@ -130,6 +130,14 @@ pub enum LibraryRequest {
     Save(Vec<TrackId>),
     Unsave(Vec<TrackId>),
     ClearCache,
+    LoadDevices,
+    /// Continue `track` at `position` on a Connect device (`None` = move the
+    /// account's current playback there).
+    PlayOn {
+        device: String,
+        track: Option<TrackId>,
+        position: std::time::Duration,
+    },
     AddToPlaylist {
         playlist: PlaylistId,
         tracks: Vec<TrackId>,
@@ -155,7 +163,7 @@ pub struct LibraryService<C> {
 
 impl<C> LibraryService<C>
 where
-    C: PlaylistReader + PlaylistWriter + SavedTracks + AlbumReader + 'static,
+    C: PlaylistReader + PlaylistWriter + SavedTracks + AlbumReader + ConnectDevices + 'static,
 {
     pub fn new(
         inbox: mpsc::UnboundedReceiver<LibraryRequest>,
@@ -264,6 +272,34 @@ where
                 );
             }
             LibraryRequest::ClearCache => self.cache.clear(),
+            LibraryRequest::LoadDevices => {
+                self.bus.publish(Action::ConnectLoading);
+                let (c, bus) = (self.catalog.clone(), self.bus.clone());
+                tokio::spawn(async move {
+                    bus.publish(Action::ConnectLoaded(c.devices().await));
+                });
+            }
+            LibraryRequest::PlayOn {
+                device,
+                track,
+                position,
+            } => {
+                let (c, bus) = (self.catalog.clone(), self.bus.clone());
+                tokio::spawn(async move {
+                    let r = c.play_on(&device, track.as_ref(), position).await;
+                    if let Err(e) = r {
+                        bus.publish(Action::Notice(duckify_i18n::tf(
+                            "notice.failed",
+                            &[
+                                ("action", &duckify_i18n::t("notice.action_play_on_device")),
+                                ("error", &e),
+                            ],
+                        )));
+                    }
+                    // Refresh which device is active.
+                    bus.publish(Action::ConnectLoaded(c.devices().await));
+                });
+            }
             LibraryRequest::Save(ids) => self.set_liked(ids, true).await,
             LibraryRequest::Unsave(ids) => self.set_liked(ids, false).await,
             LibraryRequest::AddToPlaylist { playlist, tracks } => self.report(

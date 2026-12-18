@@ -183,4 +183,6 @@ pub struct LibraryState {
     pub open: Option<TrackList>,
     /// Omiljene pesme za koje znamo (iz liste omiljenih, provere ili izmene).
     pub liked: std::collections::HashSet<TrackId>,
+    /// Spotify Connect devices on the account (read when the device picker opens).
+    pub connect: Loadable<Vec<duckify_domain::ConnectDevice>>,
 }
