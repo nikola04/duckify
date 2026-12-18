@@ -75,4 +75,6 @@ pub enum PlayerCommand {
     PlayNext(Vec<QueueItem>),
     /// Briše ručni red.
     ClearQueue,
+    /// Skok na pesmu iz reda (ručnog ili konteksta); preskočene idu u istoriju.
+    SkipTo(TrackId),
 }

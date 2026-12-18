@@ -210,3 +210,48 @@ fn crossfade_overlaps_tracks_and_same_album_is_gapless() {
         "crossfade {crossfaded} vs {faded}"
     );
 }
+
+#[test]
+fn seek_while_paused_reports_position_at_once() {
+    let (p, rx, _sink) = setup(&[("a", 60_000)]);
+    p.send(PlayerCommand::PlayTracks {
+        tracks: items(&["a"]),
+        start: 0,
+        context: PlayContext::None,
+    });
+    wait_for(&rx, |e| matches!(e, PlayerEvent::Position { .. }));
+    p.send(PlayerCommand::Pause);
+    wait_for(&rx, |e| {
+        matches!(
+            e,
+            PlayerEvent::StateChanged(duckify_player::PlayerState::Paused { .. })
+        )
+    });
+    p.send(PlayerCommand::Seek(Duration::from_secs(30)));
+    wait_for(
+        &rx,
+        |e| matches!(e, PlayerEvent::Position { position, .. } if *position == Duration::from_secs(30)),
+    );
+}
+
+#[test]
+fn skip_to_jumps_to_track_in_queue() {
+    let (p, rx, _sink) = setup(&[("a", 60_000), ("b", 60_000), ("c", 60_000)]);
+    p.send(PlayerCommand::PlayTracks {
+        tracks: items(&["a", "b", "c"]),
+        start: 0,
+        context: PlayContext::None,
+    });
+    wait_for(
+        &rx,
+        |e| matches!(e, PlayerEvent::TrackChanged { track, .. } if track.as_str() == "a"),
+    );
+    p.send(PlayerCommand::SkipTo(TrackId::new("c")));
+    let seen = wait_for(
+        &rx,
+        |e| matches!(e, PlayerEvent::TrackChanged { track, .. } if track.as_str() == "c"),
+    );
+    assert!(!seen
+        .iter()
+        .any(|e| matches!(e, PlayerEvent::TrackChanged { track, .. } if track.as_str() == "b")));
+}

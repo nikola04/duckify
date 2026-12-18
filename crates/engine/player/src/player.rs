@@ -329,6 +329,30 @@ impl<O: AudioSink> Engine<O> {
                 }
             }
             PlayerCommand::Seek(pos) => self.dispatch(Input::Seek(pos)),
+            PlayerCommand::SkipTo(target) => {
+                let snap = self.queue.snapshot();
+                let Some(steps) = snap
+                    .up_next
+                    .iter()
+                    .chain(snap.next_in_context.iter())
+                    .position(|id| *id == target)
+                else {
+                    tracing::warn!(%target, "pesma nije u redu");
+                    return;
+                };
+                self.failures = 0;
+                let mut reached = None;
+                for _ in 0..=steps {
+                    reached = self.queue.advance(true).cloned();
+                    if reached.as_ref().is_some_and(|i| i.id == target) {
+                        break;
+                    }
+                }
+                if let Some(item) = reached {
+                    self.jump_to(item.id);
+                }
+                self.emit_queue();
+            }
             PlayerCommand::SetVolume(v) => {
                 let v = v.clamp(0.0, 1.0);
                 self.mixer.set_volume(v);
@@ -526,6 +550,15 @@ impl<O: AudioSink> Engine<O> {
                 Ok(()) => {
                     self.reset_preload();
                     self.sink.clear();
+                    // Odmah javi novu poziciju: dok je pauzirano nema periodičnih
+                    // izveštaja, pa bi traka stajala do nastavka.
+                    if let Some(track) = self.mixer.current().cloned() {
+                        self.last_position = Instant::now();
+                        self.emit(PlayerEvent::Position {
+                            track,
+                            position: pos,
+                        });
+                    }
                 }
                 Err(e) => tracing::warn!(error = %e, "seek nije uspeo"),
             },

@@ -76,6 +76,11 @@ impl AppHandle {
         self.cmd(PlayerCommand::Next);
     }
 
+    /// Skok na pesmu iz reda.
+    pub fn skip_to(&self, id: TrackId) {
+        self.cmd(PlayerCommand::SkipTo(id));
+    }
+
     pub fn previous(&self) {
         self.cmd(PlayerCommand::Previous);
     }
