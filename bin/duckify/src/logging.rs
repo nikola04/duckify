@@ -6,6 +6,9 @@
 //!   `off` hides them.
 //!
 //! Example: `DUCKIFY_API_LOG=off cargo run`.
+//!
+//! `RUST_LOG=audio_devices=info` prints every audio device found when the
+//! device picker opens.
 
 use tracing_subscriber::EnvFilter;
 

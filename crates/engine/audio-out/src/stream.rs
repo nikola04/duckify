@@ -23,7 +23,8 @@ impl Backend for CpalBackend {
         let mut names: Vec<String> = Vec::new();
         for d in host.devices().map_err(backend_err)? {
             let plays = d.default_output_config().is_ok()
-                || d.supported_output_configs().is_ok_and(|mut c| c.next().is_some());
+                || d.supported_output_configs()
+                    .is_ok_and(|mut c| c.next().is_some());
             if let (true, Ok(name)) = (plays, d.name()) {
                 if !names.contains(&name) {
                     names.push(name);

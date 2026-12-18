@@ -20,6 +20,9 @@ use tokio::sync::mpsc;
 /// Ključ sesije u trajnom skladištu.
 const SESSION_KEY: &str = "player:session";
 /// Pozicija se upisuje najčešće ovoliko često (ostale promene odmah).
+/// Most track metadata entries kept with the session (current + queue).
+const MAX_SAVED_METAS: usize = 500;
+
 const SAVE_POSITION_EVERY: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -46,6 +49,10 @@ struct SavedSession {
     /// without a request (and never a bare track ID).
     #[serde(default)]
     meta: Option<Track>,
+    /// Metadata of the current track and the queue, so the bar and the queue
+    /// panel show names and covers at startup without waiting for the Web API.
+    #[serde(default)]
+    metas: Vec<Track>,
     position_ms: u64,
     queue: Vec<SavedItem>,
     context: SavedContext,
@@ -60,6 +67,7 @@ impl Default for SavedSession {
         Self {
             track: None,
             meta: None,
+            metas: Vec::new(),
             position_ms: 0,
             queue: Vec::new(),
             context: SavedContext::None,
@@ -182,6 +190,8 @@ pub struct PlayerService<T: TrackReader> {
     known: HashSet<TrackId>,
     /// Metadata fetched by this service (for the saved session).
     metas: HashMap<TrackId, Track>,
+    /// App actions: tracks other parts already loaded (lists, search) are reused.
+    actions: tokio::sync::broadcast::Receiver<Action>,
     session: SessionStore,
     /// Sačuvana pesma koja čeka prvi „Pusti“ (ne pušta se sama pri pokretanju).
     restore: Option<SavedSession>,
@@ -210,6 +220,7 @@ impl<T: TrackReader + 'static> PlayerService<T> {
                 }
             })?;
         let (session, restore) = SessionStore::load(store);
+        let actions = bus.subscribe();
         Ok(Self {
             inbox,
             events,
@@ -218,6 +229,7 @@ impl<T: TrackReader + 'static> PlayerService<T> {
             bus,
             known: HashSet::new(),
             metas: HashMap::new(),
+            actions,
             session,
             restore,
             pending_seek: None,
@@ -234,10 +246,13 @@ impl<T: TrackReader + 'static> PlayerService<T> {
         self.player.send(PlayerCommand::SetRepeat(s.repeat_mode()));
         match s.track.clone() {
             Some(track) => {
+                let mut saved = s.metas.clone();
                 if let Some(meta) = s.meta.clone().filter(|m| m.id == track) {
-                    self.known.insert(track.clone());
-                    self.metas.insert(track.clone(), meta.clone());
-                    self.bus.publish(Action::TracksKnown(vec![meta]));
+                    saved.push(meta);
+                }
+                if !saved.is_empty() {
+                    self.learn(saved.clone());
+                    self.bus.publish(Action::TracksKnown(saved));
                 }
                 self.bus.publish(Action::Player(PlayerEvent::Position {
                     track: track.clone(),
@@ -302,6 +317,27 @@ impl<T: TrackReader + 'static> PlayerService<T> {
         self.player.send(cmd)
     }
 
+    /// Saves the session with the metadata of the current track and queue.
+    fn save_session(&mut self) {
+        let s = &mut self.session.session;
+        let ids = s.track.iter().chain(s.queue.iter().map(|i| &i.id));
+        let mut seen = HashSet::new();
+        s.metas = ids
+            .filter(|id| seen.insert((*id).clone()))
+            .filter_map(|id| self.metas.get(id).cloned())
+            .take(MAX_SAVED_METAS)
+            .collect();
+        self.session.save();
+    }
+
+    /// Remembers tracks loaded elsewhere, so they are not fetched again.
+    fn learn(&mut self, tracks: impl IntoIterator<Item = Track>) {
+        for t in tracks {
+            self.known.insert(t.id.clone());
+            self.metas.insert(t.id.clone(), t);
+        }
+    }
+
     /// Ažurira sačuvanu sesiju iz događaja plejera.
     fn remember(&mut self, e: &PlayerEvent) {
         let s = &mut self.session.session;
@@ -322,7 +358,7 @@ impl<T: TrackReader + 'static> PlayerService<T> {
             PlayerEvent::RepeatChanged(r) => s.set_repeat(*r),
             _ => return,
         }
-        self.session.save();
+        self.save_session();
     }
 
     pub async fn run(mut self) {
@@ -342,9 +378,17 @@ impl<T: TrackReader + 'static> PlayerService<T> {
                     Some(e) => self.on_event(e).await,
                     None => break,
                 },
+                a = self.actions.recv() => match a {
+                    Ok(Action::TracksKnown(ts)) => self.learn(ts),
+                    Ok(Action::ListPage { page: Ok(p), .. }) => self.learn(p.items),
+                    Ok(Action::ListOpened { cached: Some(c), .. }) => self.learn(c.tracks),
+                    Ok(Action::SearchFinished { result: Ok(r), .. }) => self.learn(r.tracks.items),
+                    Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                },
             }
         }
-        self.session.save();
+        self.save_session();
     }
 
     async fn on_event(&mut self, e: PlayerEvent) {
@@ -396,7 +440,7 @@ impl<T: TrackReader + 'static> PlayerService<T> {
                         self.metas.insert(t.id.clone(), t.clone());
                     }
                     if save {
-                        self.session.save();
+                        self.save_session();
                     }
                     self.bus.publish(Action::TracksKnown(tracks));
                 }
