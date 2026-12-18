@@ -142,8 +142,6 @@ pub struct TrackList {
     pub error: Option<String>,
     /// Prikazuje se keširana verzija dok se sveža učitava u pozadini.
     pub refreshing: bool,
-    /// Sveže stranice tokom osvežavanja; menjaju `tracks` tek kad stignu sve.
-    pub pending: Vec<Track>,
 }
 
 impl TrackList {
@@ -157,7 +155,6 @@ impl TrackList {
             complete: false,
             error: None,
             refreshing: false,
-            pending: Vec::new(),
         }
     }
 }

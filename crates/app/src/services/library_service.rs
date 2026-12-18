@@ -14,6 +14,8 @@ use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
 const PAGE: u32 = 50;
+/// A playlist list load this recent is reused instead of loading again.
+const PLAYLISTS_DEDUPE: std::time::Duration = std::time::Duration::from_secs(30);
 /// Zaštita od beskonačnih lista.
 const MAX_PAGES: usize = 400;
 /// Koliko dugo keširana lista važi na disku (posle toga se ne prikazuje).
@@ -127,6 +129,8 @@ pub enum LibraryRequest {
     OpenPlaylist(PlaylistId),
     OpenAlbum(AlbumId),
     OpenSaved,
+    /// Next page of the open list (the user scrolled near its end).
+    LoadMore(ListSource),
     Save(Vec<TrackId>),
     Unsave(Vec<TrackId>),
     ClearCache,
@@ -159,6 +163,11 @@ pub struct LibraryService<C> {
     cache: ListCache,
     /// Playlist `snapshot_id`s from the last playlist list load.
     snapshots: HashMap<PlaylistId, String>,
+    /// Paging state of the open list, shared with page fetches.
+    cursor: Arc<Mutex<Option<Cursor>>>,
+    cursor_gen: u64,
+    /// When the playlist list last loaded (a repeat request soon after is dropped).
+    playlists_at: Option<std::time::Instant>,
 }
 
 impl<C> LibraryService<C>
@@ -180,6 +189,9 @@ where
             open_task: None,
             cache,
             snapshots: HashMap::new(),
+            cursor: Arc::default(),
+            cursor_gen: 0,
+            playlists_at: None,
         }
     }
 
@@ -213,6 +225,13 @@ where
     async fn handle(&mut self, req: LibraryRequest) {
         match req {
             LibraryRequest::LoadPlaylists => {
+                // Window start and login both ask at once: one load is enough.
+                if self
+                    .playlists_at
+                    .is_some_and(|t| t.elapsed() < PLAYLISTS_DEDUPE)
+                {
+                    return;
+                }
                 self.bus.publish(Action::PlaylistsLoading);
                 let c = self.catalog.clone();
                 let all = collect_pages(|p| {
@@ -221,6 +240,7 @@ where
                 })
                 .await;
                 if let Ok(list) = &all {
+                    self.playlists_at = Some(std::time::Instant::now());
                     self.snapshots = list
                         .iter()
                         .filter_map(|p| Some((p.id.clone(), p.snapshot_id.clone()?)))
@@ -271,6 +291,7 @@ where
                     },
                 );
             }
+            LibraryRequest::LoadMore(source) => self.load_more(source),
             LibraryRequest::ClearCache => self.cache.clear(),
             LibraryRequest::LoadDevices => {
                 self.bus.publish(Action::ConnectLoading);
@@ -337,8 +358,8 @@ where
         }
     }
 
-    /// Skup omiljenih iz liste omiljenih: iz keša ako je svež, inače jedno
-    /// preuzimanje cele liste u pozadini (umesto provere svake pesme posebno).
+    /// Skup omiljenih: iz keša liste omiljenih, pa jedan mali zahtev (limit=1)
+    /// da se vidi da li se nešto promenilo. Cela lista se nikad ne preuzima ovde.
     fn sync_liked(&self) {
         if let Some(c) = self.cache.get(&ListSource::Saved) {
             self.bus.publish(Action::LikedAll(
@@ -357,32 +378,15 @@ where
                 cache.touch(&ListSource::Saved);
                 return;
             }
-            let c = catalog.clone();
-            let all = collect_pages(|p| {
-                let c = c.clone();
-                async move { c.saved(p).await }
-            })
-            .await;
-            match all {
-                Ok(tracks) => {
-                    bus.publish(Action::LikedAll(
-                        tracks.iter().map(|t| t.id.clone()).collect(),
-                    ));
-                    let total = tracks.len() as u32;
-                    let version = Some(saved_version(total, tracks.first()));
-                    cache.put(
-                        &ListSource::Saved,
-                        CachedList {
-                            title: None,
-                            tracks,
-                            total,
-                            fetched_at_ms: now_ms(),
-                            version,
-                        },
-                    );
-                }
+            // Changed: only the newest page (likes since last time). Older liked
+            // tracks elsewhere are checked when their list is shown.
+            match catalog.saved(PageReq::first(PAGE)).await {
+                Ok(page) => bus.publish(Action::LikedState(
+                    page.items.iter().map(|t| (t.id.clone(), true)).collect(),
+                )),
                 Err(e) => tracing::warn!(error = %e, "failed to load liked tracks"),
             }
+            let _ = cache;
         });
     }
 
@@ -400,8 +404,9 @@ where
         }
     }
 
-    /// Otvara listu: keširana verzija (ako postoji) odmah, pa sveža po stranicama.
-    /// Kad stigne cela sveža lista, ona postaje nova keširana verzija.
+    /// Otvara listu: keširana verzija (ako postoji) odmah, a sveža samo prva
+    /// stranica. Ostale stranice stižu tek kad korisnik skroluje (`LoadMore`), da
+    /// otvaranje velike liste ne bi bilo nalet zahteva (Spotify tada vraća 429).
     fn open<F, Fut, T>(
         &mut self,
         source: ListSource,
@@ -410,16 +415,16 @@ where
         probe: Probe,
         fetch: F,
     ) where
-        F: Fn(PageReq) -> Fut + Send + 'static,
-        Fut: Future<Output = Result<Page<Track>, CatalogError>> + Send,
+        F: Fn(PageReq) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<Page<Track>, CatalogError>> + Send + 'static,
         T: Future<Output = Option<String>> + Send + 'static,
     {
         if let Some(t) = self.open_task.take() {
             t.abort();
         }
+        let fetch: PageFetch = Arc::new(move |p| Box::pin(fetch(p)));
         let mut cached = self.cache.get(&source);
-        // Sveža keširana lista se ne preuzima ponovo: svako otvaranje plejliste od
-        // 800 pesama bilo bi ~17 zahteva, a Spotify kažnjava nalet zahteva satima.
+        // Sveža keširana lista se ne preuzima ponovo.
         let mut refresh = !cached.as_ref().is_some_and(is_fresh);
         // Older cache with the same server version is still valid: no refetch.
         let mut known_version = None;
@@ -441,7 +446,41 @@ where
             Probe::Remote(f) => remote = Some(f),
         }
         let cached_version = cached.as_ref().and_then(|c| c.version.clone());
-        let has_cache = cached.is_some();
+        self.cursor_gen += 1;
+        let gen = self.cursor_gen;
+        let cursor = match (&cached, refresh) {
+            (Some(c), false) => Cursor::from_cache(gen, source.clone(), c, fetch.clone()),
+            _ => Cursor {
+                gen,
+                source: source.clone(),
+                title: title
+                    .clone()
+                    .or_else(|| cached.as_ref().and_then(|c| c.title.clone())),
+                tracks: Vec::new(),
+                total: 0,
+                next: Some(PageReq::first(PAGE)),
+                loading: true,
+                failed_at: None,
+                version: known_version.clone(),
+                fetch: fetch.clone(),
+            },
+        };
+        if let Ok(mut c) = self.cursor.lock() {
+            *c = Some(cursor);
+        }
+        // Liked state for what is visible at once (one request, not the whole list).
+        if source != ListSource::Saved {
+            if let Some(c) = &cached {
+                self.check_liked(
+                    c.tracks
+                        .iter()
+                        .take(PAGE as usize)
+                        .map(|t| t.id.clone())
+                        .collect(),
+                );
+            }
+        }
+        let fallback = cached.clone();
         self.bus.publish(Action::ListOpened {
             source: source.clone(),
             title: title.clone(),
@@ -451,63 +490,183 @@ where
         if !refresh {
             return;
         }
-        let bus = self.bus.clone();
-        let cache = self.cache.clone();
+        let ctx = self.page_ctx();
         self.open_task = Some(tokio::spawn(async move {
-            let mut version = known_version;
             if let Some(f) = remote {
-                version = f.await;
-                if has_cache && version.is_some() && version == cached_version {
-                    cache.touch(&source);
-                    bus.publish(Action::ListUnchanged(source));
+                let version = f.await;
+                if let Ok(mut c) = ctx.cursor.lock() {
+                    if let Some(cur) = c.as_mut().filter(|c| c.gen == gen) {
+                        cur.version = version.clone();
+                    }
+                }
+                if let Some(cached) = fallback
+                    .as_ref()
+                    .filter(|_| version.is_some() && version == cached_version)
+                {
+                    ctx.cache.touch(&source);
+                    if let Ok(mut c) = ctx.cursor.lock() {
+                        if c.as_ref().is_some_and(|c| c.gen == gen) {
+                            *c = Some(Cursor::from_cache(
+                                gen,
+                                source.clone(),
+                                cached,
+                                fetch.clone(),
+                            ));
+                        }
+                    }
+                    ctx.bus.publish(Action::ListUnchanged(source));
                     return;
                 }
             }
-            let mut title = title;
             if let Some(f) = fetch_title {
                 if let Some(t) = f.await {
-                    bus.publish(Action::ListTitle {
-                        source: source.clone(),
-                        title: t.clone(),
-                    });
-                    title = Some(t);
-                }
-            }
-            let mut all = Vec::new();
-            let mut req = PageReq::first(PAGE);
-            for _ in 0..MAX_PAGES {
-                let page = fetch(req).await;
-                let next = page.as_ref().ok().and_then(Page::next);
-                let ok = page.is_ok();
-                if let Ok(p) = &page {
-                    all.extend(p.items.iter().cloned());
-                }
-                let total = page.as_ref().map_or(0, |p| p.total);
-                bus.publish(Action::ListPage {
-                    source: source.clone(),
-                    page,
-                });
-                match next {
-                    Some(n) => req = n,
-                    None => {
-                        if ok {
-                            cache.put(
-                                &source,
-                                CachedList {
-                                    title,
-                                    tracks: all,
-                                    total,
-                                    fetched_at_ms: now_ms(),
-                                    version,
-                                },
-                            );
+                    if let Ok(mut c) = ctx.cursor.lock() {
+                        if let Some(cur) = c.as_mut().filter(|c| c.gen == gen) {
+                            cur.title = Some(t.clone());
                         }
-                        break;
                     }
+                    ctx.bus.publish(Action::ListTitle {
+                        source: source.clone(),
+                        title: t,
+                    });
                 }
             }
+            fetch_page(ctx, gen, PageReq::first(PAGE), fetch).await;
         }));
     }
+
+    /// Sledeća stranica otvorene liste (skrol do kraja). Ako se stranica već
+    /// učitava, lista je cela ili je nedavno pala, zahtev se ignoriše.
+    fn load_more(&mut self, source: ListSource) {
+        let job = {
+            let Ok(mut c) = self.cursor.lock() else {
+                return;
+            };
+            let Some(cur) = c.as_mut().filter(|c| c.source == source) else {
+                return;
+            };
+            let backoff = cur
+                .failed_at
+                .is_some_and(|t| t.elapsed() < LOAD_MORE_BACKOFF);
+            match cur.next {
+                Some(req) if !cur.loading && !backoff => {
+                    cur.loading = true;
+                    Some((cur.gen, req, cur.fetch.clone()))
+                }
+                _ => None,
+            }
+        };
+        if let Some((gen, req, fetch)) = job {
+            tokio::spawn(fetch_page(self.page_ctx(), gen, req, fetch));
+        }
+    }
+
+    fn page_ctx(&self) -> PageCtx {
+        PageCtx {
+            bus: self.bus.clone(),
+            cache: self.cache.clone(),
+            cursor: self.cursor.clone(),
+            catalog_liked: {
+                let c = self.catalog.clone();
+                let bus = self.bus.clone();
+                Arc::new(move |ids| check_liked(c.clone(), bus.clone(), ids))
+            },
+        }
+    }
+}
+
+type PageFuture = Pin<Box<dyn Future<Output = Result<Page<Track>, CatalogError>> + Send>>;
+type PageFetch = Arc<dyn Fn(PageReq) -> PageFuture + Send + Sync>;
+
+/// Back off after a failed page so scrolling does not retry every frame.
+const LOAD_MORE_BACKOFF: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Where the open list stands: what is loaded and which page comes next.
+struct Cursor {
+    /// Changes with every open; a page for an older open is dropped.
+    gen: u64,
+    source: ListSource,
+    title: Option<String>,
+    tracks: Vec<Track>,
+    total: u32,
+    next: Option<PageReq>,
+    loading: bool,
+    failed_at: Option<std::time::Instant>,
+    version: Option<String>,
+    fetch: PageFetch,
+}
+
+impl Cursor {
+    fn from_cache(gen: u64, source: ListSource, c: &CachedList, fetch: PageFetch) -> Self {
+        let len = c.tracks.len() as u32;
+        Self {
+            gen,
+            source,
+            title: c.title.clone(),
+            tracks: c.tracks.clone(),
+            total: c.total,
+            next: (len < c.total).then(|| PageReq::new(len, PAGE)),
+            loading: false,
+            failed_at: None,
+            version: c.version.clone(),
+            fetch,
+        }
+    }
+}
+
+/// What a page fetch needs from the service.
+#[derive(Clone)]
+struct PageCtx {
+    bus: EventBus,
+    cache: ListCache,
+    cursor: Arc<Mutex<Option<Cursor>>>,
+    catalog_liked: Arc<dyn Fn(Vec<TrackId>) + Send + Sync>,
+}
+
+/// Loads one page of the open list, updates the cursor and the (partial) cache.
+async fn fetch_page(ctx: PageCtx, gen: u64, req: PageReq, fetch: PageFetch) {
+    let page = fetch(req).await;
+    let saved = {
+        let Ok(mut c) = ctx.cursor.lock() else {
+            return;
+        };
+        let Some(cur) = c.as_mut().filter(|c| c.gen == gen) else {
+            return;
+        };
+        cur.loading = false;
+        match &page {
+            Ok(p) => {
+                if req.offset == 0 {
+                    cur.tracks.clear();
+                }
+                cur.tracks.extend(p.items.iter().cloned());
+                cur.total = p.total;
+                cur.next = p.next();
+                cur.failed_at = None;
+                ctx.cache.put(
+                    &cur.source,
+                    CachedList {
+                        title: cur.title.clone(),
+                        tracks: cur.tracks.clone(),
+                        total: p.total,
+                        fetched_at_ms: now_ms(),
+                        version: cur.version.clone(),
+                    },
+                );
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, offset = req.offset, "list page failed");
+                cur.failed_at = Some(std::time::Instant::now());
+            }
+        }
+        (cur.source.clone(), cur.source == ListSource::Saved)
+    };
+    let (source, is_saved) = saved;
+    if let (Ok(p), false) = (&page, is_saved) {
+        (ctx.catalog_liked)(p.items.iter().map(|t| t.id.clone()).collect());
+    }
+    // Only the newest open gets here: an older one returned above.
+    ctx.bus.publish(Action::ListPage { source, page });
 }
 
 /// Koliko dugo se keširana lista smatra svežom (bez ponovnog preuzimanja).

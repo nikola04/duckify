@@ -63,9 +63,9 @@ pub fn reduce(state: &mut AppState, action: Action) {
         } => match cached {
             Some(c) => {
                 let mut list = TrackList::empty(source, title.or(c.title));
-                list.tracks = c.tracks;
                 list.total = c.total;
-                list.complete = true;
+                list.tracks = c.tracks;
+                list.complete = list.tracks.len() as u32 >= list.total;
                 list.refreshing = refresh;
                 if list.source == ListSource::Saved {
                     let ids = list.tracks.iter().map(|t| t.id.clone());
@@ -80,7 +80,6 @@ pub fn reduce(state: &mut AppState, action: Action) {
         Action::ListUnchanged(source) => {
             if let Some(list) = state.library.open.as_mut().filter(|l| l.source == source) {
                 list.refreshing = false;
-                list.pending.clear();
             }
         }
         Action::ListTitle { source, title } => {
@@ -96,20 +95,16 @@ pub fn reduce(state: &mut AppState, action: Action) {
                 Ok(page) => {
                     let last = page.next().is_none();
                     let new: Vec<_> = page.items;
-                    if list.refreshing {
-                        // Keširana verzija ostaje na ekranu dok ne stigne cela sveža.
-                        list.pending.extend(new.iter().cloned());
-                        if last {
-                            list.tracks = std::mem::take(&mut list.pending);
-                            list.total = page.total;
-                            list.refreshing = false;
-                        }
-                    } else {
-                        list.total = page.total;
-                        list.complete = last;
-                        list.tracks.extend(new.iter().cloned());
+                    if list.refreshing || page.offset == 0 {
+                        // Prva sveža stranica zamenjuje keširanu verziju; ostale
+                        // stranice stižu na skrol.
+                        list.tracks.clear();
+                        list.refreshing = false;
                     }
-                    let fresh_saved = last && list.source == ListSource::Saved && !list.refreshing;
+                    list.total = page.total;
+                    list.complete = last;
+                    list.tracks.extend(new.iter().cloned());
+                    let fresh_saved = last && list.source == ListSource::Saved;
                     let saved_ids: Vec<_> = if fresh_saved {
                         list.tracks.iter().map(|t| t.id.clone()).collect()
                     } else if list.source == ListSource::Saved {
@@ -125,11 +120,11 @@ pub fn reduce(state: &mut AppState, action: Action) {
                     }
                     remember_tracks(state, new);
                 }
-                Err(e) if list.refreshing => {
-                    // Osvežavanje nije uspelo: ostaje keširana verzija.
-                    tracing::warn!(error = %e, "list refresh failed");
+                Err(e) if list.refreshing || !list.tracks.is_empty() => {
+                    // Osvežavanje ili sledeća stranica nije uspela: ostaje ono što je
+                    // na ekranu (sledeći skrol pokušava ponovo).
+                    tracing::warn!(error = %e, "list page failed");
                     list.refreshing = false;
-                    list.pending.clear();
                 }
                 Err(e) => {
                     list.complete = true;
@@ -346,11 +341,10 @@ mod tests {
                 page: Ok(page("n1", 0)),
             },
         );
-        // Dok ne stigne sve, na ekranu je keširana verzija.
-        assert_eq!(
-            s.library.open.as_ref().unwrap().tracks[0].id.as_str(),
-            "old"
-        );
+        // Prva sveža stranica odmah zamenjuje keširanu verziju.
+        let list = s.library.open.as_ref().unwrap();
+        assert_eq!(list.tracks[0].id.as_str(), "n1");
+        assert!(!list.refreshing && !list.complete);
         reduce(
             &mut s,
             Action::ListPage {

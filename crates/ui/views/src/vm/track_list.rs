@@ -21,6 +21,8 @@ pub struct TrackListVm {
     pub context: PlayContext,
     pub loading: bool,
     pub error: Option<String>,
+    /// More pages on the server: the next one loads when the user scrolls near the end.
+    pub more: Option<ListSource>,
 }
 
 /// Red za prikaz iz pesme.
@@ -113,6 +115,7 @@ impl TrackListVm {
                 context,
                 loading: true,
                 error: None,
+                more: None,
             });
         };
         let total: Duration = list.tracks.iter().map(|t| t.duration).sum();
@@ -154,6 +157,8 @@ impl TrackListVm {
             context,
             loading: !list.complete && list.tracks.is_empty(),
             error: list.error.clone(),
+            more: (!list.complete && !list.tracks.is_empty() && list.error.is_none())
+                .then(|| list.source.clone()),
         })
     }
 }
@@ -183,7 +188,6 @@ mod tests {
             complete: true,
             error: None,
             refreshing: false,
-            pending: Vec::new(),
         });
         s.playback.track = Some(TrackId::new("t2"));
         s

@@ -170,6 +170,9 @@ fn hero(vm: &TrackListVm, tracks: &Rc<Vec<Track>>, shell: &Entity<ShellVm>, t: &
         )
 }
 
+/// How many rows before the end the next page is requested.
+const LOAD_AHEAD: usize = 20;
+
 /// Broj stavki virtuelne liste: zaglavlje + jedan po redu.
 pub fn item_count(vm: &TrackListVm) -> usize {
     1 + if vm.error.is_some() || vm.loading {
@@ -190,7 +193,7 @@ pub fn render(
 ) -> impl IntoElement {
     let m = t.metrics.clone();
     let (shell, t) = (shell.clone(), t.clone());
-    list(state.clone(), move |i, _, _| {
+    list(state.clone(), move |i, _, cx| {
         let m = &t.metrics;
         if i == 0 {
             let below = if let Some(e) = &vm.error {
@@ -218,6 +221,14 @@ pub fn render(
                 .into_any_element();
         }
         let row = i - 1;
+        // Near the end of what is loaded: ask for the next page (deduplicated).
+        if let Some(src) = vm
+            .more
+            .as_ref()
+            .filter(|_| row + LOAD_AHEAD >= vm.rows.len())
+        {
+            shell.read(cx).app().load_more(src.clone());
+        }
         match vm.rows.get(row) {
             Some(data) => div()
                 .w_full()

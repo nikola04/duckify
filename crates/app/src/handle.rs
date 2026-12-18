@@ -183,6 +183,11 @@ impl AppHandle {
         self.lib(LibraryRequest::OpenSaved);
     }
 
+    /// Next page of the open list; ignored while one is loading or when complete.
+    pub fn load_more(&self, source: crate::store::ListSource) {
+        self.lib(LibraryRequest::LoadMore(source));
+    }
+
     /// Reads the account's Spotify Connect devices.
     pub fn load_devices(&self) {
         self.lib(LibraryRequest::LoadDevices);
