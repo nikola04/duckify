@@ -12,11 +12,13 @@ use duckify_components::{
 use duckify_domain::{Track, TrackId};
 use duckify_theme::{ActiveTheme, PlatformChrome, Theme};
 use gpui::{
-    actions, div, prelude::*, App, Context, Entity, FocusHandle, Focusable, FontWeight, KeyBinding,
-    ListAlignment, ListState, Pixels, Subscription, Window, WindowControlArea,
+    actions, div, ease_out_quint, prelude::*, px, Animation, AnimationExt, App, Context, Entity,
+    FocusHandle, Focusable, FontWeight, KeyBinding, ListAlignment, ListState, Pixels, SharedString,
+    Subscription, Window, WindowControlArea,
 };
 use std::collections::HashSet;
 use std::rc::Rc;
+use std::time::Duration;
 
 actions!(
     duckify,
@@ -128,6 +130,12 @@ pub struct Shell {
     lyrics_line: Option<(TrackId, usize, bool)>,
     /// Smooth scroll to the sung line under way.
     lyrics_glide: Option<LyricsGlide>,
+    /// Right panel shown now, the one before it, and when that changed (slide in/out).
+    side_shown: Option<SideKind>,
+    side_prev: Option<SideKind>,
+    side_changed: std::time::Instant,
+    /// Devices panel as last shown, drawn while it slides out.
+    side_last_devices: Option<crate::shell_vm::DevicesMenu>,
     _subs: Vec<Subscription>,
 }
 
@@ -161,6 +169,10 @@ impl Shell {
             lyrics_scroll: gpui::ScrollHandle::new(),
             lyrics_line: None,
             lyrics_glide: None,
+            side_shown: None,
+            side_prev: None,
+            side_changed: std::time::Instant::now(),
+            side_last_devices: None,
             _subs: subs,
         }
     }
@@ -538,17 +550,95 @@ impl Render for Shell {
                 .into_any_element(),
         };
 
+        // A new page fades in and rises a little; side panels slide in from the right.
+        let motion = !cx.reduce_motion();
+        let page = div()
+            .relative()
+            .flex()
+            .flex_1()
+            .min_w(Pixels::ZERO)
+            .h_full()
+            .child(main_scroll);
+        let page = if motion {
+            page.with_animation(
+                SharedString::from(format!("page-{route:?}")),
+                Animation::new(Duration::from_millis(260)).with_easing(ease_out_quint()),
+                |d, v| d.opacity(v).top(px(14. * (1. - v))),
+            )
+            .into_any_element()
+        } else {
+            page.into_any_element()
+        };
+        // Right panel: slides in from the right (its width grows, so the page
+        // makes room smoothly) and slides back out when closed.
+        let current = match (&devices_panel, &queue_vm) {
+            _ if lyrics_full => None,
+            (Some(_), _) => Some(SideKind::Devices),
+            (None, Some(_)) => Some(SideKind::Queue),
+            (None, None) => None,
+        };
+        if current != self.side_shown {
+            self.side_prev = self.side_shown;
+            self.side_shown = current;
+            self.side_changed = std::time::Instant::now();
+        }
+        if let Some(d) = &devices_panel {
+            self.side_last_devices = Some(d.clone());
+        }
+        let p = if motion {
+            (self.side_changed.elapsed().as_secs_f32() / SIDE_SECS).min(1.)
+        } else {
+            1.
+        };
+        let e = 1. - (1. - p).powi(3);
+        let (kind, width, shown) = match (current, self.side_prev) {
+            (Some(k), None) => (Some(k), e, e),
+            (Some(k), Some(_)) => (Some(k), 1., e),
+            (None, Some(k)) if p < 1. => (Some(k), 1. - e, 1. - e),
+            _ => (None, 0., 0.),
+        };
+        if p < 1. && kind.is_some() {
+            window.request_animation_frame();
+        }
+        let side_panel = kind.and_then(|k| {
+            let panel = match k {
+                SideKind::Queue => queue::render(
+                    &queue_vm
+                        .clone()
+                        .unwrap_or_else(|| QueueVm::from_state(state)),
+                    &self.vm,
+                    &t,
+                    cx,
+                )
+                .into_any_element(),
+                SideKind::Devices => {
+                    let menu = devices_panel.clone().or(self.side_last_devices.clone())?;
+                    devices::render(&menu, &self.vm, &t).into_any_element()
+                }
+            };
+            Some(
+                div()
+                    .flex_none()
+                    .h_full()
+                    .w(m.queue_width * width)
+                    .overflow_hidden()
+                    .child(
+                        div()
+                            .relative()
+                            .w(m.queue_width)
+                            .h_full()
+                            .opacity(shown)
+                            .left(px(56. * (1. - shown)))
+                            .child(panel),
+                    ),
+            )
+        });
         let body = div()
             .flex()
             .flex_1()
             .min_h(Pixels::ZERO)
-            .child(main_scroll)
-            .when_some(queue_vm.filter(|_| !lyrics_full), |d, q| {
-                d.child(queue::render(&q, &self.vm, &t, cx))
-            })
-            .when_some(devices_panel.clone().filter(|_| !lyrics_full), |d, menu| {
-                d.child(devices::render(&menu, &self.vm, &t))
-            });
+            .child(page)
+            .children(side_panel);
 
         let content_column = div()
             .relative()
@@ -676,6 +766,16 @@ mod key_tests {
         assert_eq!(super::key_bindings().len(), 9);
     }
 }
+
+/// The right panel shown beside the page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SideKind {
+    Queue,
+    Devices,
+}
+
+/// How long the right panel takes to slide in or out.
+const SIDE_SECS: f32 = 0.3;
 
 /// How long the lyrics take to glide to the next line.
 const LYRICS_GLIDE_SECS: f32 = 0.45;
