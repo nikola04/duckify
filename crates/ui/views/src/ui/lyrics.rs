@@ -140,17 +140,13 @@ pub fn render(
             IconButton::new("lyrics-full", IconName::Expand)
                 .icon_size(m.icon_sm)
                 .pressed(full)
-                .on_click(move |w, cx| {
-                    w.toggle_fullscreen();
+                .on_click(move |_, cx| {
                     toggle_full.update(cx, |s, cx| s.set_lyrics_full(!full, cx));
                 }),
         )
         .when(full, |d| {
             d.child(
-                IconButton::new("lyrics-close", IconName::Close).on_click(move |w, cx| {
-                    if w.is_fullscreen() {
-                        w.toggle_fullscreen();
-                    }
+                IconButton::new("lyrics-close", IconName::Close).on_click(move |_, cx| {
                     close.update(cx, |s, cx| s.set_lyrics_full(false, cx));
                 }),
             )
@@ -177,6 +173,7 @@ pub fn render(
                 .track_scroll(scroll)
                 .px(m.space_8)
                 .pb(m.bar_clearance() + px(120.))
+                .when(full, |d| d.flex().flex_col().items_center().text_center())
                 .children(lines),
         )
 }
