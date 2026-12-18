@@ -562,9 +562,17 @@ impl Render for Shell {
                 &app,
                 &t,
                 queue_open,
-                window.viewport_size().width - m.sidebar_width,
+                // Traka je široka koliko kolona sadržaja (bočna traka se krije
+                // u punom prikazu teksta).
+                window.viewport_size().width
+                    - if windows || !lyrics_full {
+                        m.sidebar_width
+                    } else {
+                        Pixels::ZERO
+                    },
                 devices_panel.is_some(),
                 lyrics_on,
+                self.vm.read(cx).volume_open(),
             ));
 
         let root =

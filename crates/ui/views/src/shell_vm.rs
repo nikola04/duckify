@@ -34,6 +34,10 @@ pub struct ShellVm {
     lyrics_full: bool,
     /// Pending write of equalizer settings (replaced on every change).
     eq_save: Option<Task<()>>,
+    /// Mouse is over the collapsed volume in the bottom bar (the slider shows).
+    volume_hover: bool,
+    /// The volume slider is being dragged (it stays open until the button is let go).
+    volume_drag: bool,
     _bridge: Task<()>,
 }
 
@@ -133,6 +137,8 @@ impl ShellVm {
             lyrics: std::collections::HashMap::new(),
             lyrics_full: false,
             eq_save: None,
+            volume_hover: false,
+            volume_drag: false,
             app,
             state,
             history: History::default(),
@@ -235,6 +241,25 @@ impl ShellVm {
 
     pub fn lyrics_full(&self) -> bool {
         self.lyrics_full
+    }
+
+    /// The collapsed volume in the bottom bar is open (under the mouse or being dragged).
+    pub fn volume_open(&self) -> bool {
+        self.volume_hover || self.volume_drag
+    }
+
+    pub fn set_volume_hover(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.volume_hover != on {
+            self.volume_hover = on;
+            cx.notify();
+        }
+    }
+
+    pub fn set_volume_drag(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.volume_drag != on {
+            self.volume_drag = on;
+            cx.notify();
+        }
     }
 
     /// Lyrics of the playing song, if asked for.

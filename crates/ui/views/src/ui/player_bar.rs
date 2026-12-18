@@ -6,7 +6,9 @@ use crate::vm::NowPlayingVm;
 use duckify_app::{AppHandle, RepeatMode};
 use duckify_components::{Cover, Icon, IconButton, IconName, ThinSlider, SPOTIFY_ICON_PATH};
 use duckify_theme::{Appearance, Theme};
-use gpui::{div, point, prelude::*, px, svg, BoxShadow, Div, Entity, FontWeight, Hsla, Pixels};
+use gpui::{
+    div, point, prelude::*, px, svg, BoxShadow, Div, Entity, FontWeight, Hsla, MouseButton, Pixels,
+};
 
 /// Oznaka kvaliteta (npr. „Ogg Vorbis · 320 kbps“).
 fn quality_badge(q: String, t: &Theme) -> Div {
@@ -120,6 +122,92 @@ fn devices_button(shell: &Entity<ShellVm>, open: bool, t: &Theme) -> impl IntoEl
 /// Najmanja širina trake na kojoj se prikazuje kvalitet zvuka.
 const QUALITY_MIN_BAR_WIDTH: f32 = 1260.;
 
+/// Procena širine oznake kvaliteta (prikazuje se samo u širokom prozoru).
+const QUALITY_BADGE_WIDTH: f32 = 160.;
+/// Najmanja širina linije napretka.
+const PROGRESS_MIN_WIDTH: f32 = 64.;
+/// Najmanja širina naslova i izvođača (dalje se skraćuju sa „…“).
+const TITLE_MIN_WIDTH: f32 = 48.;
+/// Širina oznake vremena (npr. „12:34“).
+const TIME_WIDTH: f32 = 38.;
+
+/// Šta desno staje u traku date širine.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct RightLayout {
+    /// Jačina je skupljena u ikonicu (klizač se vidi samo pod mišem).
+    volume_collapsed: bool,
+    /// Klizač jačine se vidi.
+    slider: bool,
+    quality: bool,
+    lyrics: bool,
+    devices: bool,
+}
+
+/// Širine (u px) delova trake koji ulaze u računicu.
+#[derive(Clone, Copy, Debug)]
+struct BarSizes {
+    /// Sve što nije desna strana: unutrašnji razmaci, leva strana skupljena do
+    /// minimuma i sredina (dugmad, oba vremena i najkraća linija napretka).
+    fixed: f32,
+    gap: f32,
+    queue: f32,
+    spotify: f32,
+    quality: f32,
+    lyrics: f32,
+    devices: f32,
+    mute: f32,
+    slider: f32,
+}
+
+impl BarSizes {
+    fn right_width(&self, l: RightLayout) -> f32 {
+        let items = [
+            self.queue,
+            self.spotify,
+            if l.quality { self.quality } else { 0. },
+            if l.lyrics { self.lyrics } else { 0. },
+            if l.devices { self.devices } else { 0. },
+            self.mute,
+            if l.slider { self.slider } else { 0. },
+        ];
+        let shown = items.iter().filter(|w| **w > 0.).count();
+        items.iter().sum::<f32>() + self.gap * shown.saturating_sub(1) as f32
+    }
+
+    /// Ako sve staje, sve se vidi. Inače se jačina skuplja u ikonicu; kad je
+    /// otvorena (`volume_open`) a klizač ne staje, privremeno se kriju kvalitet,
+    /// uređaji pa tekst pesme, tim redom, koliko god treba.
+    fn layout(&self, bar_width: f32, volume_open: bool) -> RightLayout {
+        let budget = bar_width - self.fixed;
+        let full = RightLayout {
+            volume_collapsed: false,
+            slider: true,
+            quality: true,
+            lyrics: true,
+            devices: true,
+        };
+        if self.right_width(full) <= budget {
+            return full;
+        }
+        let mut l = RightLayout {
+            volume_collapsed: true,
+            slider: volume_open,
+            ..full
+        };
+        for hide in [
+            |l: &mut RightLayout| l.quality = false,
+            |l: &mut RightLayout| l.devices = false,
+            |l: &mut RightLayout| l.lyrics = false,
+        ] {
+            if self.right_width(l) <= budget {
+                break;
+            }
+            hide(&mut l);
+        }
+        l
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn render(
     vm: &NowPlayingVm,
@@ -130,11 +218,53 @@ pub fn render(
     available_width: Pixels,
     devices_open: bool,
     lyrics_open: bool,
+    volume_open: bool,
 ) -> impl IntoElement {
     // Oznaka kvaliteta staje desno tek kad ima mesta pored centra (koji je
     // ograničen na `bar_center_max_width`); u uskom prozoru ostaje samo ikonica.
     let show_quality = available_width >= px(QUALITY_MIN_BAR_WIDTH);
     let (c, m) = (t.colors, t.metrics.clone());
+    let f = |p: Pixels| f32::from(p);
+
+    let has_track = vm.track.is_some();
+    let like_w = if has_track {
+        f(m.bar_button - px(2.))
+    } else {
+        0.
+    };
+    let left_min = f(m.bar_cover)
+        + f(m.space_3 + m.space_1) * if has_track { 2. } else { 1. }
+        + TITLE_MIN_WIDTH
+        + like_w;
+    let center_min = f(m.bar_button) * 4.
+        + f(m.bar_play_button)
+        + f(m.space_1) * 5.
+        + f(m.space_4 - m.space_1)
+        + TIME_WIDTH * 2.
+        + f(m.space_3) * 2.
+        + PROGRESS_MIN_WIDTH;
+    let sizes = BarSizes {
+        fixed: f(m.space_3) + f(m.space_4 - m.space_1) + f(m.space_4) * 2. + left_min + center_min,
+        gap: f(m.space_2),
+        queue: if t.is_windows() { f(m.bar_button) } else { 0. },
+        spotify: if has_track {
+            SPOTIFY_ICON_SIZE * 2.
+        } else {
+            0.
+        },
+        quality: match &vm.quality {
+            None => 0.,
+            Some(_) if show_quality => QUALITY_BADGE_WIDTH + f(m.space_3),
+            Some(_) => f(m.bar_button) + f(m.space_2),
+        },
+        lyrics: f(m.bar_button),
+        devices: f(m.bar_button),
+        mute: f(m.icon_md),
+        slider: f(m.bar_volume_width),
+    };
+    let bar_width = f(available_width) - f(m.bar_margin_x) * 2.;
+    let layout = sizes.layout(bar_width, volume_open);
+    let right_min = px(sizes.right_width(layout));
 
     // --- levo: omot, naslov, srce ---
     let like_id = vm.track.clone();
@@ -146,9 +276,11 @@ pub fn render(
         .items_center()
         .gap(m.space_3 + m.space_1)
         .child(
-            Cover::new(vm.cover_seed.clone(), m.bar_cover)
-                .url(vm.cover_url.clone())
-                .radius(m.radius_sm + px(1.)),
+            div().flex_none().child(
+                Cover::new(vm.cover_seed.clone(), m.bar_cover)
+                    .url(vm.cover_url.clone())
+                    .radius(m.radius_sm + px(1.)),
+            ),
         )
         .child(
             div()
@@ -175,18 +307,20 @@ pub fn render(
         .when_some(like_id, |d, id| {
             let shell = shell.clone();
             d.child(
-                IconButton::new(
-                    "bar-like",
-                    if vm.liked {
-                        IconName::HeartFilled
-                    } else {
-                        IconName::Heart
-                    },
-                )
-                .size(m.bar_button - px(2.))
-                .icon_size(m.bar_icon)
-                .pressed(vm.liked)
-                .on_click(move |_, cx| shell.update(cx, |s, cx| s.toggle_like(id.clone(), cx))),
+                div().flex_none().child(
+                    IconButton::new(
+                        "bar-like",
+                        if vm.liked {
+                            IconName::HeartFilled
+                        } else {
+                            IconName::Heart
+                        },
+                    )
+                    .size(m.bar_button - px(2.))
+                    .icon_size(m.bar_icon)
+                    .pressed(vm.liked)
+                    .on_click(move |_, cx| shell.update(cx, |s, cx| s.toggle_like(id.clone(), cx))),
+                ),
             )
         });
 
@@ -246,7 +380,8 @@ pub fn render(
     let time = |s: String| {
         div()
             .flex_none()
-            .min_w(px(38.))
+            .min_w(px(TIME_WIDTH))
+            .whitespace_nowrap()
             .text_size(m.text_small)
             .text_color(c.text_muted)
             .child(s)
@@ -255,15 +390,16 @@ pub fn render(
         .flex()
         .flex_grow(2.)
         .flex_basis(Pixels::ZERO)
-        .min_w(Pixels::ZERO)
+        // Dugmad i oba vremena uvek staju; skraćuje se samo linija napretka.
+        .min_w(px(center_min))
         .max_w(m.bar_center_max_width)
         .items_center()
         .gap(m.space_1)
-        .child(shuffle)
-        .child(prev)
-        .child(play)
-        .child(next)
-        .child(repeat)
+        .child(div().flex_none().child(shuffle))
+        .child(div().flex_none().child(prev))
+        .child(div().flex_none().child(play))
+        .child(div().flex_none().child(next))
+        .child(div().flex_none().child(repeat))
         .child(
             div()
                 .flex()
@@ -280,11 +416,57 @@ pub fn render(
     // --- desno: jačina (+ red na Windows-u) ---
     let a = app.clone();
     let s2 = shell.clone();
+    let mute = div()
+        .id("bar-mute")
+        .flex_none()
+        .cursor_pointer()
+        .on_click(move |_, _, cx| s2.update(cx, |s, cx| s.toggle_mute(cx)))
+        .child(
+            Icon::new(if vm.volume <= 0.0 {
+                IconName::VolumeMute
+            } else {
+                IconName::Volume
+            })
+            .size(m.icon_md),
+        );
+    // Skupljena jačina se otvara pod mišem i ostaje otvorena dok se klizač vuče.
+    let volume = div()
+        .id("bar-volume-group")
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(m.space_2)
+        .h(m.bar_height)
+        .when(layout.volume_collapsed, |d| {
+            let (hover, down, up, up_out) =
+                (shell.clone(), shell.clone(), shell.clone(), shell.clone());
+            d.on_hover(move |on, _, cx| hover.update(cx, |s, cx| s.set_volume_hover(*on, cx)))
+                .capture_any_mouse_down(move |_, _, cx| {
+                    down.update(cx, |s, cx| s.set_volume_drag(true, cx))
+                })
+                .capture_any_mouse_up(move |_, _, cx| {
+                    up.update(cx, |s, cx| s.set_volume_drag(false, cx))
+                })
+                .on_mouse_up_out(MouseButton::Left, move |_, _, cx| {
+                    up_out.update(cx, |s, cx| s.set_volume_drag(false, cx))
+                })
+        })
+        .child(mute)
+        .when(layout.slider, |d| {
+            d.child(
+                ThinSlider::new("bar-volume", vm.volume)
+                    .width(m.bar_volume_width)
+                    .on_change(move |v, _, _| a.set_volume(v)),
+            )
+        });
+
     let right = div()
         .flex()
         .flex_1()
         .flex_basis(Pixels::ZERO)
-        .min_w(Pixels::ZERO)
+        // Desna strana nikad ne prelazi preko sredine: uzima koliko joj treba,
+        // a leva (naslov) se skuplja.
+        .min_w(right_min)
         .items_center()
         .justify_end()
         .gap(m.space_2)
@@ -298,42 +480,28 @@ pub fn render(
                     .on_click(move |_, cx| s3.update(cx, |s, cx| s.toggle_queue(cx))),
             )
         })
-        .when(vm.track.is_some(), |d| d.child(spotify_mark(t)))
-        .when_some(vm.quality.clone(), |d, q| {
+        .when(has_track, |d| d.child(spotify_mark(t)))
+        .when_some(vm.quality.clone().filter(|_| layout.quality), |d, q| {
             if show_quality {
                 d.child(quality_badge(q, t).mr(m.space_3))
             } else {
                 d.child(quality_icon(q, t).mr(m.space_2))
             }
         })
-        .child({
+        .when(layout.lyrics, |d| {
             let s = shell.clone();
-            IconButton::new("bar-lyrics", IconName::Lyrics)
-                .size(m.bar_button)
-                .icon_size(m.bar_icon)
-                .pressed(lyrics_open)
-                .on_click(move |_, cx| s.update(cx, |s, cx| s.toggle_lyrics(cx)))
+            d.child(
+                IconButton::new("bar-lyrics", IconName::Lyrics)
+                    .size(m.bar_button)
+                    .icon_size(m.bar_icon)
+                    .pressed(lyrics_open)
+                    .on_click(move |_, cx| s.update(cx, |s, cx| s.toggle_lyrics(cx))),
+            )
         })
-        .child(devices_button(shell, devices_open, t))
-        .child(
-            div()
-                .id("bar-mute")
-                .cursor_pointer()
-                .on_click(move |_, _, cx| s2.update(cx, |s, cx| s.toggle_mute(cx)))
-                .child(
-                    Icon::new(if vm.volume <= 0.0 {
-                        IconName::VolumeMute
-                    } else {
-                        IconName::Volume
-                    })
-                    .size(m.icon_md),
-                ),
-        )
-        .child(
-            ThinSlider::new("bar-volume", vm.volume)
-                .width(m.bar_volume_width)
-                .on_change(move |v, _, _| a.set_volume(v)),
-        );
+        .when(layout.devices, |d| {
+            d.child(devices_button(shell, devices_open, t))
+        })
+        .child(volume);
 
     // Lebdi iznad sadržaja i providna je; liste imaju donji razmak
     // (`bar_clearance`), pa poslednji red može da se odskroluje iznad nje.
@@ -384,4 +552,49 @@ pub fn render(
         .child(left)
         .child(center)
         .child(right)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sizes() -> BarSizes {
+        BarSizes {
+            fixed: 540.,
+            gap: 4.,
+            queue: 0.,
+            spotify: 42.,
+            quality: 36.,
+            lyrics: 32.,
+            devices: 32.,
+            mute: 18.,
+            slider: 104.,
+        }
+    }
+
+    #[test]
+    fn wide_bar_shows_everything() {
+        let s = sizes();
+        let l = s.layout(2000., false);
+        assert!(!l.volume_collapsed && l.slider && l.quality && l.lyrics && l.devices);
+    }
+
+    #[test]
+    fn narrow_bar_collapses_volume_but_keeps_icons() {
+        let s = sizes();
+        // Puna desna strana: 42+36+32+32+18+104 + 5*4 = 284; skupljena: 176.
+        let l = s.layout(540. + 200., false);
+        assert!(l.volume_collapsed && !l.slider);
+        assert!(l.quality && l.lyrics && l.devices);
+    }
+
+    #[test]
+    fn open_volume_hides_only_what_does_not_fit() {
+        let s = sizes();
+        let l = s.layout(540. + 250., true);
+        assert!(l.volume_collapsed && l.slider);
+        // 284 - 250 = 34 viška: dovoljno je sakriti kvalitet (36 + razmak).
+        assert!(!l.quality && l.devices && l.lyrics);
+        assert!(s.right_width(l) <= 250.);
+    }
 }
