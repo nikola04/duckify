@@ -20,6 +20,7 @@ librespot-metadata = { version = "0.8", default-features = false, features = ["r
 librespot-playback = { version = "0.8", default-features = false, features = ["rustls-tls-webpki-roots"] }
 librespot-oauth = { version = "0.8", default-features = false, features = ["rustls-tls-webpki-roots"] }
 symphonia = { version = "0.5", default-features = false }
+reqwest = "0.13"
 
 [dev-dependencies]
 duckify-domain = { workspace = true, features = ["fakes"] }

@@ -1501,6 +1501,7 @@ dependencies = [
  "librespot-metadata",
  "librespot-oauth",
  "librespot-playback",
+ "reqwest 0.13.5",
  "symphonia",
  "thiserror 2.0.21",
  "tokio",

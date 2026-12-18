@@ -14,6 +14,10 @@ pub(crate) const REFRESH_TOKEN_KEY: &str = "spotify-refresh-token";
 /// The `-v2` suffix asks for one new login when scopes change (Connect control).
 pub(crate) const WEB_REFRESH_TOKEN_KEY: &str = "spotify-webapi-refresh-token-v2";
 
+/// Stored instead of a refresh token when this account may not use the app (403),
+/// so later starts skip its browser consent. Logout removes it.
+const FORBIDDEN_MARK: &str = "forbidden";
+
 /// Token se osvežava ovoliko pre isteka.
 const REFRESH_MARGIN: Duration = Duration::from_secs(60);
 
@@ -133,11 +137,12 @@ impl TokenManager {
     }
 
     async fn restore(&self) -> Result<Option<OAuthToken>, AuthError> {
-        let refresh = self
-            .secrets
-            .get(self.secret_key)
-            .map_err(|e| AuthError::Other(e.to_string()))?;
-        let Some(refresh) = refresh else {
+        // An unreadable keyring must not lock the user out: log in again instead.
+        let refresh = self.secrets.get(self.secret_key).unwrap_or_else(|e| {
+            tracing::warn!(key = self.secret_key, error = %e, "saved login not readable");
+            None
+        });
+        let Some(refresh) = refresh.filter(|r| r != FORBIDDEN_MARK) else {
             return Ok(None);
         };
         let token = self.refresh(&refresh).await?;
@@ -185,6 +190,19 @@ impl TokenManager {
             }
         }
         *self.current.lock().await = Some(token);
+    }
+
+    /// Whether an earlier login found that this account may not use the app.
+    pub(crate) fn is_forbidden(&self) -> bool {
+        matches!(self.secrets.get(self.secret_key), Ok(Some(v)) if v == FORBIDDEN_MARK)
+    }
+
+    /// Remembers that this account may not use the app (one keyring write).
+    pub(crate) async fn mark_forbidden(&self) {
+        *self.current.lock().await = None;
+        if let Err(e) = self.secrets.set(self.secret_key, FORBIDDEN_MARK) {
+            tracing::warn!(error = %e, "403 not remembered; the next login will check again");
+        }
     }
 
     pub(crate) async fn clear(&self) -> Result<(), AuthError> {
@@ -262,10 +280,7 @@ mod tests {
     #[tokio::test]
     async fn session_and_web_tokens_use_their_own_keys() {
         let store: Arc<dyn SecretStore> = Arc::new(Mem::default());
-        let cfg = LibrespotConfig {
-            web_api_client_id: Some("own".into()),
-            ..LibrespotConfig::default()
-        };
+        let cfg = LibrespotConfig::default();
         let session = TokenManager::for_session(&cfg, store.clone());
         let web = TokenManager::for_web_api(&cfg, store.clone()).unwrap();
         session.store(token("s")).await;
@@ -293,10 +308,18 @@ mod tests {
         assert!(matches!(map_refresh(offline), AuthError::Network(_)));
     }
 
-    #[test]
-    fn no_own_web_api_id_by_default() {
+    #[tokio::test]
+    async fn forbidden_mark_is_not_a_refresh_token() {
         let store: Arc<dyn SecretStore> = Arc::new(Mem::default());
-        assert!(TokenManager::for_web_api(&LibrespotConfig::default(), store).is_none());
+        let web = TokenManager::for_web_api(&LibrespotConfig::default(), store.clone()).unwrap();
+        assert!(!web.is_forbidden());
+        web.store(token("w")).await;
+        web.mark_forbidden().await;
+        assert!(web.is_forbidden());
+        assert!(web.current.lock().await.is_none());
+        assert!(web.restore().await.unwrap().is_none());
+        web.clear().await.unwrap();
+        assert!(!web.is_forbidden());
     }
 
     #[tokio::test]

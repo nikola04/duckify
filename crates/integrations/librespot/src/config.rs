@@ -1,5 +1,11 @@
 use std::path::PathBuf;
 
+/// Duckify's own Spotify app for the Web API (public; PKCE login has no secret).
+/// Redirect URI on developer.spotify.com: `http://127.0.0.1:8898/login`.
+/// The app is in Development ("Personal") mode: only accounts added to it may call
+/// the Web API, others get 403. Login checks that and falls back to the playback token.
+pub const DEFAULT_WEB_API_CLIENT_ID: &str = "f1e2f91437d743998b5940ac8a1ece2c";
+
 /// Kvalitet strima (kbps).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Bitrate {
@@ -13,10 +19,10 @@ pub enum Bitrate {
 pub struct LibrespotConfig {
     /// Client ID za prijavu sesije (puštanje); `None` = librespot-ov podrazumevani.
     pub client_id: Option<String>,
-    /// Optional own Client ID for the Web API (catalog). `None` (default) = the Web API
-    /// uses the playback token, so one browser login is enough for any account.
-    /// An own app in Spotify's Development ("Personal") mode works only for the
-    /// accounts added to it on developer.spotify.com; others get 403 on every call.
+    /// Client ID for the Web API (catalog); Duckify's by default. The shared desktop
+    /// client ID behind the playback token hits 429 quickly, so an own app is better.
+    /// If the account may not use it (403), the playback token is used instead.
+    /// `None` = always the playback token.
     pub web_api_client_id: Option<String>,
     /// Lokalni port na koji pregledač vraća OAuth kod.
     pub redirect_port: u16,
@@ -31,7 +37,7 @@ impl Default for LibrespotConfig {
     fn default() -> Self {
         Self {
             client_id: None,
-            web_api_client_id: None,
+            web_api_client_id: Some(DEFAULT_WEB_API_CLIENT_ID.to_string()),
             redirect_port: 8898,
             bitrate: Bitrate::B320,
             audio_cache: None,
