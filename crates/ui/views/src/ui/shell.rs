@@ -493,7 +493,7 @@ impl Render for Shell {
             )
             .into_any_element()
         });
-        if self.lyrics_glide.is_some() {
+        if self.lyrics_glide.is_some() || self.vm.read(cx).volume_animating() {
             window.request_animation_frame();
         }
         let is_list = matches!(route, Route::Saved | Route::Playlist(_) | Route::Album(_));
@@ -572,7 +572,7 @@ impl Render for Shell {
                     },
                 devices_panel.is_some(),
                 lyrics_on,
-                self.vm.read(cx).volume_open(),
+                self.vm.read(cx).volume_openness(),
             ));
 
         let root =

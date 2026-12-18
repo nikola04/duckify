@@ -54,7 +54,7 @@ icons! {
     ChevronRight => "chevron-right", r#"<path d="M9 6l6 6-6 6" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>"#;
     Library => "library", r#"<path d="M5 4v16M10 4v16M14.5 4.8l4.6 14.6" fill="none" stroke="black" stroke-width="1.9" stroke-linecap="round"/>"#;
     Album => "album", r#"<circle cx="12" cy="12" r="8.5" fill="none" stroke="black" stroke-width="1.8"/><circle cx="12" cy="12" r="2.2" fill="none" stroke="black" stroke-width="1.8"/>"#;
-    Lyrics => "lyrics", r#"<path d="M5 6h14M5 10.5h14M5 15h8" stroke="black" stroke-width="1.8" stroke-linecap="round"/><path d="M17.5 13.5v5.2a1.8 1.8 0 1 1-1.2-1.7" fill="none" stroke="black" stroke-width="1.8" stroke-linecap="round"/>"#;
+    Lyrics => "lyrics", r#"<rect x="9" y="3" width="6" height="11" rx="3" fill="none" stroke="black" stroke-width="1.8"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M9 21h6" fill="none" stroke="black" stroke-width="1.8" stroke-linecap="round"/>"#;
     Equalizer => "equalizer", r#"<path d="M6 4v16M12 4v16M18 4v16" stroke="black" stroke-width="1.6" stroke-linecap="round" opacity="0.45"/><path d="M4 14h4M10 8h4M16 12h4" stroke="black" stroke-width="2.4" stroke-linecap="round"/>"#;
     Expand => "expand", r#"<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" fill="none" stroke="black" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>"#;
     Trash => "trash", r#"<path d="M4.5 7h15M9.5 7V5h5v2M6.5 7l1 12.5h9l1-12.5" fill="none" stroke="black" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>"#;

@@ -132,12 +132,10 @@ const TITLE_MIN_WIDTH: f32 = 48.;
 const TIME_WIDTH: f32 = 38.;
 
 /// Šta desno staje u traku date širine.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 struct RightLayout {
-    /// Jačina je skupljena u ikonicu (klizač se vidi samo pod mišem).
-    volume_collapsed: bool,
-    /// Klizač jačine se vidi.
-    slider: bool,
+    /// Koliko je klizač jačine otvoren, 0..=1 (otvara se pod mišem, animirano).
+    slider: f32,
     quality: bool,
     lyrics: bool,
     devices: bool,
@@ -168,31 +166,23 @@ impl BarSizes {
             if l.lyrics { self.lyrics } else { 0. },
             if l.devices { self.devices } else { 0. },
             self.mute,
-            if l.slider { self.slider } else { 0. },
         ];
         let shown = items.iter().filter(|w| **w > 0.).count();
-        items.iter().sum::<f32>() + self.gap * shown.saturating_sub(1) as f32
+        items.iter().sum::<f32>()
+            + self.gap * shown.saturating_sub(1) as f32
+            + l.slider * (self.slider + self.gap)
     }
 
-    /// Ako sve staje, sve se vidi. Inače se jačina skuplja u ikonicu; kad je
-    /// otvorena (`volume_open`) a klizač ne staje, privremeno se kriju kvalitet,
-    /// uređaji pa tekst pesme, tim redom, koliko god treba.
-    fn layout(&self, bar_width: f32, volume_open: bool) -> RightLayout {
+    /// Jačina je uvek ikonica; klizač se otvara pod mišem (`open` je koliko je
+    /// otvoren). Ako sa njim ne staje, kriju se kvalitet, uređaji pa tekst
+    /// pesme, tim redom, koliko god treba.
+    fn layout(&self, bar_width: f32, open: f32) -> RightLayout {
         let budget = bar_width - self.fixed;
-        let full = RightLayout {
-            volume_collapsed: false,
-            slider: true,
+        let mut l = RightLayout {
+            slider: open.clamp(0., 1.),
             quality: true,
             lyrics: true,
             devices: true,
-        };
-        if self.right_width(full) <= budget {
-            return full;
-        }
-        let mut l = RightLayout {
-            volume_collapsed: true,
-            slider: volume_open,
-            ..full
         };
         for hide in [
             |l: &mut RightLayout| l.quality = false,
@@ -218,7 +208,7 @@ pub fn render(
     available_width: Pixels,
     devices_open: bool,
     lyrics_open: bool,
-    volume_open: bool,
+    volume_open: f32,
 ) -> impl IntoElement {
     // Oznaka kvaliteta staje desno tek kad ima mesta pored centra (koji je
     // ograničen na `bar_center_max_width`); u uskom prozoru ostaje samo ikonica.
@@ -429,34 +419,41 @@ pub fn render(
             })
             .size(m.icon_md),
         );
-    // Skupljena jačina se otvara pod mišem i ostaje otvorena dok se klizač vuče.
+    // Jačina je ikonica; pod mišem se klizač animirano otvara i ostaje otvoren
+    // dok se vuče.
+    let (hover, down, up, up_out) = (shell.clone(), shell.clone(), shell.clone(), shell.clone());
+    let open = layout.slider;
     let volume = div()
         .id("bar-volume-group")
         .flex()
         .flex_none()
         .items_center()
-        .gap(m.space_2)
         .h(m.bar_height)
-        .when(layout.volume_collapsed, |d| {
-            let (hover, down, up, up_out) =
-                (shell.clone(), shell.clone(), shell.clone(), shell.clone());
-            d.on_hover(move |on, _, cx| hover.update(cx, |s, cx| s.set_volume_hover(*on, cx)))
-                .capture_any_mouse_down(move |_, _, cx| {
-                    down.update(cx, |s, cx| s.set_volume_drag(true, cx))
-                })
-                .capture_any_mouse_up(move |_, _, cx| {
-                    up.update(cx, |s, cx| s.set_volume_drag(false, cx))
-                })
-                .on_mouse_up_out(MouseButton::Left, move |_, _, cx| {
-                    up_out.update(cx, |s, cx| s.set_volume_drag(false, cx))
-                })
+        .on_hover(move |on, _, cx| hover.update(cx, |s, cx| s.set_volume_hover(*on, cx)))
+        .capture_any_mouse_down(move |_, _, cx| {
+            down.update(cx, |s, cx| s.set_volume_drag(true, cx))
+        })
+        .capture_any_mouse_up(move |_, _, cx| up.update(cx, |s, cx| s.set_volume_drag(false, cx)))
+        .on_mouse_up_out(MouseButton::Left, move |_, _, cx| {
+            up_out.update(cx, |s, cx| s.set_volume_drag(false, cx))
         })
         .child(mute)
-        .when(layout.slider, |d| {
+        .when(open > 0.0, |d| {
             d.child(
-                ThinSlider::new("bar-volume", vm.volume)
-                    .width(m.bar_volume_width)
-                    .on_change(move |v, _, _| a.set_volume(v)),
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .overflow_hidden()
+                    .w((m.bar_volume_width + m.space_2) * open)
+                    .opacity(open)
+                    .child(
+                        div().flex_none().pl(m.space_2).child(
+                            ThinSlider::new("bar-volume", vm.volume)
+                                .width(m.bar_volume_width)
+                                .on_change(move |v, _, _| a.set_volume(v)),
+                        ),
+                    ),
             )
         });
 
@@ -573,27 +570,26 @@ mod tests {
     }
 
     #[test]
-    fn wide_bar_shows_everything() {
+    fn closed_volume_keeps_icons() {
         let s = sizes();
-        let l = s.layout(2000., false);
-        assert!(!l.volume_collapsed && l.slider && l.quality && l.lyrics && l.devices);
+        // Skupljena desna strana: 42+36+32+32+18 + 4*4 = 176.
+        let l = s.layout(540. + 176., 0.);
+        assert!(l.quality && l.lyrics && l.devices);
+        assert_eq!(l.slider, 0.);
     }
 
     #[test]
-    fn narrow_bar_collapses_volume_but_keeps_icons() {
+    fn wide_bar_open_volume_shows_everything() {
         let s = sizes();
-        // Puna desna strana: 42+36+32+32+18+104 + 5*4 = 284; skupljena: 176.
-        let l = s.layout(540. + 200., false);
-        assert!(l.volume_collapsed && !l.slider);
+        let l = s.layout(2000., 1.);
         assert!(l.quality && l.lyrics && l.devices);
     }
 
     #[test]
     fn open_volume_hides_only_what_does_not_fit() {
         let s = sizes();
-        let l = s.layout(540. + 250., true);
-        assert!(l.volume_collapsed && l.slider);
-        // 284 - 250 = 34 viška: dovoljno je sakriti kvalitet (36 + razmak).
+        // Otvorena: 176 + 104 + 4 = 284; ima 250, pa je dovoljno sakriti kvalitet.
+        let l = s.layout(540. + 250., 1.);
         assert!(!l.quality && l.devices && l.lyrics);
         assert!(s.right_width(l) <= 250.);
     }

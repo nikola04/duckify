@@ -7,7 +7,7 @@ use duckify_domain::{PlaylistId, Track, TrackId};
 use duckify_theme::{Appearance, Theme};
 use gpui::{Context, Pixels, Point, Task};
 use std::collections::HashSet;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Korak za ← / →.
 pub const SEEK_STEP: Duration = Duration::from_secs(5);
@@ -38,8 +38,13 @@ pub struct ShellVm {
     volume_hover: bool,
     /// The volume slider is being dragged (it stays open until the button is let go).
     volume_drag: bool,
+    /// Volume opening/closing animation: openness when it started, and when.
+    volume_anim: (f32, Instant),
     _bridge: Task<()>,
 }
+
+/// Length of the volume slider's open/close animation.
+const VOLUME_ANIM_SECS: f32 = 0.2;
 
 /// Lyrics of one song.
 #[derive(Clone, Debug, PartialEq)]
@@ -139,6 +144,7 @@ impl ShellVm {
             eq_save: None,
             volume_hover: false,
             volume_drag: false,
+            volume_anim: (0.0, Instant::now()),
             app,
             state,
             history: History::default(),
@@ -243,22 +249,45 @@ impl ShellVm {
         self.lyrics_full
     }
 
-    /// The collapsed volume in the bottom bar is open (under the mouse or being dragged).
+    /// The volume in the bottom bar is open (under the mouse or being dragged).
     pub fn volume_open(&self) -> bool {
         self.volume_hover || self.volume_drag
     }
 
+    /// How far the volume slider is open, 0..=1, eased (animates after hover changes).
+    pub fn volume_openness(&self) -> f32 {
+        let (from, start) = self.volume_anim;
+        let to = if self.volume_open() { 1.0 } else { 0.0 };
+        let t = (start.elapsed().as_secs_f32() / VOLUME_ANIM_SECS).clamp(0.0, 1.0);
+        let eased = 1.0 - (1.0 - t).powi(3);
+        from + (to - from) * eased
+    }
+
+    /// The volume slider is still opening or closing (keep drawing frames).
+    pub fn volume_animating(&self) -> bool {
+        self.volume_anim.1.elapsed().as_secs_f32() < VOLUME_ANIM_SECS
+    }
+
+    fn set_volume_state(&mut self, hover: bool, drag: bool, cx: &mut Context<Self>) {
+        let was = self.volume_open();
+        let from = self.volume_openness();
+        self.volume_hover = hover;
+        self.volume_drag = drag;
+        if self.volume_open() != was {
+            self.volume_anim = (from, Instant::now());
+        }
+        cx.notify();
+    }
+
     pub fn set_volume_hover(&mut self, on: bool, cx: &mut Context<Self>) {
         if self.volume_hover != on {
-            self.volume_hover = on;
-            cx.notify();
+            self.set_volume_state(on, self.volume_drag, cx);
         }
     }
 
     pub fn set_volume_drag(&mut self, on: bool, cx: &mut Context<Self>) {
         if self.volume_drag != on {
-            self.volume_drag = on;
-            cx.notify();
+            self.set_volume_state(self.volume_hover, on, cx);
         }
     }
 
