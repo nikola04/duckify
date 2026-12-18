@@ -4,7 +4,7 @@ use crate::null_sink::NullSink;
 use anyhow::{bail, Context};
 use duckify_app::App;
 use duckify_audio_out::{AudioOutput, OutputConfig};
-use duckify_domain::ports::{AudioSink, SecretStore};
+use duckify_domain::ports::{AudioSink, OutputSelector, SecretStore};
 use duckify_domain::testing::{fake_playlist, fake_track, FakeAuth, FakeCatalog, FakeTrackSource};
 use duckify_domain::{AudioFormat, TrackId};
 use duckify_librespot::LibrespotConfig;
@@ -99,19 +99,51 @@ fn demo_catalog() -> FakeCatalog {
     c
 }
 
+/// Output device switch, if there is a real output.
+pub type Outputs = Option<Arc<dyn OutputSelector>>;
+
 /// Izlaz zvuka po argumentima (Factory).
-fn make_output(args: &Args, cfg: &Config) -> anyhow::Result<Box<dyn AudioSink>> {
+fn make_output(
+    args: &Args,
+    cfg: &Config,
+) -> anyhow::Result<(Box<dyn AudioSink>, Outputs)> {
     let format = AudioFormat::CD;
     let buffer = Duration::from_millis(u64::from(cfg.audio.buffer_ms));
     if args.no_audio {
-        return Ok(Box::new(NullSink::new(format, buffer)));
+        return Ok((Box::new(NullSink::new(format, buffer)), None));
     }
     let out_cfg = OutputConfig {
         buffer,
         device: cfg.audio.device.clone(),
     };
     let out = AudioOutput::open(format, out_cfg).context("cannot open audio output")?;
-    Ok(Box::new(out))
+    let switch: Arc<dyn OutputSelector> = Arc::new(SavedOutput(out.device_switch()));
+    Ok((Box::new(out), Some(switch)))
+}
+
+/// Device switch that also remembers the choice in `config.toml`.
+struct SavedOutput(duckify_audio_out::DeviceSwitch);
+
+impl OutputSelector for SavedOutput {
+    fn devices(&self) -> Vec<String> {
+        self.0.devices()
+    }
+
+    fn current(&self) -> Option<String> {
+        self.0.current()
+    }
+
+    fn selected(&self) -> Option<String> {
+        self.0.selected()
+    }
+
+    fn select(&self, device: Option<String>) {
+        self.0.select(device.clone());
+        let r = ConfigStore::system().and_then(|s| s.update(|c| c.audio.device = device));
+        if let Err(e) = r {
+            tracing::warn!(error = %e, "output device not saved");
+        }
+    }
 }
 
 /// Konfiguracija plejera iz `config.toml`; `--crossfade` ima prednost.
@@ -142,8 +174,13 @@ pub fn load_config() -> (Config, Option<AppPaths>) {
     (cfg, paths)
 }
 
-pub fn build(args: &Args, cfg: Config, paths: Option<AppPaths>) -> anyhow::Result<App> {
-    let output = make_output(args, &cfg)?;
+/// The app, plus the output device switch (none with `--no-audio`).
+pub fn build(
+    args: &Args,
+    cfg: Config,
+    paths: Option<AppPaths>,
+) -> anyhow::Result<(App, Outputs)> {
+    let (output, outputs) = make_output(args, &cfg)?;
     let player = player_config(args, &cfg);
     if args.demo {
         let app = App::builder(
@@ -154,7 +191,7 @@ pub fn build(args: &Args, cfg: Config, paths: Option<AppPaths>) -> anyhow::Resul
         )
         .player_config(player)
         .build()?;
-        return Ok(app);
+        return Ok((app, outputs));
     }
 
     // Refresh token ide u sistemski keyring, nikad u fajl.
@@ -185,11 +222,15 @@ pub fn build(args: &Args, cfg: Config, paths: Option<AppPaths>) -> anyhow::Resul
         }
     }
     let app = builder.build()?;
-    Ok(app)
+    Ok((app, outputs))
 }
 
 /// Links from the UI to the rest of the app: covers, saving the language, cache folder.
-pub fn ui_hooks(args: &Args, rt: tokio::runtime::Handle) -> duckify_views::Hooks {
+pub fn ui_hooks(
+    args: &Args,
+    rt: tokio::runtime::Handle,
+    outputs: Outputs,
+) -> duckify_views::Hooks {
     let save_language: Arc<dyn Fn(duckify_i18n::Lang) + Send + Sync> = Arc::new(|lang| {
         let r = ConfigStore::system()
             .and_then(|s| s.update(|c| c.ui.language = Some(lang.code().to_string())));
@@ -211,6 +252,7 @@ pub fn ui_hooks(args: &Args, rt: tokio::runtime::Handle) -> duckify_views::Hooks
         save_language: Some(save_language),
         cache_dir: AppPaths::system().ok().map(|p| p.cache_dir),
         clear_cache,
+        outputs,
     }
 }
 

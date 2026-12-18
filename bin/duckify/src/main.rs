@@ -33,7 +33,7 @@ fn main() -> anyhow::Result<()> {
     {
         duckify_i18n::set_lang(lang);
     }
-    let app = wiring::build(&args, cfg, paths)?;
+    let (app, outputs) = wiring::build(&args, cfg, paths)?;
     let handle = app.handle();
 
     if args.cli {
@@ -50,7 +50,7 @@ fn main() -> anyhow::Result<()> {
         std::future::pending::<()>().await;
     });
     handle.login();
-    let hooks = wiring::ui_hooks(&args, rt.handle().clone());
+    let hooks = wiring::ui_hooks(&args, rt.handle().clone(), outputs);
     duckify_views::run(handle, hooks);
     drop(app);
     Ok(())

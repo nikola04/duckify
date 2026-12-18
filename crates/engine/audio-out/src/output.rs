@@ -138,6 +138,8 @@ pub struct AudioOutput {
     events: Receiver<SinkEvent>,
     seen_underruns: u64,
     thread: Option<JoinHandle<()>>,
+    /// Device from the config (`None` = system default).
+    preferred: Option<String>,
 }
 
 impl AudioOutput {
@@ -201,6 +203,7 @@ impl AudioOutput {
 
         let (control_tx, control_rx) = mpsc::channel();
         let (events_tx, events_rx) = mpsc::channel();
+        let preferred = config.device.clone();
         let thread = recovery::spawn(
             shared.clone(),
             backend,
@@ -216,7 +219,18 @@ impl AudioOutput {
             events: events_rx,
             seen_underruns: 0,
             thread: Some(thread),
+            preferred,
         })
+    }
+
+    /// Handle for switching the device from another thread (the sink itself
+    /// belongs to the player).
+    pub fn device_switch(&self) -> DeviceSwitch {
+        DeviceSwitch {
+            shared: self.shared.clone(),
+            control: Mutex::new(self.control.clone()),
+            selected: Mutex::new(self.preferred.clone()),
+        }
     }
 
     /// Ime trenutnog uređaja.
@@ -307,6 +321,40 @@ impl Drop for AudioOutput {
         if let Some(t) = self.thread.take() {
             let _ = t.join();
         }
+    }
+}
+
+/// Switches the output device of an open [`AudioOutput`].
+pub struct DeviceSwitch {
+    shared: Arc<Shared>,
+    control: Mutex<Sender<Msg>>,
+    selected: Mutex<Option<String>>,
+}
+
+impl duckify_domain::ports::OutputSelector for DeviceSwitch {
+    fn devices(&self) -> Vec<String> {
+        list_devices().unwrap_or_default()
+    }
+
+    fn current(&self) -> Option<String> {
+        self.shared
+            .device_name
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone()
+    }
+
+    fn selected(&self) -> Option<String> {
+        self.selected
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone()
+    }
+
+    fn select(&self, device: Option<String>) {
+        *self.selected.lock().unwrap_or_else(|p| p.into_inner()) = device.clone();
+        let tx = self.control.lock().unwrap_or_else(|p| p.into_inner());
+        let _ = tx.send(Msg::Select(device));
     }
 }
 

@@ -19,9 +19,21 @@ pub struct ShellVm {
     queue_open: bool,
     /// Language dropdown in Settings is open.
     lang_menu_open: bool,
+    /// Device picker above the volume is open, with the list read when opened.
+    devices: Option<DevicesMenu>,
     /// Jačina pre utišavanja (za vraćanje klikom na ikonu).
     volume_before_mute: Option<f32>,
     _bridge: Task<()>,
+}
+
+/// Local outputs as read when the device picker opened.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct DevicesMenu {
+    pub outputs: Vec<String>,
+    /// Device playing right now.
+    pub current: Option<String>,
+    /// The user's choice (`None` = system default).
+    pub selected: Option<String>,
 }
 
 /// Koliko dugo poruka stoji pre nego što se sama skloni.
@@ -50,6 +62,7 @@ impl ShellVm {
             history: History::default(),
             queue_open: true,
             lang_menu_open: false,
+            devices: None,
             volume_before_mute: None,
             _bridge: bridge,
         }
@@ -170,6 +183,46 @@ impl ShellVm {
             }
         }
         cx.refresh_windows();
+    }
+
+    pub fn devices_menu(&self) -> Option<&DevicesMenu> {
+        self.devices.as_ref()
+    }
+
+    /// Opens (reading the device list) or closes the device picker.
+    pub fn toggle_devices(&mut self, cx: &mut Context<Self>) {
+        self.devices = match self.devices.take() {
+            Some(_) => None,
+            None => {
+                let sel = cx
+                    .try_global::<crate::Hooks>()
+                    .and_then(|h| h.outputs.clone());
+                sel.map(|o| DevicesMenu {
+                    outputs: o.devices(),
+                    current: o.current(),
+                    selected: o.selected(),
+                })
+            }
+        };
+        cx.notify();
+    }
+
+    pub fn close_devices(&mut self, cx: &mut Context<Self>) {
+        if self.devices.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    /// Plays on `device` (`None` = follow the system default).
+    pub fn select_output(&mut self, device: Option<String>, cx: &mut Context<Self>) {
+        if let Some(o) = cx
+            .try_global::<crate::Hooks>()
+            .and_then(|h| h.outputs.clone())
+        {
+            o.select(device.clone());
+        }
+        self.devices = None;
+        cx.notify();
     }
 
     pub fn lang_menu_open(&self) -> bool {

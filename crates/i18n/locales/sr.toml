@@ -101,3 +101,9 @@ action_save = "Čuvanje"
 action_remove = "Uklanjanje"
 action_add_to_playlist = "Dodavanje u plejlistu"
 action_remove_from_playlist = "Uklanjanje iz plejliste"
+
+[devices]
+title = "Uređaji"
+this_computer = "Ovaj računar"
+system_default = "Sistemski podrazumevani"
+on_account = "Na tvom nalogu"

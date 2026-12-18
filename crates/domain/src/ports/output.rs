@@ -30,6 +30,19 @@ pub trait AudioSink: Send {
     fn drain_events(&mut self) -> Vec<SinkEvent>;
 }
 
+/// Choosing the local output device while playing (headphones, speakers...).
+/// The sink keeps its buffer, so switching does not interrupt the track.
+pub trait OutputSelector: Send + Sync {
+    /// Names of the available output devices.
+    fn devices(&self) -> Vec<String>;
+    /// Device the stream is playing on right now.
+    fn current(&self) -> Option<String>;
+    /// The user's choice; `None` follows the system default output.
+    fn selected(&self) -> Option<String>;
+    /// `None` follows the system default output.
+    fn select(&self, device: Option<String>);
+}
+
 /// Događaji izlaza koje plejer može da prijavi korisniku.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SinkEvent {

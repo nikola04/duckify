@@ -100,3 +100,9 @@ action_save = "Saving"
 action_remove = "Removing"
 action_add_to_playlist = "Adding to playlist"
 action_remove_from_playlist = "Removing from playlist"
+
+[devices]
+title = "Devices"
+this_computer = "This computer"
+system_default = "System default"
+on_account = "On your account"

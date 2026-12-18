@@ -306,6 +306,11 @@ impl Render for Shell {
         let liked = vm.liked();
         let windows = t.metrics.chrome == PlatformChrome::WindowsCaption;
         let queue_open = vm.queue_open();
+        // Device picker only when there is a real output to switch.
+        let devices = cx
+            .try_global::<crate::Hooks>()
+            .is_some_and(|h| h.outputs.is_some())
+            .then(|| (true, vm.devices_menu().cloned()));
         let (can_back, can_fwd) = (vm.history().can_back(), vm.history().can_forward());
         let app = vm.app().clone();
 
@@ -408,6 +413,7 @@ impl Render for Shell {
                 &t,
                 queue_open,
                 window.viewport_size().width - m.sidebar_width,
+                devices,
             ));
 
         let root =

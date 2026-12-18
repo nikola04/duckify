@@ -18,7 +18,12 @@ use std::time::Duration;
 /// Poruke kontrolnoj niti.
 pub(crate) enum Msg {
     Device(DeviceEvent),
-    StreamError { generation: u64, error: OutputError },
+    /// User picked a device (`None` = system default).
+    Select(Option<String>),
+    StreamError {
+        generation: u64,
+        error: OutputError,
+    },
     Shutdown,
 }
 
@@ -137,6 +142,12 @@ impl Control {
                     }
                 }
                 Some(Msg::Device(ev)) => self.on_device(ev),
+                Some(Msg::Select(device)) => {
+                    if device != self.preferred {
+                        self.preferred = device;
+                        let _ = self.reopen(true);
+                    }
+                }
             }
         }
     }

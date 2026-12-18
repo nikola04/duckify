@@ -40,6 +40,8 @@ pub struct Hooks {
     pub cache_dir: Option<std::path::PathBuf>,
     /// Briše keš (liste, slike); vraća poruku o grešci ako ne uspe.
     pub clear_cache: Option<std::sync::Arc<dyn Fn() -> Result<(), String> + Send + Sync>>,
+    /// Local output device picker (headphones, speakers...).
+    pub outputs: Option<std::sync::Arc<dyn duckify_domain::ports::OutputSelector>>,
 }
 
 impl gpui::Global for Hooks {}

@@ -25,5 +25,5 @@ mod fake;
 #[cfg(test)]
 mod tests;
 
-pub use output::{list_devices, AudioOutput, OutputConfig};
+pub use output::{list_devices, AudioOutput, DeviceSwitch, OutputConfig};
 pub use resample::{Passthrough, Resampler, RubatoResampler};
