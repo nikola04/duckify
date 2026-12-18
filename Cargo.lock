@@ -1408,7 +1408,7 @@ checksum = "d8b14ccef22fc6f5a8f4d7d768562a182c04ce9a3b3157b91390b52ddfdf1a76"
 
 [[package]]
 name = "duckify"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "anyhow",
  "duckify-app",
@@ -1431,7 +1431,7 @@ dependencies = [
 
 [[package]]
 name = "duckify-app"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "duckify-domain",
  "duckify-i18n",
@@ -1445,7 +1445,7 @@ dependencies = [
 
 [[package]]
 name = "duckify-audio-out"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "coreaudio-rs",
  "cpal",
@@ -1458,7 +1458,7 @@ dependencies = [
 
 [[package]]
 name = "duckify-components"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "anyhow",
  "duckify-theme",
@@ -1467,7 +1467,7 @@ dependencies = [
 
 [[package]]
 name = "duckify-domain"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "serde",
  "thiserror 2.0.21",
@@ -1475,14 +1475,14 @@ dependencies = [
 
 [[package]]
 name = "duckify-i18n"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "toml 0.8.23",
 ]
 
 [[package]]
 name = "duckify-images"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "reqwest 0.13.5",
  "tempfile",
@@ -1492,7 +1492,7 @@ dependencies = [
 
 [[package]]
 name = "duckify-librespot"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "duckify-domain",
  "librespot-audio",
@@ -1508,7 +1508,7 @@ dependencies = [
 
 [[package]]
 name = "duckify-media-keys"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "duckify-domain",
  "souvlaki",
@@ -1518,7 +1518,7 @@ dependencies = [
 
 [[package]]
 name = "duckify-mixer"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "duckify-domain",
  "thiserror 2.0.21",
@@ -1526,7 +1526,7 @@ dependencies = [
 
 [[package]]
 name = "duckify-player"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "duckify-domain",
  "duckify-mixer",
@@ -1537,7 +1537,7 @@ dependencies = [
 
 [[package]]
 name = "duckify-storage"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "directories",
  "duckify-domain",
@@ -1553,14 +1553,14 @@ dependencies = [
 
 [[package]]
 name = "duckify-theme"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "gpui",
 ]
 
 [[package]]
 name = "duckify-views"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "duckify-app",
  "duckify-components",
@@ -1577,7 +1577,7 @@ dependencies = [
 
 [[package]]
 name = "duckify-webapi"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "duckify-domain",
  "reqwest 0.13.5",
