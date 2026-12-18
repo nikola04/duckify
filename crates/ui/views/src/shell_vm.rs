@@ -200,11 +200,23 @@ impl ShellVm {
                     .try_global::<crate::Hooks>()
                     .and_then(|h| h.outputs.clone());
                 self.app.load_devices();
-                sel.map(|o| DevicesMenu {
-                    outputs: o.devices(),
-                    current: o.current(),
-                    selected: o.selected(),
-                    connect: duckify_app::Loadable::Loading,
+                sel.map(|o| {
+                    let outputs = o.devices();
+                    let current = o.current();
+                    let selected = o.selected();
+                    tracing::info!(
+                        target: "audio_devices",
+                        devices = ?outputs,
+                        current = ?current,
+                        selected = ?selected,
+                        "device picker opened"
+                    );
+                    DevicesMenu {
+                        outputs,
+                        current,
+                        selected,
+                        connect: duckify_app::Loadable::Loading,
+                    }
                 })
             }
         };

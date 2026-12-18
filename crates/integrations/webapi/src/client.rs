@@ -89,8 +89,10 @@ impl<A: AuthProvider, H: HttpTransport> WebApiCatalog<A, H> {
         };
         // Every call is one line on the `api` log target (`DUCKIFY_API_LOG`).
         let method = format!("{:?}", req.method).to_uppercase();
-        tracing::info!(target: "api", "{method} {}", req.url);
+        let url = req.url.clone();
+        tracing::info!(target: "api", "{method} {url}");
         let resp = self.http.send(req).await?;
+        tracing::trace!(target: "api", body = %resp.body, "{method} {url} response");
         mapping::check_status(&resp)?;
         Ok(resp)
     }

@@ -3,9 +3,9 @@
 //! - `RUST_LOG` sets the general filter (default `warn`, or `debug` with `-v`).
 //! - `DUCKIFY_API_LOG` sets the level for the `api` target: `info` (default) prints
 //!   one `GET <url>` line per Spotify Web API call, `debug` adds cover downloads,
-//!   `off` hides them.
+//!   `trace` also prints response bodies, and `off` hides them.
 //!
-//! Example: `DUCKIFY_API_LOG=off cargo run`.
+//! Example: `DUCKIFY_API_LOG=trace cargo run`.
 //!
 //! `RUST_LOG=audio_devices=info` prints every audio device found when the
 //! device picker opens.
