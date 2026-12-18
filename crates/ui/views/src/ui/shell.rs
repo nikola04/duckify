@@ -209,12 +209,7 @@ impl Shell {
         queue_open: bool,
     ) -> impl IntoElement {
         let (c, m) = (t.colors, t.metrics.clone());
-        let (v1, v2, v3, v4) = (
-            self.vm.clone(),
-            self.vm.clone(),
-            self.vm.clone(),
-            self.vm.clone(),
-        );
+        let (v1, v2, v3) = (self.vm.clone(), self.vm.clone(), self.vm.clone());
         div()
             .flex()
             .flex_none()
@@ -254,12 +249,6 @@ impl Shell {
                     .pressed(queue_open)
                     .on_click(move |_, cx| v3.update(cx, |s, cx| s.toggle_queue(cx))),
             )
-            .child(
-                IconButton::new("open-settings", IconName::Settings)
-                    .size(m.icon_button)
-                    .icon_size(m.icon_md)
-                    .on_click(move |_, cx| v4.update(cx, |s, cx| s.navigate(Route::Settings, cx))),
-            )
     }
 
     /// Windows: nazad, ime aplikacije, pretraga u sredini, dugmad prozora desno.
@@ -278,7 +267,7 @@ impl Shell {
                     .flex()
                     .items_center()
                     .gap(m.space_3)
-                    .w(m.sidebar_width - m.space_3)
+                    .flex_none()
                     .child(
                         IconButton::new("nav-back", IconName::Back)
                             .size(m.icon_button + gpui::px(6.))
@@ -366,7 +355,7 @@ impl Render for Shell {
         let (can_back, can_fwd) = (vm.history().can_back(), vm.history().can_forward());
         let app = vm.app().clone();
 
-        let sidebar_vm = SidebarVm::from_state(state, &route, windows, vm.layout());
+        let sidebar_vm = SidebarVm::from_state(state, &route, true, vm.layout());
         let popup = vm.menu().map(|mn| menu::render(mn, &shell_vm, &t, cx));
         let rename_field = self.rename_field.clone();
         let rename = rename_field.as_ref().map(|(id, f)| (*id, f));
@@ -384,7 +373,21 @@ impl Render for Shell {
                     || duckify_i18n::t("home.welcome"),
                     |n| duckify_i18n::tf("home.greeting", &[("name", &n)]),
                 );
-                home::render(&sidebar_vm, &greeting, &self.vm, &t).into_any_element()
+                let hero = match state.current_track() {
+                    Some(tr) => home::Hero::NowPlaying {
+                        title: tr.name.clone(),
+                        artist: tr.artist_names(),
+                        seed: tr
+                            .album
+                            .as_ref()
+                            .map_or_else(|| tr.id.to_string(), |a| a.id.to_string()),
+                        cover_url: crate::vm::track_cover(tr, crate::vm::COVER_LARGE),
+                        playing: now.playing,
+                        album: tr.album.as_ref().map(|a| a.id.clone()),
+                    },
+                    None => home::Hero::Saved,
+                };
+                home::render(&sidebar_vm, &greeting, &hero, rename, &self.vm, &t).into_any_element()
             }
             Route::Search => {
                 search::render(&SearchVm::from_state(state, liked), &self.vm, &t).into_any_element()
@@ -627,7 +630,7 @@ impl Render for Shell {
                         .flex()
                         .flex_1()
                         .min_h(Pixels::ZERO)
-                        .child(sidebar::render(&sidebar_vm, &self.vm, rename, &t))
+                        .child(sidebar::render(&sidebar_vm, &self.vm, &t))
                         .child(
                             div()
                                 .flex()
@@ -645,7 +648,7 @@ impl Render for Shell {
                 )
         } else {
             root.when(!lyrics_full, |d| {
-                d.child(sidebar::render(&sidebar_vm, &self.vm, rename, &t))
+                d.child(sidebar::render(&sidebar_vm, &self.vm, &t))
             })
             .child(
                 div()
