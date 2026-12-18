@@ -56,6 +56,7 @@ cpal = "0.15"
 rubato = "0.16"
 toml = "0.8"
 directories = "5"
+tray-icon = { version = "0.24.2", default-features = false }
 
 [workspace.lints.rust]
 unsafe_code = "warn"

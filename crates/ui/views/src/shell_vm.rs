@@ -21,8 +21,6 @@ pub struct ShellVm {
     lang_menu_open: bool,
     /// Device picker above the volume is open, with the list read when opened.
     devices: Option<DevicesMenu>,
-    /// Jačina pre utišavanja (za vraćanje klikom na ikonu).
-    volume_before_mute: Option<f32>,
     _bridge: Task<()>,
 }
 
@@ -65,7 +63,6 @@ impl ShellVm {
             queue_open: true,
             lang_menu_open: false,
             devices: None,
-            volume_before_mute: None,
             _bridge: bridge,
         }
     }
@@ -272,14 +269,7 @@ impl ShellVm {
     }
 
     pub fn toggle_mute(&mut self, cx: &mut Context<Self>) {
-        let vol = self.state.playback.volume;
-        if vol > 0.0 {
-            self.volume_before_mute = Some(vol);
-            self.app.set_volume(0.0);
-        } else {
-            self.app
-                .set_volume(self.volume_before_mute.take().unwrap_or(0.7));
-        }
+        self.app.toggle_mute();
         cx.notify();
     }
 

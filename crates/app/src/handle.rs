@@ -7,6 +7,7 @@ use crate::services::{LibraryRequest, SessionRequest};
 use crate::store::{Action, AppState};
 use duckify_domain::{AlbumId, PlaylistId, Track, TrackId};
 use duckify_player::{PlayContext, PlayerCommand, QueueItem, RepeatMode};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::{mpsc, watch};
 
@@ -18,6 +19,7 @@ pub struct AppHandle {
     pub(crate) session: mpsc::UnboundedSender<SessionRequest>,
     pub(crate) state: watch::Receiver<AppState>,
     pub(crate) bus: EventBus,
+    pub(crate) mute_volume: Arc<Mutex<Option<f32>>>,
 }
 
 impl AppHandle {
@@ -102,6 +104,24 @@ impl AppHandle {
 
     pub fn set_volume(&self, volume: f32) {
         self.cmd(PlayerCommand::SetVolume(volume));
+    }
+
+    /// Utišava ili vraća prethodnu jačinu zvuka. Deljeno je između glavnog UI-ja
+    /// i status/tray menija, da oba mesta imaju isto ponašanje.
+    pub fn toggle_mute(&self) {
+        let volume = self.state.borrow().playback.volume;
+        if volume > 0.0 {
+            *self.mute_volume.lock().unwrap_or_else(|e| e.into_inner()) = Some(volume);
+            self.set_volume(0.0);
+        } else {
+            let previous = self
+                .mute_volume
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .take()
+                .unwrap_or(0.7);
+            self.set_volume(previous);
+        }
     }
 
     pub fn set_shuffle(&self, on: bool) {

@@ -126,6 +126,7 @@ where
             session: session_tx,
             state,
             bus,
+            mute_volume: Arc::new(std::sync::Mutex::new(None)),
         };
         Ok(App {
             handle,
