@@ -1,19 +1,23 @@
 //! tracing subscriber.
 //!
 //! - `RUST_LOG` sets the general filter (default `warn`, or `debug` with `-v`).
-//! - `DUCKIFY_API_LOG` sets the level for the `api` target, where every Spotify
-//!   Web API call and cover download is logged: `off`, `error`, `warn`, `info`
-//!   (each call: method, URL, status, time), `debug` or `trace` (also response
-//!   bodies). Default `info`.
+//! - `DUCKIFY_API_LOG` sets the level for the `api` target: `info` (default) prints
+//!   one `GET <url>` line per Spotify Web API call, `debug` adds cover downloads,
+//!   `off` hides them.
 //!
-//! Example: `DUCKIFY_API_LOG=trace cargo run`.
+//! Example: `DUCKIFY_API_LOG=off cargo run`.
 
 use tracing_subscriber::EnvFilter;
+
+const VERBOSE: &str = "warn,duckify=debug,duckify_app=debug,duckify_player=debug,\
+duckify_mixer=debug,duckify_audio_out=debug,duckify_librespot=debug,duckify_webapi=debug,\
+duckify_storage=debug,duckify_images=debug,duckify_media_keys=debug,duckify_views=debug";
 
 const API_LEVELS: [&str; 6] = ["off", "error", "warn", "info", "debug", "trace"];
 
 pub fn init(verbose: bool) {
-    let default = if verbose { "debug" } else { "warn" };
+    // `-v`: Duckify's own crates at debug; HTTP libraries stay quiet.
+    let default = if verbose { VERBOSE } else { "warn" };
     let base = std::env::var("RUST_LOG").unwrap_or_else(|_| default.to_string());
     let api = api_level(std::env::var("DUCKIFY_API_LOG").ok().as_deref());
     let filter = EnvFilter::try_new(format!("{base},api={api}"))

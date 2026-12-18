@@ -121,14 +121,8 @@ impl CoverStore {
     }
 
     async fn download(&self, url: &str, path: &Path) -> Result<(), String> {
-        let started = std::time::Instant::now();
-        let r = self.fetch(url, path).await;
-        let ms = started.elapsed().as_millis() as u64;
-        match &r {
-            Ok(()) => tracing::debug!(target: "api", ms, "GET {url} (cover)"),
-            Err(e) => tracing::warn!(target: "api", ms, error = %e, "GET {url} (cover)"),
-        }
-        r
+        tracing::debug!(target: "api", "GET {url}");
+        self.fetch(url, path).await
     }
 
     async fn fetch(&self, url: &str, path: &Path) -> Result<(), String> {
