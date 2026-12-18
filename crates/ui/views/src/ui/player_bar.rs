@@ -10,6 +10,15 @@ use gpui::{
     div, point, prelude::*, px, svg, BoxShadow, Div, Entity, FontWeight, Hsla, MouseButton, Pixels,
 };
 
+/// Use the lower half of the fader for more practical listening levels.
+fn volume_from_slider(position: f32) -> f32 {
+    position.clamp(0.0, 1.0).powi(2)
+}
+
+fn slider_from_volume(volume: f32) -> f32 {
+    volume.clamp(0.0, 1.0).sqrt()
+}
+
 /// Oznaka kvaliteta (npr. „Ogg Vorbis · 320 kbps“).
 fn quality_badge(q: String, t: &Theme) -> Div {
     let (c, m) = (t.colors, t.metrics.clone());
@@ -458,9 +467,9 @@ pub fn render(
                     .opacity(open)
                     .child(
                         div().flex_none().pl(m.space_2).child(
-                            ThinSlider::new("bar-volume", vm.volume)
+                            ThinSlider::new("bar-volume", slider_from_volume(vm.volume))
                                 .width(m.bar_volume_width)
-                                .on_change(move |v, _, _| a.set_volume(v)),
+                                .on_change(move |v, _, _| a.set_volume(volume_from_slider(v))),
                         ),
                     ),
             )
