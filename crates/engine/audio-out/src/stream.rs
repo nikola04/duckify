@@ -16,9 +16,21 @@ pub(crate) struct CpalBackend;
 
 impl Backend for CpalBackend {
     fn devices(&self) -> Result<Vec<String>, OutputError> {
+        // Every device that can play: `output_devices()` hides devices whose
+        // format list cannot be read (some HDMI/DisplayPort and USB outputs),
+        // even though they open fine with their default format.
         let host = cpal::default_host();
-        let devices = host.output_devices().map_err(backend_err)?;
-        Ok(devices.filter_map(|d| d.name().ok()).collect())
+        let mut names: Vec<String> = Vec::new();
+        for d in host.devices().map_err(backend_err)? {
+            let plays = d.default_output_config().is_ok()
+                || d.supported_output_configs().is_ok_and(|mut c| c.next().is_some());
+            if let (true, Ok(name)) = (plays, d.name()) {
+                if !names.contains(&name) {
+                    names.push(name);
+                }
+            }
+        }
+        Ok(names)
     }
 
     fn default_device(&self) -> Option<String> {
@@ -36,8 +48,9 @@ impl Backend for CpalBackend {
         let host = cpal::default_host();
         let device = match name {
             Some(wanted) => host
-                .output_devices()
+                .devices()
                 .map_err(backend_err)?
+                .filter(|d| d.default_output_config().is_ok())
                 .find(|d| d.name().ok().as_deref() == Some(wanted))
                 .ok_or(OutputError::NoDevice)?,
             None => host.default_output_device().ok_or(OutputError::NoDevice)?,
@@ -115,6 +128,16 @@ struct CpalStream {
     stream: cpal::Stream,
     name: Option<String>,
     format: AudioFormat,
+}
+
+/// cpal 0.15 on macOS keeps a dropped stream alive (its disconnect listener
+/// holds a clone of the stream), so the old device kept pulling from the shared
+/// buffer after a switch and playback sped up with every switch. Stopping it
+/// explicitly ends that.
+impl Drop for CpalStream {
+    fn drop(&mut self) {
+        let _ = self.stream.pause();
+    }
 }
 
 impl OpenStream for CpalStream {
