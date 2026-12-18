@@ -22,7 +22,6 @@ fn column_header(t: &Theme) -> Div {
         .gap(m.space_3)
         .h(m.row_height - m.space_3 * 1.5)
         .px(m.space_3)
-        .mb(m.space_2)
         .border_b_1()
         .border_color(c.separator)
         .text_size(m.text_xs)
@@ -106,7 +105,7 @@ pub fn rows(
     div()
         .flex()
         .flex_col()
-        .child(column_header(t))
+        .child(column_header(t).mb(t.metrics.space_2))
         .children(
             rows.iter()
                 .enumerate()
@@ -295,7 +294,9 @@ pub fn render(
                             .pt(m.space_3)
                             .bg(t.colors.card)
                             .when(vm.rows.is_empty(), |d| d.pb(m.space_3).rounded(m.radius_xl))
-                            .when(!vm.rows.is_empty(), |d| d.rounded_t(m.radius_xl))
+                            .when(!vm.rows.is_empty(), |d| {
+                                d.rounded_t(m.radius_xl).pb(m.space_2)
+                            })
                             .child(below),
                     ),
                 )

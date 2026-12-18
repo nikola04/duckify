@@ -6,8 +6,8 @@ use crate::vm::Route;
 use duckify_components::{Icon, IconName};
 use duckify_theme::Theme;
 use gpui::{
-    anchored, deferred, div, point, prelude::*, px, Anchor, AnyElement, App, BoxShadow, Entity,
-    SharedString, Window,
+    anchored, deferred, div, point, prelude::*, px, Anchor, Animation, AnimationExt, AnyElement,
+    App, BoxShadow, Entity, SharedString, Window,
 };
 use std::rc::Rc;
 
@@ -374,7 +374,15 @@ fn owns_playlist(vm: &ShellVm, id: &duckify_domain::PlaylistId) -> bool {
 }
 
 /// The open menu, drawn above everything at the click position.
-pub fn render(menu: &Menu, shell: &Entity<ShellVm>, t: &Theme, cx: &App) -> AnyElement {
+/// `closing`: `None` while open (it pops in once), or how far the fade-out
+/// after closing has gone, 0..=1.
+pub fn render(
+    menu: &Menu,
+    closing: Option<f32>,
+    shell: &Entity<ShellVm>,
+    t: &Theme,
+    cx: &App,
+) -> AnyElement {
     let (c, m) = (t.colors, t.metrics.clone());
     let close = shell.clone();
     let rows = entries(&menu.kind, shell, cx)
@@ -406,7 +414,7 @@ pub fn render(menu: &Menu, shell: &Entity<ShellVm>, t: &Theme, cx: &App) -> AnyE
                     .gap(m.space_4)
                     .px(m.space_3)
                     .py(m.space_2 + px(2.))
-                    .rounded(m.radius_sm)
+                    .rounded(px(10.))
                     .cursor_pointer()
                     .text_size(m.text_small + px(0.5))
                     .text_color(color)
@@ -449,19 +457,45 @@ pub fn render(menu: &Menu, shell: &Entity<ShellVm>, t: &Theme, cx: &App) -> AnyE
         .max_h(px(420.))
         .overflow_y_scroll()
         .p(m.space_2)
-        .rounded(m.radius_md + px(1.))
-        .border_1()
-        .border_color(c.separator)
-        .bg(c.panel)
+        .rounded(px(16.))
+        .border(px(0.5))
+        .border_color(c.bar_border)
+        .bg(c.card)
         .shadow(vec![BoxShadow {
             color: c.bar_shadow,
-            offset: point(px(0.), px(6.)),
-            blur_radius: px(18.),
+            offset: point(px(0.), px(8.)),
+            blur_radius: px(24.),
             spread_radius: px(0.),
             inset: false,
         }])
-        .on_mouse_down_out(move |_, _, cx| close.update(cx, |s, cx| s.close_menu(cx)))
+        .when(closing.is_none(), |d| {
+            d.on_mouse_down_out(move |_, _, cx| close.update(cx, |s, cx| s.close_menu(cx)))
+        })
         .children(rows);
+    // Pops in: fades and drops a few pixels into place; fades out when closed.
+    let panel = match closing {
+        Some(p) => div()
+            .relative()
+            .opacity(1. - p)
+            .top(px(-6. * p))
+            .child(panel)
+            .into_any_element(),
+        None if cx.reduce_motion() => panel.into_any_element(),
+        None => div()
+            .relative()
+            .child(panel)
+            .with_animation(
+                SharedString::from(format!(
+                    "menu-in-{:?}-{:?}",
+                    menu.position,
+                    std::mem::discriminant(&menu.kind)
+                )),
+                Animation::new(std::time::Duration::from_millis(160))
+                    .with_easing(gpui::ease_out_quint()),
+                |d, v| d.opacity(v).top(px(-6. * (1. - v))),
+            )
+            .into_any_element(),
+    };
     deferred(
         anchored()
             .position(menu.position)

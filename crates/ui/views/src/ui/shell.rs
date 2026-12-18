@@ -136,6 +136,8 @@ pub struct Shell {
     side_changed: std::time::Instant,
     /// Devices panel as last shown, drawn while it slides out.
     side_last_devices: Option<crate::shell_vm::DevicesMenu>,
+    /// Menu as last shown, and when it closed (it fades out).
+    last_menu: Option<(crate::shell_vm::Menu, Option<std::time::Instant>)>,
     _subs: Vec<Subscription>,
 }
 
@@ -173,6 +175,7 @@ impl Shell {
             side_prev: None,
             side_changed: std::time::Instant::now(),
             side_last_devices: None,
+            last_menu: None,
             _subs: subs,
         }
     }
@@ -366,7 +369,23 @@ impl Render for Shell {
         let app = vm.app().clone();
 
         let sidebar_vm = SidebarVm::from_state(state, &route, true, vm.layout());
-        let popup = vm.menu().map(|mn| menu::render(mn, &shell_vm, &t, cx));
+        // A closed menu fades out for a moment instead of vanishing.
+        if let Some(mn) = vm.menu() {
+            self.last_menu = Some((mn.clone(), None));
+        } else if let Some((_, at @ None)) = &mut self.last_menu {
+            *at = Some(std::time::Instant::now());
+        }
+        let popup = match &self.last_menu {
+            Some((mn, None)) => Some(menu::render(mn, None, &shell_vm, &t, cx)),
+            Some((mn, Some(at))) if !cx.reduce_motion() => {
+                let p = at.elapsed().as_secs_f32() / MENU_OUT_SECS;
+                (p < 1.).then(|| {
+                    window.request_animation_frame();
+                    menu::render(mn, Some(p), &shell_vm, &t, cx)
+                })
+            }
+            _ => None,
+        };
         let rename_field = self.rename_field.clone();
         let rename = rename_field.as_ref().map(|(id, f)| (*id, f));
         let now = NowPlayingVm::from_state(state, liked);
@@ -773,6 +792,9 @@ enum SideKind {
     Queue,
     Devices,
 }
+
+/// How long a closed menu takes to fade out.
+const MENU_OUT_SECS: f32 = 0.12;
 
 /// How long the right panel takes to slide in or out.
 const SIDE_SECS: f32 = 0.3;
