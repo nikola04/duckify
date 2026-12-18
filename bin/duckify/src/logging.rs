@@ -9,7 +9,14 @@
 //!
 //! `RUST_LOG=audio_devices=info` prints every audio device found when the
 //! device picker opens.
+//!
+//! Everything also goes to `duckify.log` in the cache folder (emptied at each start),
+//! because the Windows build has no console. Without `-v`, Duckify's own crates log
+//! at `info` there, so a failed login leaves a trace a user can send.
 
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use tracing_subscriber::fmt::writer::MakeWriterExt;
 use tracing_subscriber::EnvFilter;
 
 const VERBOSE: &str = "warn,duckify=debug,duckify_app=debug,duckify_player=debug,\
@@ -18,17 +25,36 @@ duckify_storage=debug,duckify_images=debug,duckify_media_keys=debug,duckify_view
 
 const API_LEVELS: [&str; 6] = ["off", "error", "warn", "info", "debug", "trace"];
 
+const QUIET: &str = "warn,duckify=info,duckify_app=info,duckify_librespot=info,\
+duckify_webapi=info,duckify_storage=info";
+
+/// Where the log file goes: `duckify.log` in the cache folder.
+pub fn log_file() -> Option<PathBuf> {
+    duckify_storage::AppPaths::system()
+        .ok()
+        .map(|p| p.cache_dir.join("duckify.log"))
+}
+
+fn open(path: &Path) -> Option<std::fs::File> {
+    std::fs::create_dir_all(path.parent()?).ok()?;
+    std::fs::File::create(path).ok()
+}
+
 pub fn init(verbose: bool) {
     // `-v`: Duckify's own crates at debug; HTTP libraries stay quiet.
-    let default = if verbose { VERBOSE } else { "warn" };
+    let default = if verbose { VERBOSE } else { QUIET };
     let base = std::env::var("RUST_LOG").unwrap_or_else(|_| default.to_string());
     let api = api_level(std::env::var("DUCKIFY_API_LOG").ok().as_deref());
     let filter = EnvFilter::try_new(format!("{base},api={api}"))
         .unwrap_or_else(|_| EnvFilter::new(format!("{default},api={api}")));
-    tracing_subscriber::fmt()
-        .with_env_filter(filter)
-        .with_writer(std::io::stderr)
-        .init();
+    let builder = tracing_subscriber::fmt().with_env_filter(filter);
+    match log_file().as_deref().and_then(open) {
+        Some(file) => builder
+            .with_ansi(false)
+            .with_writer(std::io::stderr.and(Mutex::new(file)))
+            .init(),
+        None => builder.with_writer(std::io::stderr).init(),
+    }
 }
 
 /// Level for the `api` target; an unknown value falls back to `info`.
