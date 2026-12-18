@@ -188,9 +188,12 @@ pub fn window_options(platform: Platform, cx: &App) -> WindowOptions {
             // Semafor vertikalno centriran u traci od 52 px.
             traffic_light_position: Some(point(px(18.), (m.titlebar_height - px(12.)) / 2.)),
         }),
+        // Windows: sakrivamo sistemsku traku (bez nje bi bila dva reda min/max/close).
+        // Crtamo svoju u `titlebar_windows`; GPUI preko `WindowControlArea` vraća
+        // sistemu prevlačenje, dupli klik, Snap i dugmad prozora.
         PlatformChrome::WindowsCaption => Some(TitlebarOptions {
             title: Some("Duckify".into()),
-            appears_transparent: false,
+            appears_transparent: true,
             traffic_light_position: None,
         }),
         PlatformChrome::System => Some(TitlebarOptions {
