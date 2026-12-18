@@ -1,11 +1,11 @@
 //! `ShellVm`: GPUI Entity koji drži poslednji `AppState` i UI stanje (ruta, panel reda,
 //! omiljene, šema). Jedan most task sluša `watch::Receiver<AppState>` i javlja promene.
 
-use crate::vm::{History, Route};
+use crate::vm::{History, LibraryLayout, Route};
 use duckify_app::{AppHandle, AppState, PlayContext};
-use duckify_domain::{Track, TrackId};
+use duckify_domain::{PlaylistId, Track, TrackId};
 use duckify_theme::{Appearance, Theme};
-use gpui::{Context, Task};
+use gpui::{Context, Pixels, Point, Task};
 use std::collections::HashSet;
 use std::time::Duration;
 
@@ -21,7 +21,36 @@ pub struct ShellVm {
     lang_menu_open: bool,
     /// Device picker above the volume is open, with the list read when opened.
     devices: Option<DevicesMenu>,
+    /// Library folders (kept on this computer).
+    layout: LibraryLayout,
+    layout_path: Option<std::path::PathBuf>,
+    /// Folder whose name is being edited in the sidebar.
+    renaming: Option<u64>,
+    /// Open context or create menu.
+    menu: Option<Menu>,
     _bridge: Task<()>,
+}
+
+/// A popup menu and where it opened (window coordinates).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Menu {
+    pub kind: MenuKind,
+    pub position: Point<Pixels>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum MenuKind {
+    /// "+" in the library: new playlist or folder.
+    Create,
+    Playlist(PlaylistId),
+    Folder(u64),
+    Track {
+        track: Box<Track>,
+        /// The playlist the row belongs to (offers "Remove from this playlist").
+        from_playlist: Option<PlaylistId>,
+        /// Showing the playlist picker of "Add to playlist".
+        picking: bool,
+    },
 }
 
 /// Local outputs as read when the device picker opened.
@@ -38,6 +67,8 @@ pub struct DevicesMenu {
 
 /// Koliko dugo poruka stoji pre nego što se sama skloni.
 const NOTICE_TTL: std::time::Duration = std::time::Duration::from_secs(6);
+/// Short confirmations leave sooner.
+const TOAST_TTL: std::time::Duration = std::time::Duration::from_millis(2500);
 
 impl ShellVm {
     pub fn new(app: AppHandle, cx: &mut Context<Self>) -> Self {
@@ -56,7 +87,18 @@ impl ShellVm {
             }
         });
         app.load_playlists();
+        let layout_path = cx
+            .try_global::<crate::Hooks>()
+            .and_then(|h| h.library_layout.clone());
+        let layout = layout_path
+            .as_deref()
+            .map(LibraryLayout::load)
+            .unwrap_or_default();
         Self {
+            layout,
+            layout_path,
+            renaming: None,
+            menu: None,
             app,
             state,
             history: History::default(),
@@ -72,8 +114,9 @@ impl ShellVm {
         let newest = self.state.notice_seq;
         for n in state.notices.iter().filter(|n| n.id > newest) {
             let (app, id) = (self.app.clone(), n.id);
+            let ttl = if n.brief { TOAST_TTL } else { NOTICE_TTL };
             cx.spawn(async move |_, cx| {
-                cx.background_executor().timer(NOTICE_TTL).await;
+                cx.background_executor().timer(ttl).await;
                 app.dismiss_notice(id);
             })
             .detach();
@@ -242,6 +285,131 @@ impl ShellVm {
     pub fn play_on_device(&mut self, id: String, cx: &mut Context<Self>) {
         self.app.play_on_device(id);
         self.devices = None;
+        cx.notify();
+    }
+
+    // --- library folders and menus ---
+
+    pub fn layout(&self) -> &LibraryLayout {
+        &self.layout
+    }
+
+    fn edit_layout(&mut self, f: impl FnOnce(&mut LibraryLayout), cx: &mut Context<Self>) {
+        f(&mut self.layout);
+        if let Some(p) = &self.layout_path {
+            self.layout.save(p);
+        }
+        cx.notify();
+    }
+
+    pub fn menu(&self) -> Option<&Menu> {
+        self.menu.as_ref()
+    }
+
+    pub fn open_menu(&mut self, kind: MenuKind, position: Point<Pixels>, cx: &mut Context<Self>) {
+        self.devices = None;
+        self.menu = Some(Menu { kind, position });
+        cx.notify();
+    }
+
+    pub fn close_menu(&mut self, cx: &mut Context<Self>) {
+        if self.menu.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    /// "Add to playlist" in a track menu: shows the playlist picker in place.
+    pub fn pick_playlist(&mut self, cx: &mut Context<Self>) {
+        if let Some(Menu {
+            kind: MenuKind::Track { picking, .. },
+            ..
+        }) = self.menu.as_mut()
+        {
+            *picking = !*picking;
+            cx.notify();
+        }
+    }
+
+    pub fn renaming(&self) -> Option<u64> {
+        self.renaming
+    }
+
+    /// New folder at the top of the library, with its name ready to edit.
+    pub fn create_folder(&mut self, cx: &mut Context<Self>) {
+        self.menu = None;
+        let mut id = 0;
+        self.edit_layout(
+            |l| {
+                let name = l.fresh_name(&duckify_i18n::t("sidebar.new_folder"));
+                id = l.create_folder(name);
+            },
+            cx,
+        );
+        self.renaming = Some(id);
+    }
+
+    pub fn start_rename(&mut self, id: u64, cx: &mut Context<Self>) {
+        self.menu = None;
+        self.renaming = Some(id);
+        cx.notify();
+    }
+
+    pub fn finish_rename(&mut self, name: Option<String>, cx: &mut Context<Self>) {
+        if let Some(id) = self.renaming.take() {
+            match name {
+                Some(n) => self.edit_layout(|l| l.rename(id, &n), cx),
+                None => cx.notify(),
+            }
+        }
+    }
+
+    pub fn delete_folder(&mut self, id: u64, cx: &mut Context<Self>) {
+        self.menu = None;
+        self.edit_layout(|l| l.delete(id), cx);
+    }
+
+    pub fn toggle_folder(&mut self, id: u64, cx: &mut Context<Self>) {
+        self.edit_layout(|l| l.toggle(id), cx);
+    }
+
+    /// Moves a playlist into a folder (`None` = top level).
+    pub fn move_playlist(&mut self, id: PlaylistId, folder: Option<u64>, cx: &mut Context<Self>) {
+        self.menu = None;
+        if self.layout.folder_of(&id) != folder {
+            self.edit_layout(|l| l.move_playlist(&id, folder), cx);
+        } else {
+            cx.notify();
+        }
+    }
+
+    /// New private playlist named "My Playlist #n", with `tracks` in it.
+    pub fn create_playlist(&mut self, tracks: Vec<TrackId>, cx: &mut Context<Self>) {
+        self.menu = None;
+        let n = self.state.library.playlists.loaded().map_or(0, Vec::len) + 1;
+        let name = duckify_i18n::tf("sidebar.new_playlist", &[("n", &n)]);
+        self.app.create_playlist(name, tracks);
+        cx.notify();
+    }
+
+    pub fn add_to_playlist(
+        &mut self,
+        playlist: PlaylistId,
+        track: TrackId,
+        cx: &mut Context<Self>,
+    ) {
+        self.menu = None;
+        self.app.add_to_playlist(playlist, vec![track]);
+        cx.notify();
+    }
+
+    pub fn remove_from_playlist(
+        &mut self,
+        playlist: PlaylistId,
+        track: TrackId,
+        cx: &mut Context<Self>,
+    ) {
+        self.menu = None;
+        self.app.remove_from_playlist(playlist, vec![track]);
         cx.notify();
     }
 

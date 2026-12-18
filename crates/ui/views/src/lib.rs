@@ -41,6 +41,8 @@ pub struct Hooks {
     pub cache_dir: Option<std::path::PathBuf>,
     /// Briše keš (liste, slike); vraća poruku o grešci ako ne uspe.
     pub clear_cache: Option<std::sync::Arc<dyn Fn() -> Result<(), String> + Send + Sync>>,
+    /// Where library folders are kept (`library.json`); without it they last one run.
+    pub library_layout: Option<std::path::PathBuf>,
     /// Local output device picker (headphones, speakers...).
     pub outputs: Option<std::sync::Arc<dyn duckify_domain::ports::OutputSelector>>,
     /// Dobavlja Windows HWND kada GPUI kreira glavni prozor (za Windows media controls).

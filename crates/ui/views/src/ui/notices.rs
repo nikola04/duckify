@@ -15,7 +15,7 @@ pub fn render(notices: &[Notice], app: &AppHandle, t: &Theme) -> impl IntoElemen
         .gap(m.space_3)
         .w(px(360.))
         .max_w(relative(1.))
-        .children(notices.iter().map(|n| {
+        .children(notices.iter().filter(|n| !n.brief).map(|n| {
             let (app, id) = (app.clone(), n.id);
             let app2 = app.clone();
             div()
@@ -55,12 +55,59 @@ pub fn render(notices: &[Notice], app: &AppHandle, t: &Theme) -> impl IntoElemen
                         .on_click(move |_, _| app.dismiss_notice(id)),
                 )
         }));
+    // Short confirmations: a small pill centred above the bar, newest only.
+    let toast = notices.iter().rev().find(|n| n.brief).map(|n| {
+        let (app, id) = (app.clone(), n.id);
+        div()
+            .id(SharedString::from(format!("toast-{id}")))
+            .occlude()
+            .cursor_pointer()
+            .on_click(move |_, _, cx| {
+                cx.stop_propagation();
+                app.dismiss_notice(id);
+            })
+            .px(m.space_4)
+            .py(m.space_2 + px(2.))
+            .rounded(px(999.))
+            .bg(c.text)
+            .text_color(c.window_bg)
+            .text_size(m.text_small)
+            .font_weight(gpui::FontWeight::MEDIUM)
+            .shadow(vec![gpui::BoxShadow {
+                color: c.bar_shadow,
+                offset: gpui::point(px(0.), px(4.)),
+                blur_radius: px(14.),
+                spread_radius: px(0.),
+                inset: false,
+            }])
+            .child(n.text.clone())
+    });
+    // Absolute children are placed against their parent: the wrapper covers the column.
     div()
         .absolute()
-        .left(m.bar_margin_x)
-        .right(m.bar_margin_x)
-        .bottom(m.bar_clearance())
-        .flex()
-        .justify_end()
-        .child(column)
+        .top_0()
+        .left_0()
+        .size_full()
+        .child(
+            div()
+                .absolute()
+                .left(m.bar_margin_x)
+                .right(m.bar_margin_x)
+                .bottom(m.bar_clearance())
+                .flex()
+                .justify_end()
+                .child(column),
+        )
+        .when_some(toast, |d, toast| {
+            d.child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .bottom(m.bar_clearance() + m.space_2)
+                    .flex()
+                    .justify_center()
+                    .child(toast),
+            )
+        })
 }

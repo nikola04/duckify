@@ -19,6 +19,13 @@ pub enum Action {
     ConnectLoading,
     ConnectLoaded(Result<Vec<duckify_domain::ConnectDevice>, CatalogError>),
     PlaylistsLoaded(Result<Vec<Playlist>, CatalogError>),
+    /// Tracks taken out of a list on the server (the open list drops them).
+    TracksRemoved {
+        source: ListSource,
+        tracks: Vec<duckify_domain::TrackId>,
+    },
+    /// A playlist the user just created (shown at the top of the library).
+    PlaylistCreated(Playlist),
     ListOpened {
         source: ListSource,
         title: Option<String>,
@@ -51,5 +58,7 @@ pub enum Action {
     /// Novi metapodaci pesama (za keš u stanju).
     TracksKnown(Vec<Track>),
     Notice(String),
+    /// Short confirmation shown as a small toast.
+    Toast(String),
     DismissNotice(u64),
 }

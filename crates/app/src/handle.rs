@@ -224,6 +224,11 @@ impl AppHandle {
         self.lib(LibraryRequest::AddToPlaylist { playlist, tracks });
     }
 
+    /// Creates a private playlist named `name` and adds `tracks` to it.
+    pub fn create_playlist(&self, name: String, tracks: Vec<TrackId>) {
+        self.lib(LibraryRequest::CreatePlaylist { name, tracks });
+    }
+
     pub fn remove_from_playlist(&self, playlist: PlaylistId, tracks: Vec<TrackId>) {
         self.lib(LibraryRequest::RemoveFromPlaylist { playlist, tracks });
     }

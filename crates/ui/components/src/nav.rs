@@ -52,17 +52,22 @@ impl RenderOnce for NavItem {
         let t = cx.theme();
         let (c, m) = (t.colors, t.metrics.clone());
         let windows = t.is_windows();
+        // Idle items are quiet (muted icon and text); the selected one is lit.
         let leading = match self.leading {
             NavLeading::Icon(i) => Icon::new(i)
                 .size(m.icon_md)
-                .color(c.accent_text)
+                .color(if self.selected {
+                    c.accent_text
+                } else {
+                    c.text_muted
+                })
                 .into_any_element(),
             NavLeading::Cover(seed, url) => Cover::new(seed, m.nav_cover)
                 .url(url)
                 .radius(m.radius_sm)
                 .into_any_element(),
         };
-        let hover = c.hover;
+        let (hover, text) = (c.hover, c.text);
         let mut el = div()
             .id(self.id)
             .relative()
@@ -73,10 +78,10 @@ impl RenderOnce for NavItem {
             .h(m.nav_item_height)
             .px(m.space_3)
             .rounded(m.radius_md)
-            .text_size(m.text_base)
-            .text_color(c.text)
+            .text_size(m.text_base - gpui::px(1.))
+            .text_color(if self.selected { c.text } else { c.text_muted })
             .cursor_pointer()
-            .hover(move |s| s.bg(hover))
+            .hover(move |s| s.bg(hover).text_color(text))
             .child(leading)
             .child(
                 div()

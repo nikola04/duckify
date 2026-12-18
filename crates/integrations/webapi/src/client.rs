@@ -300,6 +300,15 @@ impl<A: AuthProvider, H: HttpTransport> PlaylistReader for WebApiCatalog<A, H> {
 }
 
 impl<A: AuthProvider, H: HttpTransport> PlaylistWriter for WebApiCatalog<A, H> {
+    /// `POST /me/playlists` (the per-user endpoint was removed in February 2026).
+    async fn create(&self, name: &str) -> Result<Playlist, CatalogError> {
+        let body = serde_json::json!({ "name": name, "public": false }).to_string();
+        let r = self
+            .call(Method::Post, "me/playlists", &[], Some(body))
+            .await?;
+        mapping::playlist(&r.body)
+    }
+
     async fn add(&self, id: &PlaylistId, tracks: &[TrackId]) -> Result<(), CatalogError> {
         let path = format!("playlists/{}/items", seg(id.as_str())?);
         for chunk in tracks.chunks(PLAYLIST_WRITE_MAX) {

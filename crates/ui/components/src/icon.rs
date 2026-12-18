@@ -50,6 +50,15 @@ icons! {
     Back => "back", r#"<path d="M15 5l-7 7 7 7" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>"#;
     Forward => "forward", r#"<path d="M9 5l7 7-7 7" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>"#;
     Close => "close", r#"<path d="M6 6l12 12M18 6L6 18" stroke="black" stroke-width="2" stroke-linecap="round"/>"#;
+    Folder => "folder", r#"<path d="M3.5 7a1.5 1.5 0 0 1 1.5-1.5h4l2 2.5h8a1.5 1.5 0 0 1 1.5 1.5v8a1.5 1.5 0 0 1-1.5 1.5H5A1.5 1.5 0 0 1 3.5 17.5z" fill="none" stroke="black" stroke-width="1.8" stroke-linejoin="round"/>"#;
+    ChevronRight => "chevron-right", r#"<path d="M9 6l6 6-6 6" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>"#;
+    Library => "library", r#"<path d="M5 4v16M10 4v16M14.5 4.8l4.6 14.6" fill="none" stroke="black" stroke-width="1.9" stroke-linecap="round"/>"#;
+    Album => "album", r#"<circle cx="12" cy="12" r="8.5" fill="none" stroke="black" stroke-width="1.8"/><circle cx="12" cy="12" r="2.2" fill="none" stroke="black" stroke-width="1.8"/>"#;
+    Lyrics => "lyrics", r#"<path d="M5 6h14M5 10.5h14M5 15h8" stroke="black" stroke-width="1.8" stroke-linecap="round"/><path d="M17.5 13.5v5.2a1.8 1.8 0 1 1-1.2-1.7" fill="none" stroke="black" stroke-width="1.8" stroke-linecap="round"/>"#;
+    Equalizer => "equalizer", r#"<path d="M6 4v16M12 4v16M18 4v16" stroke="black" stroke-width="1.6" stroke-linecap="round" opacity="0.45"/><path d="M4 14h4M10 8h4M16 12h4" stroke="black" stroke-width="2.4" stroke-linecap="round"/>"#;
+    Expand => "expand", r#"<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" fill="none" stroke="black" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>"#;
+    Trash => "trash", r#"<path d="M4.5 7h15M9.5 7V5h5v2M6.5 7l1 12.5h9l1-12.5" fill="none" stroke="black" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>"#;
+    Pencil => "pencil", r#"<path d="M4 20l1-4.5L15.5 5a2 2 0 0 1 3 3L8 18.5z" fill="none" stroke="black" stroke-width="1.8" stroke-linejoin="round"/>"#;
     Plus => "plus", r#"<path d="M12 5v14M5 12h14" stroke="black" stroke-width="2" stroke-linecap="round"/>"#;
     More => "more", r#"<circle cx="5" cy="12" r="1.8" fill="black"/><circle cx="12" cy="12" r="1.8" fill="black"/><circle cx="19" cy="12" r="1.8" fill="black"/>"#;
     Clock => "clock", r#"<circle cx="12" cy="12" r="8" fill="none" stroke="black" stroke-width="1.8"/><path d="M12 8v4l3 2" fill="none" stroke="black" stroke-width="1.8" stroke-linecap="round"/>"#;

@@ -422,6 +422,13 @@ impl PlaylistReader for FakeCatalog {
 }
 
 impl PlaylistWriter for FakeCatalog {
+    async fn create(&self, name: &str) -> Result<Playlist, CatalogError> {
+        let mut g = self.playlists.lock().expect("lock");
+        let p = fake_playlist(&format!("new{}", g.len()), name);
+        g.insert(0, (p.clone(), Vec::new()));
+        Ok(p)
+    }
+
     async fn add(&self, id: &PlaylistId, tracks: &[TrackId]) -> Result<(), CatalogError> {
         let mut g = self.playlists.lock().expect("lock");
         let (p, t) = g

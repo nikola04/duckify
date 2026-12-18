@@ -1,6 +1,7 @@
 //! Prikazi: samo crtaju iz view modela i prosleđuju radnje u `ShellVm` / `AppHandle`.
 
 pub mod home;
+pub mod menu;
 pub mod notices;
 pub mod player_bar;
 pub mod queue;

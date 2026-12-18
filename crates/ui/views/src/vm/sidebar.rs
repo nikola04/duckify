@@ -1,6 +1,6 @@
 //! Sidebar: sekcije i plejliste. Uvek je izabrana najviše jedna stavka.
 
-use super::Route;
+use super::{LibraryLayout, Route};
 use duckify_app::{AppState, Loadable};
 use duckify_domain::PlaylistId;
 
@@ -42,23 +42,50 @@ pub struct NavEntry {
 pub struct PlaylistEntry {
     pub id: PlaylistId,
     pub name: String,
+    /// "Playlist · owner".
+    pub subtitle: String,
     pub selected: bool,
     pub cover_url: Option<String>,
     pub cover_url_large: Option<String>,
+    /// Folder holding it (`None` = top level).
+    pub folder: Option<u64>,
+}
+
+/// One row of the library in the sidebar.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LibraryEntry {
+    Saved {
+        selected: bool,
+    },
+    Folder {
+        id: u64,
+        name: String,
+        open: bool,
+        children: Vec<PlaylistEntry>,
+    },
+    Playlist(PlaylistEntry),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SidebarVm {
     pub nav: Vec<NavEntry>,
+    /// Every playlist in Spotify's order (home screen, menus).
     pub playlists: Vec<PlaylistEntry>,
+    /// Liked Songs, folders, then top-level playlists.
+    pub library: Vec<LibraryEntry>,
     pub loading: bool,
     pub error: Option<String>,
 }
 
 impl SidebarVm {
     /// `settings_in_nav`: Windows drži Podešavanja dole u navigaciji.
-    pub fn from_state(s: &AppState, route: &Route, settings_in_nav: bool) -> Self {
-        let mut sections = vec![NavSection::Home, NavSection::Saved, NavSection::Search];
+    pub fn from_state(
+        s: &AppState,
+        route: &Route,
+        settings_in_nav: bool,
+        layout: &LibraryLayout,
+    ) -> Self {
+        let mut sections = vec![NavSection::Home, NavSection::Search];
         if settings_in_nav {
             sections.push(NavSection::Settings);
         }
@@ -75,6 +102,17 @@ impl SidebarVm {
                     .map(|p| PlaylistEntry {
                         id: p.id.clone(),
                         name: p.name.clone(),
+                        subtitle: duckify_i18n::tf(
+                            "sidebar.by",
+                            &[(
+                                "owner",
+                                &p.owner
+                                    .display_name
+                                    .clone()
+                                    .unwrap_or_else(|| p.owner.id.to_string()),
+                            )],
+                        ),
+                        folder: layout.folder_of(&p.id),
                         selected: matches!(route, Route::Playlist(id) if *id == p.id),
                         cover_url: super::image_url(&p.images, super::COVER_SMALL),
                         cover_url_large: super::image_url(&p.images, super::COVER_MEDIUM),
@@ -86,17 +124,51 @@ impl SidebarVm {
             Loadable::Loading | Loadable::NotLoaded => (Vec::new(), true, None),
             Loadable::Failed(e) => (Vec::new(), false, Some(e.clone())),
         };
+        let mut library = vec![LibraryEntry::Saved {
+            selected: *route == Route::Saved,
+        }];
+        library.extend(layout.folders.iter().map(|f| {
+            LibraryEntry::Folder {
+                id: f.id,
+                name: f.name.clone(),
+                open: f.open,
+                // Spotify's order inside a folder too; deleted playlists drop out.
+                children: playlists
+                    .iter()
+                    .filter(|p| p.folder == Some(f.id))
+                    .cloned()
+                    .collect(),
+            }
+        }));
+        library.extend(
+            playlists
+                .iter()
+                .filter(|p| p.folder.is_none())
+                .cloned()
+                .map(LibraryEntry::Playlist),
+        );
         Self {
             nav,
             playlists,
+            library,
             loading,
             error,
         }
     }
 
     pub fn selected_count(&self) -> usize {
-        self.nav.iter().filter(|n| n.selected).count()
-            + self.playlists.iter().filter(|p| p.selected).count()
+        let lib = self
+            .library
+            .iter()
+            .map(|e| match e {
+                LibraryEntry::Saved { selected } => usize::from(*selected),
+                LibraryEntry::Folder { children, .. } => {
+                    children.iter().filter(|p| p.selected).count()
+                }
+                LibraryEntry::Playlist(p) => usize::from(p.selected),
+            })
+            .sum::<usize>();
+        self.nav.iter().filter(|n| n.selected).count() + lib
     }
 }
 
@@ -116,11 +188,34 @@ mod tests {
             Route::Playlist(PlaylistId::new("p2")),
             Route::Settings,
         ] {
-            let vm = SidebarVm::from_state(&s, &route, true);
+            let vm = SidebarVm::from_state(&s, &route, true, &LibraryLayout::default());
             assert_eq!(vm.selected_count(), 1, "{route:?}");
         }
-        let vm = SidebarVm::from_state(&s, &Route::Playlist(PlaylistId::new("p2")), false);
+        let vm = SidebarVm::from_state(
+            &s,
+            &Route::Playlist(PlaylistId::new("p2")),
+            false,
+            &LibraryLayout::default(),
+        );
         assert!(vm.playlists[1].selected && !vm.playlists[0].selected);
-        assert_eq!(vm.nav.len(), 3);
+        assert_eq!(vm.nav.len(), 2);
+    }
+
+    #[test]
+    fn folders_hold_their_playlists() {
+        let mut s = AppState::default();
+        s.library.playlists =
+            Loadable::Loaded(vec![fake_playlist("p1", "A"), fake_playlist("p2", "B")]);
+        let mut layout = LibraryLayout::default();
+        let f = layout.create_folder("F".into());
+        layout.move_playlist(&PlaylistId::new("p2"), Some(f));
+        let vm = SidebarVm::from_state(&s, &Route::Home, false, &layout);
+        assert!(matches!(vm.library[0], LibraryEntry::Saved { .. }));
+        let LibraryEntry::Folder { children, .. } = &vm.library[1] else {
+            panic!("folder expected");
+        };
+        assert_eq!(children.len(), 1);
+        assert!(matches!(&vm.library[2], LibraryEntry::Playlist(p) if p.id.as_str() == "p1"));
+        assert_eq!(vm.library.len(), 3);
     }
 }

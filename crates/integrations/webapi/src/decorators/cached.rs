@@ -323,6 +323,12 @@ impl<T> Cached<T> {
 }
 
 impl<T: PlaylistWriter> PlaylistWriter for Cached<T> {
+    async fn create(&self, name: &str) -> Result<Playlist, CatalogError> {
+        let r = self.inner.create(name).await;
+        self.invalidate(|k| matches!(k, Key::MyPlaylists(_)));
+        r
+    }
+
     async fn add(&self, id: &PlaylistId, tracks: &[TrackId]) -> Result<(), CatalogError> {
         // Briše se i posle greške: deo pesama je možda već dodat.
         let r = self.inner.add(id, tracks).await;

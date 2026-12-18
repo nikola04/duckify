@@ -1,7 +1,7 @@
 //! Ekran liste pesama: zaglavlje sa omotom i dugmićima, zatim redovi.
 
 use super::message;
-use crate::shell_vm::ShellVm;
+use crate::shell_vm::{MenuKind, ShellVm};
 use crate::vm::TrackListVm;
 use duckify_app::PlayContext;
 use duckify_components::{columns, Cover, IconName, PillButton, PillStyle, TrackRow, TrackRowData};
@@ -65,11 +65,26 @@ fn track_row(
     context: &PlayContext,
     shell: &Entity<ShellVm>,
 ) -> TrackRow {
-    let (s1, s2) = (shell.clone(), shell.clone());
+    let (s1, s2, s3) = (shell.clone(), shell.clone(), shell.clone());
     let (tr, ctx) = (tracks.clone(), context.clone());
     let id = tracks.get(i).map(|t| t.id.clone());
+    let track = tracks.get(i).cloned();
+    let from_playlist = match context {
+        PlayContext::Playlist(p) => Some(p.clone()),
+        _ => None,
+    };
     TrackRow::new((id_prefix, i), row.clone())
         .on_play(move |_, cx| s1.read(cx).play(&tr, i, ctx.clone()))
+        .on_menu(move |pos, _, cx| {
+            if let Some(track) = track.clone() {
+                let kind = MenuKind::Track {
+                    track: Box::new(track),
+                    from_playlist: from_playlist.clone(),
+                    picking: false,
+                };
+                s3.update(cx, |s, cx| s.open_menu(kind, pos, cx));
+            }
+        })
         .on_like(move |_, cx| {
             if let Some(id) = id.clone() {
                 s2.update(cx, |s, cx| s.toggle_like(id, cx));

@@ -1,6 +1,6 @@
 //! Glavni prozor: sidebar + sadržaj + desni panel + tanka donja traka, i prečice.
 
-use super::{home, notices, player_bar, queue, search, settings, sidebar, track_list};
+use super::{home, menu, notices, player_bar, queue, search, settings, sidebar, track_list};
 use crate::shell_vm::{ShellVm, SEEK_STEP};
 use crate::vm::{NowPlayingVm, QueueVm, Route, SearchVm, SettingsVm, SidebarVm, TrackListVm};
 use duckify_app::AppState;
@@ -117,6 +117,9 @@ pub struct Shell {
     list_state: ListState,
     list_route: Option<Route>,
     list_cache: Option<ListCache>,
+    /// Name field of the folder being renamed in the sidebar.
+    rename_field: Option<(u64, Entity<TextField>)>,
+    _rename_sub: Option<Subscription>,
     _subs: Vec<Subscription>,
 }
 
@@ -145,6 +148,8 @@ impl Shell {
                 .with_uniform_item_height(row),
             list_route: None,
             list_cache: None,
+            rename_field: None,
+            _rename_sub: None,
             _subs: subs,
         }
     }
@@ -288,6 +293,42 @@ impl Shell {
             .child(WindowCaption::new())
     }
 
+    /// Keeps the folder name field in step with the folder being renamed.
+    fn sync_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let target = self.vm.read(cx).renaming();
+        match target {
+            None => {
+                self.rename_field = None;
+                self._rename_sub = None;
+            }
+            Some(id) if self.rename_field.as_ref().map(|(r, _)| *r) != Some(id) => {
+                let name = self
+                    .vm
+                    .read(cx)
+                    .layout()
+                    .folder(id)
+                    .map(|f| f.name.clone())
+                    .unwrap_or_default();
+                let field = cx.new(|cx| {
+                    let mut f = TextField::new(cx, duckify_i18n::t("sidebar.new_folder"));
+                    f.set_text(name, cx);
+                    f
+                });
+                let vm = self.vm.clone();
+                self._rename_sub =
+                    Some(cx.subscribe(&field, move |_, _, e: &TextFieldEvent, cx| {
+                        if let TextFieldEvent::Submitted(text) = e {
+                            let text = text.clone();
+                            vm.update(cx, |s, cx| s.finish_rename(Some(text), cx));
+                        }
+                    }));
+                field.read(cx).focus_handle(cx).focus(window, cx);
+                self.rename_field = Some((id, field));
+            }
+            Some(_) => {}
+        }
+    }
+
     fn focus_search(&mut self, _: &FocusSearch, window: &mut Window, cx: &mut Context<Self>) {
         self.vm.update(cx, |s, cx| s.navigate(Route::Search, cx));
         let handle = self.search.read(cx).focus_handle(cx);
@@ -297,6 +338,7 @@ impl Shell {
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_rename(window, cx);
         let t = cx.theme().clone();
         let (c, m) = (t.colors, t.metrics.clone());
         let shell_vm = self.vm.clone();
@@ -320,7 +362,10 @@ impl Render for Shell {
         let (can_back, can_fwd) = (vm.history().can_back(), vm.history().can_forward());
         let app = vm.app().clone();
 
-        let sidebar_vm = SidebarVm::from_state(state, &route, windows);
+        let sidebar_vm = SidebarVm::from_state(state, &route, windows, vm.layout());
+        let popup = vm.menu().map(|mn| menu::render(mn, &shell_vm, &t, cx));
+        let rename_field = self.rename_field.clone();
+        let rename = rename_field.as_ref().map(|(id, f)| (*id, f));
         let now = NowPlayingVm::from_state(state, liked);
         let queue_vm = queue_open.then(|| QueueVm::from_state(state));
         let notices = state.notices.clone();
@@ -474,7 +519,7 @@ impl Render for Shell {
                         .flex()
                         .flex_1()
                         .min_h(Pixels::ZERO)
-                        .child(sidebar::render(&sidebar_vm, &self.vm, &t))
+                        .child(sidebar::render(&sidebar_vm, &self.vm, rename, &t))
                         .child(
                             div()
                                 .flex()
@@ -491,7 +536,7 @@ impl Render for Shell {
                         ),
                 )
         } else {
-            root.child(sidebar::render(&sidebar_vm, &self.vm, &t))
+            root.child(sidebar::render(&sidebar_vm, &self.vm, rename, &t))
                 .child(
                     div()
                         .flex()
@@ -503,6 +548,7 @@ impl Render for Shell {
                 )
         }
         .font_weight(FontWeight::NORMAL)
+        .children(popup)
     }
 }
 

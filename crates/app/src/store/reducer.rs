@@ -55,6 +55,18 @@ pub fn reduce(state: &mut AppState, action: Action) {
                 Err(e) => Loadable::Failed(e.to_string()),
             }
         }
+        Action::TracksRemoved { source, tracks } => {
+            if let Some(list) = state.library.open.as_mut().filter(|l| l.source == source) {
+                let before = list.tracks.len();
+                list.tracks.retain(|t| !tracks.contains(&t.id));
+                let gone = (before - list.tracks.len()) as u32;
+                list.total = list.total.saturating_sub(gone);
+            }
+        }
+        Action::PlaylistCreated(p) => match &mut state.library.playlists {
+            Loadable::Loaded(list) => list.insert(0, p),
+            other => *other = Loadable::Loaded(vec![p]),
+        },
         Action::ListOpened {
             source,
             title,
@@ -149,6 +161,12 @@ pub fn reduce(state: &mut AppState, action: Action) {
         Action::LikedAll(ids) => state.library.liked = ids.into_iter().collect(),
         Action::TracksKnown(tracks) => remember_tracks(state, tracks),
         Action::Notice(text) => push_notice(state, text),
+        Action::Toast(text) => {
+            push_notice(state, text);
+            if let Some(n) = state.notices.last_mut() {
+                n.brief = true;
+            }
+        }
         Action::DismissNotice(id) => state.notices.retain(|n| n.id != id),
     }
 }
@@ -224,7 +242,11 @@ fn push_notice(state: &mut AppState, text: String) {
     state.notices.retain(|n| n.text != text);
     state.notice_seq += 1;
     let id = state.notice_seq;
-    state.notices.push(Notice { id, text });
+    state.notices.push(Notice {
+        id,
+        text,
+        brief: false,
+    });
     if state.notices.len() > MAX_NOTICES {
         state.notices.remove(0);
     }

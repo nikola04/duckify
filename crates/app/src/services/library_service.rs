@@ -146,6 +146,11 @@ pub enum LibraryRequest {
         playlist: PlaylistId,
         tracks: Vec<TrackId>,
     },
+    /// New empty private playlist; `tracks` are added to it right away.
+    CreatePlaylist {
+        name: String,
+        tracks: Vec<TrackId>,
+    },
     RemoveFromPlaylist {
         playlist: PlaylistId,
         tracks: Vec<TrackId>,
@@ -168,6 +173,7 @@ pub struct LibraryService<C> {
     cursor_gen: u64,
     /// When the playlist list last loaded (a repeat request soon after is dropped).
     playlists_at: Option<std::time::Instant>,
+    playlist_names: HashMap<PlaylistId, String>,
 }
 
 impl<C> LibraryService<C>
@@ -192,6 +198,7 @@ where
             cursor: Arc::default(),
             cursor_gen: 0,
             playlists_at: None,
+            playlist_names: HashMap::new(),
         }
     }
 
@@ -241,6 +248,10 @@ where
                 .await;
                 if let Ok(list) = &all {
                     self.playlists_at = Some(std::time::Instant::now());
+                    self.playlist_names = list
+                        .iter()
+                        .map(|p| (p.id.clone(), p.name.clone()))
+                        .collect();
                     self.snapshots = list
                         .iter()
                         .filter_map(|p| Some((p.id.clone(), p.snapshot_id.clone()?)))
@@ -323,14 +334,53 @@ where
             }
             LibraryRequest::Save(ids) => self.set_liked(ids, true).await,
             LibraryRequest::Unsave(ids) => self.set_liked(ids, false).await,
-            LibraryRequest::AddToPlaylist { playlist, tracks } => self.report(
-                self.catalog.add(&playlist, &tracks).await,
-                "notice.action_add_to_playlist",
-            ),
-            LibraryRequest::RemoveFromPlaylist { playlist, tracks } => self.report(
-                self.catalog.remove(&playlist, &tracks).await,
-                "notice.action_remove_from_playlist",
-            ),
+            LibraryRequest::AddToPlaylist { playlist, tracks } => {
+                let r = self.catalog.add(&playlist, &tracks).await;
+                if r.is_ok() {
+                    self.cache
+                        .mark_stale(&ListSource::Playlist(playlist.clone()));
+                    self.playlists_at = None;
+                    let name = self.playlist_name(&playlist);
+                    self.bus.publish(Action::Toast(duckify_i18n::tf(
+                        "notice.added_to_playlist",
+                        &[("name", &name)],
+                    )));
+                }
+                self.report(r, "notice.action_add_to_playlist")
+            }
+            LibraryRequest::CreatePlaylist { name, tracks } => {
+                match self.catalog.create(&name).await {
+                    Ok(p) => {
+                        let id = p.id.clone();
+                        self.bus.publish(Action::PlaylistCreated(p));
+                        if !tracks.is_empty() {
+                            let r = self.catalog.add(&id, &tracks).await;
+                            self.report(r, "notice.action_add_to_playlist");
+                        }
+                        self.bus.publish(Action::Toast(duckify_i18n::tf(
+                            "notice.playlist_created",
+                            &[("name", &name)],
+                        )));
+                        self.playlists_at = None;
+                    }
+                    Err(e) => self.report(Err(e), "notice.action_create_playlist"),
+                }
+            }
+            LibraryRequest::RemoveFromPlaylist { playlist, tracks } => {
+                let r = self.catalog.remove(&playlist, &tracks).await;
+                if r.is_ok() {
+                    let source = ListSource::Playlist(playlist);
+                    self.cache.mark_stale(&source);
+                    self.playlists_at = None;
+                    if let Ok(mut c) = self.cursor.lock() {
+                        if let Some(cur) = c.as_mut().filter(|c| c.source == source) {
+                            cur.tracks.retain(|t| !tracks.contains(&t.id));
+                        }
+                    }
+                    self.bus.publish(Action::TracksRemoved { source, tracks });
+                }
+                self.report(r, "notice.action_remove_from_playlist")
+            }
         }
     }
 
@@ -344,6 +394,14 @@ where
             self.catalog.unsave(&ids).await
         };
         self.cache.mark_stale(&ListSource::Saved);
+        if r.is_ok() {
+            let key = if liked {
+                "notice.liked"
+            } else {
+                "notice.unliked"
+            };
+            self.bus.publish(Action::Toast(duckify_i18n::t(key)));
+        }
         if let Err(e) = r {
             self.bus.publish(Action::LikedState(state(!liked)));
             let what = if liked {
@@ -393,6 +451,13 @@ where
     /// Pita server koje od ovih pesama su omiljene (u pozadini, po 50).
     fn check_liked(&self, ids: Vec<TrackId>) {
         check_liked(self.catalog.clone(), self.bus.clone(), ids);
+    }
+
+    fn playlist_name(&self, id: &PlaylistId) -> String {
+        self.playlist_names
+            .get(id)
+            .cloned()
+            .unwrap_or_else(|| id.to_string())
     }
 
     fn report(&self, r: Result<(), CatalogError>, what: &str) {

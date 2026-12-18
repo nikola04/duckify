@@ -20,6 +20,8 @@ pub trait PlaylistReader: Send + Sync {
 }
 
 pub trait PlaylistWriter: Send + Sync {
+    /// Creates an empty private playlist owned by the user.
+    fn create(&self, name: &str) -> impl Future<Output = Result<Playlist, CatalogError>> + Send;
     fn add(
         &self,
         id: &PlaylistId,

@@ -117,6 +117,14 @@ macro_rules! delegate_ports {
         impl<T: duckify_domain::ports::PlaylistWriter> duckify_domain::ports::PlaylistWriter
             for $ty<T>
         {
+            /// Not idempotent either: a retry could create two playlists.
+            async fn create(
+                &self,
+                name: &str,
+            ) -> Result<duckify_domain::Playlist, duckify_domain::CatalogError> {
+                self.run(false, || self.inner.create(name)).await
+            }
+
             /// Dodavanje nije idempotentno (ponavljanje bi dodalo duplikate).
             async fn add(
                 &self,

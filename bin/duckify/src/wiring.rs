@@ -240,6 +240,13 @@ pub fn ui_hooks(args: &Args, rt: tokio::runtime::Handle, outputs: Outputs) -> du
         }),
         save_language: Some(save_language),
         cache_dir: AppPaths::system().ok().map(|p| p.cache_dir),
+        library_layout: (!args.demo)
+            .then(|| {
+                AppPaths::system()
+                    .ok()
+                    .map(|p| p.config_dir.join("library.json"))
+            })
+            .flatten(),
         clear_cache,
         outputs,
         #[cfg(target_os = "windows")]

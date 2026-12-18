@@ -33,7 +33,11 @@ pub struct TrackRow {
     show_album: bool,
     on_play: Option<RowHandler>,
     on_like: Option<RowHandler>,
+    on_menu: Option<MenuHandler>,
 }
+
+/// Right-click on a row, with the click position in the window.
+type MenuHandler = Rc<dyn Fn(gpui::Point<Pixels>, &mut Window, &mut App)>;
 
 impl TrackRow {
     pub fn new(id: impl Into<ElementId>, data: TrackRowData) -> Self {
@@ -43,6 +47,7 @@ impl TrackRow {
             show_album: true,
             on_play: None,
             on_like: None,
+            on_menu: None,
         }
     }
 
@@ -54,6 +59,15 @@ impl TrackRow {
     /// Dupli klik na red ili jedan klik na dugme „Pusti“ (umesto broja).
     pub fn on_play(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.on_play = Some(Rc::new(f));
+        self
+    }
+
+    /// Right-click: context menu at the given window position.
+    pub fn on_menu(
+        mut self,
+        f: impl Fn(gpui::Point<Pixels>, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_menu = Some(Rc::new(f));
         self
     }
 
@@ -202,6 +216,11 @@ impl RenderOnce for TrackRow {
                 .justify_end()
                 .child(d.duration),
         );
+        if let Some(f) = self.on_menu {
+            row = row.on_mouse_down(gpui::MouseButton::Right, move |e, w, cx| {
+                f(e.position, w, cx)
+            });
+        }
         if let Some(f) = self.on_play {
             row = row.on_click(move |e, w, cx| {
                 if e.click_count() >= 2 {

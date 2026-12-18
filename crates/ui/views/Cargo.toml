@@ -19,6 +19,8 @@ gpui = "=0.3.0"
 # runtime_shaders: Metal šejderi se kompajliraju pri pokretanju, pa za build ne treba Xcode.
 gpui_platform = { version = "=0.3.0", features = ["font-kit", "runtime_shaders"] }
 tokio.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]

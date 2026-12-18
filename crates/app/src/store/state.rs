@@ -36,6 +36,8 @@ pub const MAX_NOTICES: usize = 5;
 pub struct Notice {
     pub id: u64,
     pub text: String,
+    /// Short confirmation (liked, added to playlist): a small toast that leaves quickly.
+    pub brief: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
