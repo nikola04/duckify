@@ -166,3 +166,13 @@ missing = "Za ovu pesmu još nema teksta."
 failed = "Tekst nije učitan: {error}"
 instrumental = "Instrumental, bez teksta."
 nothing_playing = "Pusti pesmu da vidiš tekst."
+
+[eq]
+title = "Ekvilajzer"
+hint = "Oblikuje zvuk svega što Duckify pušta."
+flat = "Ravno"
+bass = "Jači bas"
+treble = "Jači visoki"
+vocal = "Vokal"
+rock = "Rok"
+electronic = "Elektronska"

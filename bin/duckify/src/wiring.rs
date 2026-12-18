@@ -8,7 +8,7 @@ use duckify_domain::ports::{AudioSink, OutputSelector, SecretStore};
 use duckify_domain::testing::{fake_playlist, fake_track, FakeAuth, FakeCatalog, FakeTrackSource};
 use duckify_domain::{AudioFormat, TrackId};
 use duckify_librespot::LibrespotConfig;
-use duckify_mixer::{EqualPower, FadePolicy, Linear};
+use duckify_mixer::{EqControl, EqualPower, FadePolicy, Linear};
 use duckify_player::PlayerConfig;
 use duckify_storage::{
     AppPaths, Config, ConfigStore, CrossfadeCurve, KeyringSecretStore, RedbStore,
@@ -143,9 +143,64 @@ impl OutputSelector for SavedOutput {
     }
 }
 
+/// Equalizer settings from `config.toml`, shared by the mixer and Settings.
+pub fn eq_control(cfg: &Config) -> EqControl {
+    let eq = EqControl::default();
+    for (i, g) in cfg
+        .audio
+        .eq_gains
+        .iter()
+        .take(duckify_mixer::EQ_BANDS.len())
+        .enumerate()
+    {
+        eq.set_gain(i, *g);
+    }
+    eq.set_enabled(cfg.audio.eq_enabled);
+    eq
+}
+
+/// Settings' view of the equalizer; `save` writes `config.toml`.
+struct EqHook(EqControl);
+
+impl duckify_views::EqualizerHook for EqHook {
+    fn bands(&self) -> Vec<f32> {
+        duckify_mixer::EQ_BANDS.to_vec()
+    }
+    fn max_db(&self) -> f32 {
+        duckify_mixer::EQ_MAX_DB
+    }
+    fn enabled(&self) -> bool {
+        self.0.enabled()
+    }
+    fn set_enabled(&self, on: bool) {
+        self.0.set_enabled(on);
+        self.save();
+    }
+    fn gains(&self) -> Vec<f32> {
+        self.0.gains().to_vec()
+    }
+    fn set_gain(&self, band: usize, db: f32) {
+        self.0.set_gain(band, db);
+    }
+    fn save(&self) {
+        let (on, gains) = (self.0.enabled(), self.0.gains().to_vec());
+        let flat = gains.iter().all(|g| *g == 0.0);
+        let r = ConfigStore::system().and_then(|s| {
+            s.update(|c| {
+                c.audio.eq_enabled = on;
+                c.audio.eq_gains = if flat { Vec::new() } else { gains.clone() };
+            })
+        });
+        if let Err(e) = r {
+            tracing::warn!(error = %e, "equalizer not saved");
+        }
+    }
+}
+
 /// Konfiguracija plejera iz `config.toml`; `--crossfade` ima prednost.
-fn player_config(args: &Args, cfg: &Config) -> PlayerConfig {
+fn player_config(args: &Args, cfg: &Config, eq: &EqControl) -> PlayerConfig {
     let mut player = PlayerConfig::default();
+    player.mixer.eq = eq.clone();
     if cfg.crossfade.enabled() {
         let curve: Arc<dyn duckify_mixer::CrossfadeCurve> = match cfg.crossfade.curve {
             CrossfadeCurve::Linear => Arc::new(Linear),
@@ -172,9 +227,14 @@ pub fn load_config() -> (Config, Option<AppPaths>) {
 }
 
 /// The app, plus the output device switch (none with `--no-audio`).
-pub fn build(args: &Args, cfg: Config, paths: Option<AppPaths>) -> anyhow::Result<(App, Outputs)> {
+pub fn build(
+    args: &Args,
+    cfg: Config,
+    paths: Option<AppPaths>,
+    eq: &EqControl,
+) -> anyhow::Result<(App, Outputs)> {
     let (output, outputs) = make_output(args, &cfg)?;
-    let player = player_config(args, &cfg);
+    let player = player_config(args, &cfg, eq);
     if args.demo {
         let app = App::builder(
             demo_source(),
@@ -219,7 +279,14 @@ pub fn build(args: &Args, cfg: Config, paths: Option<AppPaths>) -> anyhow::Resul
 }
 
 /// Links from the UI to the rest of the app: covers, saving the language, cache folder.
-pub fn ui_hooks(args: &Args, rt: tokio::runtime::Handle, outputs: Outputs) -> duckify_views::Hooks {
+pub fn ui_hooks(
+    args: &Args,
+    rt: tokio::runtime::Handle,
+    outputs: Outputs,
+    eq: EqControl,
+) -> duckify_views::Hooks {
+    let equalizer: Option<Arc<dyn duckify_views::EqualizerHook>> =
+        (!args.no_audio).then(|| Arc::new(EqHook(eq)) as _);
     let save_language: Arc<dyn Fn(duckify_i18n::Lang) + Send + Sync> = Arc::new(|lang| {
         let r = ConfigStore::system()
             .and_then(|s| s.update(|c| c.ui.language = Some(lang.code().to_string())));
@@ -242,6 +309,7 @@ pub fn ui_hooks(args: &Args, rt: tokio::runtime::Handle, outputs: Outputs) -> du
         save_language: Some(save_language),
         cache_dir: AppPaths::system().ok().map(|p| p.cache_dir),
         lyrics,
+        equalizer,
         library_layout: (!args.demo)
             .then(|| {
                 AppPaths::system()

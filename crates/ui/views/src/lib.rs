@@ -41,6 +41,8 @@ pub struct Hooks {
     pub cache_dir: Option<std::path::PathBuf>,
     /// Briše keš (liste, slike); vraća poruku o grešci ako ne uspe.
     pub clear_cache: Option<std::sync::Arc<dyn Fn() -> Result<(), String> + Send + Sync>>,
+    /// Equalizer in Settings (absent = no audio output to shape).
+    pub equalizer: Option<std::sync::Arc<dyn EqualizerHook>>,
     /// Looks up lyrics (LRCLIB) on the app's runtime; the answer comes on the receiver.
     pub lyrics: Option<LyricsLookup>,
     /// Where library folders are kept (`library.json`); without it they last one run.
@@ -53,6 +55,20 @@ pub struct Hooks {
 }
 
 impl gpui::Global for Hooks {}
+
+/// The equalizer as Settings sees it; changes apply at once and are remembered.
+pub trait EqualizerHook: Send + Sync {
+    /// Centre frequency of each band (Hz).
+    fn bands(&self) -> Vec<f32>;
+    /// Largest boost or cut (dB).
+    fn max_db(&self) -> f32;
+    fn enabled(&self) -> bool;
+    fn set_enabled(&self, on: bool);
+    fn gains(&self) -> Vec<f32>;
+    fn set_gain(&self, band: usize, db: f32);
+    /// Writes the settings to disk (after a drag ends, not on every step).
+    fn save(&self);
+}
 
 /// Starts a lyrics lookup; `Ok(None)` = no lyrics known for the song.
 pub type LyricsLookup = std::sync::Arc<

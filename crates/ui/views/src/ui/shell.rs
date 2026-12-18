@@ -390,12 +390,22 @@ impl Render for Shell {
                 let cache_dir = cx
                     .try_global::<crate::Hooks>()
                     .and_then(|h| h.cache_dir.clone());
+                let eq = cx
+                    .try_global::<crate::Hooks>()
+                    .and_then(|h| h.equalizer.clone())
+                    .map(|e| super::equalizer::EqView {
+                        enabled: e.enabled(),
+                        bands: e.bands(),
+                        gains: e.gains(),
+                        max_db: e.max_db(),
+                    });
                 settings::render(
                     &SettingsVm::from_state(state, t.appearance),
                     &self.vm,
                     &t,
                     lang_open,
                     cache_dir,
+                    eq,
                 )
                 .into_any_element()
             }

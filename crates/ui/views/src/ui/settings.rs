@@ -30,6 +30,7 @@ pub fn render(
     t: &Theme,
     lang_menu_open: bool,
     cache_dir: Option<std::path::PathBuf>,
+    eq: Option<super::equalizer::EqView>,
 ) -> impl IntoElement {
     let (c, m) = (t.colors, t.metrics.clone());
     let muted = |s: String| div().text_color(c.text_muted).child(s);
@@ -174,6 +175,13 @@ pub fn render(
             &t_("settings.output_device"),
             muted(vm.device.clone()),
         ))
+        .when_some(eq, |d, eq| {
+            d.child(
+                div()
+                    .mt(m.space_3)
+                    .child(super::equalizer::render(&eq, shell, t)),
+            )
+        })
         .child(section_label(t, t_("settings.storage")).mt(m.space_8))
         .child(row(
             t,

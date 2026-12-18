@@ -51,6 +51,7 @@ fn render_ne_alocira() {
         preload_ahead: Duration::from_millis(800),
         volume_ramp: Duration::from_millis(20),
         initial_volume: 0.8,
+        eq: Default::default(),
     });
     m.play_now(
         TrackId::new("a"),

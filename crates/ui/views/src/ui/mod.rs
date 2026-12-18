@@ -1,6 +1,7 @@
 //! Prikazi: samo crtaju iz view modela i prosleđuju radnje u `ShellVm` / `AppHandle`.
 
 pub mod devices;
+pub mod equalizer;
 pub mod home;
 pub mod lyrics;
 pub mod menu;

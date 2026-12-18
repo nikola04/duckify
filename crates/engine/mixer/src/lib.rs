@@ -11,11 +11,13 @@
 //! `render` ne alocira; poziva se iz dekoder niti, ne iz real-time callback-a.
 
 pub mod curve;
+pub mod eq;
 pub mod gain;
 pub mod mixer;
 pub mod policy;
 
 pub use curve::{CrossfadeCurve, EqualPower, Linear, NoFade};
+pub use eq::{EqControl, Equalizer, EQ_BANDS, EQ_MAX_DB};
 pub use gain::Gain;
 pub use mixer::{Mixer, MixerConfig, MixerError, MixerEvent, RenderInfo};
 pub use policy::{FadeContext, FadePlan, FadePolicy};

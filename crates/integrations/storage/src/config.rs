@@ -55,7 +55,7 @@ pub enum Theme {
     Light,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AudioConfig {
     /// Veličina izlaznog bafera u milisekundama.
@@ -63,6 +63,11 @@ pub struct AudioConfig {
     /// Ime izlaznog uređaja; `None` = podrazumevani uređaj sistema.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub device: Option<String>,
+    /// Equalizer on.
+    pub eq_enabled: bool,
+    /// Equalizer band gains in dB (32 Hz … 16 kHz); empty = flat.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub eq_gains: Vec<f32>,
 }
 
 impl AudioConfig {
@@ -75,6 +80,8 @@ impl Default for AudioConfig {
         Self {
             buffer_ms: 200,
             device: None,
+            eq_enabled: false,
+            eq_gains: Vec::new(),
         }
     }
 }
@@ -335,6 +342,8 @@ mod tests {
             audio: AudioConfig {
                 buffer_ms: 350,
                 device: Some("Zvučnici".into()),
+                eq_enabled: true,
+                eq_gains: vec![3.0, 0.0, -1.5],
             },
             crossfade: CrossfadeConfig {
                 seconds: 4.5,

@@ -32,6 +32,8 @@ pub struct ShellVm {
     lyrics: std::collections::HashMap<TrackId, LyricsState>,
     /// Lyrics fill the whole window (sidebar and panels hidden).
     lyrics_full: bool,
+    /// Pending write of equalizer settings (replaced on every change).
+    eq_save: Option<Task<()>>,
     _bridge: Task<()>,
 }
 
@@ -128,6 +130,7 @@ impl ShellVm {
             menu: None,
             lyrics: std::collections::HashMap::new(),
             lyrics_full: false,
+            eq_save: None,
             app,
             state,
             history: History::default(),
@@ -189,6 +192,37 @@ impl ShellVm {
             self.ensure_lyrics(cx);
             cx.notify();
         }
+    }
+
+    // --- equalizer ---
+
+    fn eq_hook(cx: &Context<Self>) -> Option<std::sync::Arc<dyn crate::EqualizerHook>> {
+        cx.try_global::<crate::Hooks>()
+            .and_then(|h| h.equalizer.clone())
+    }
+
+    pub fn set_eq_enabled(&mut self, on: bool, cx: &mut Context<Self>) {
+        if let Some(eq) = Self::eq_hook(cx) {
+            eq.set_enabled(on);
+        }
+        cx.notify();
+    }
+
+    /// Sets bands; written to disk once changes stop for a moment.
+    pub fn set_eq_gains(&mut self, gains: &[(usize, f32)], cx: &mut Context<Self>) {
+        let Some(eq) = Self::eq_hook(cx) else {
+            return;
+        };
+        for &(band, db) in gains {
+            eq.set_gain(band, db);
+        }
+        self.eq_save = Some(cx.spawn(async move |_, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(600))
+                .await;
+            eq.save();
+        }));
+        cx.notify();
     }
 
     // --- lyrics ---

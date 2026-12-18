@@ -26,6 +26,8 @@ pub struct MixerConfig {
     /// Trajanje rampe jačine.
     pub volume_ramp: Duration,
     pub initial_volume: f32,
+    /// Equalizer settings shared with the UI.
+    pub eq: crate::EqControl,
 }
 
 impl Default for MixerConfig {
@@ -35,6 +37,7 @@ impl Default for MixerConfig {
             preload_ahead: Duration::from_secs(15),
             volume_ramp: Duration::from_millis(50),
             initial_volume: 1.0,
+            eq: crate::EqControl::default(),
         }
     }
 }
@@ -196,6 +199,7 @@ pub struct Mixer {
     config: MixerConfig,
     channels: usize,
     gain: Gain,
+    eq: crate::Equalizer,
     current: Option<Lane>,
     next: Option<(Lane, FadePlan)>,
     fade: Option<Fade>,
@@ -216,10 +220,12 @@ impl Mixer {
             format.channels.get(),
         );
         let preload_ahead_frames = (format.samples_for(config.preload_ahead) / channels) as u64;
+        let eq = crate::Equalizer::new(config.eq.clone(), format.sample_rate.get(), channels);
         Self {
             config,
             channels,
             gain,
+            eq,
             current: None,
             next: None,
             fade: None,
@@ -345,6 +351,7 @@ impl Mixer {
 
         let written = f * ch;
         out[written..].fill(0.0);
+        self.eq.process(out);
         self.gain.apply(out);
 
         let mut info = RenderInfo {

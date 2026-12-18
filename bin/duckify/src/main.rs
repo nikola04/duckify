@@ -36,7 +36,8 @@ fn main() -> anyhow::Result<()> {
     {
         duckify_i18n::set_lang(lang);
     }
-    let (app, outputs) = wiring::build(&args, cfg, paths)?;
+    let eq = wiring::eq_control(&cfg);
+    let (app, outputs) = wiring::build(&args, cfg, paths, &eq)?;
     let handle = app.handle();
 
     if args.cli {
@@ -47,7 +48,7 @@ fn main() -> anyhow::Result<()> {
     // Medijski tasteri na macOS-u stižu tek kad GPUI pokrene run loop, pa ih
     // kačimo malo posle starta prozora.
     handle.login();
-    let hooks = wiring::ui_hooks(&args, rt.handle().clone(), outputs);
+    let hooks = wiring::ui_hooks(&args, rt.handle().clone(), outputs, eq);
     #[cfg(target_os = "windows")]
     {
         let mut hooks = hooks;

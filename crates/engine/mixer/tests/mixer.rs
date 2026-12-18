@@ -21,6 +21,7 @@ fn mixer(preload_ahead_ms: u64) -> Mixer {
         preload_ahead: Duration::from_millis(preload_ahead_ms),
         volume_ramp: Duration::ZERO,
         initial_volume: 1.0,
+        eq: Default::default(),
     })
 }
 
@@ -321,6 +322,7 @@ fn jacina_i_rampa() {
         preload_ahead: Duration::from_millis(100),
         volume_ramp: Duration::from_millis(10),
         initial_volume: 1.0,
+        eq: Default::default(),
     });
     m.play_now(id("a"), TestStream::constant(1.0, 1000).boxed())
         .unwrap();

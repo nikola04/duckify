@@ -165,3 +165,13 @@ missing = "No lyrics for this song yet."
 failed = "Lyrics could not be loaded: {error}"
 instrumental = "Instrumental, no words to sing along to."
 nothing_playing = "Play a song to see its lyrics."
+
+[eq]
+title = "Equalizer"
+hint = "Shape the sound of everything Duckify plays."
+flat = "Flat"
+bass = "Bass boost"
+treble = "Treble boost"
+vocal = "Vocal"
+rock = "Rock"
+electronic = "Electronic"
