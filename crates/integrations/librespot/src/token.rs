@@ -40,6 +40,9 @@ pub(crate) struct TokenManager {
     redirect_uri: String,
     secrets: Arc<dyn SecretStore>,
     current: Mutex<Option<OAuthToken>>,
+    /// Only one refresh or login at a time. Spotify rotates refresh tokens, so two
+    /// parallel refreshes with the same token can revoke the login.
+    flight: Mutex<()>,
 }
 
 impl TokenManager {
@@ -73,6 +76,7 @@ impl TokenManager {
             redirect_uri: config.redirect_uri(),
             secrets,
             current: Mutex::new(None),
+            flight: Mutex::new(()),
         }
     }
 
@@ -86,13 +90,27 @@ impl TokenManager {
         b.build().map_err(map_oauth)
     }
 
-    /// Prvo sačuvani refresh token, pa (ako ga nema ili ne važi) prijava u pregledaču.
+    /// The current token, else the saved refresh token, else a browser login.
+    ///
+    /// The browser opens only when there is no saved login or Spotify rejected it.
+    /// A network error is returned as is, so starting offline does not open the browser.
     pub(crate) async fn obtain(&self) -> Result<OAuthToken, AuthError> {
+        let _flight = self.flight.lock().await;
+        if let Some(t) = self.fresh().await {
+            return Ok(t);
+        }
         match self.restore().await {
             Ok(Some(t)) => return Ok(t),
             Ok(None) => tracing::info!(key = self.secret_key, "no saved login, opening browser"),
+            Err(AuthError::InvalidCredentials) => {
+                tracing::warn!(
+                    key = self.secret_key,
+                    "saved login was rejected, opening browser"
+                )
+            }
             Err(e) => {
-                tracing::warn!(key = self.secret_key, error = %e, "saved login is invalid, opening browser")
+                tracing::warn!(key = self.secret_key, error = %e, "saved login not refreshed");
+                return Err(e);
             }
         }
         let token = self
@@ -100,8 +118,18 @@ impl TokenManager {
             .get_access_token_async()
             .await
             .map_err(map_oauth)?;
+        tracing::info!(key = self.secret_key, "browser login done");
         self.store(token.clone()).await;
         Ok(token)
+    }
+
+    /// The token in memory, if it is not about to expire.
+    async fn fresh(&self) -> Option<OAuthToken> {
+        self.current
+            .lock()
+            .await
+            .clone()
+            .filter(|t| t.expires_at > Instant::now() + REFRESH_MARGIN)
     }
 
     async fn restore(&self) -> Result<Option<OAuthToken>, AuthError> {
@@ -112,30 +140,35 @@ impl TokenManager {
         let Some(refresh) = refresh else {
             return Ok(None);
         };
-        let token = self
-            .client(false)?
-            .refresh_token_async(&refresh)
-            .await
-            .map_err(map_oauth)?;
-        self.store(token.clone()).await;
+        let token = self.refresh(&refresh).await?;
         Ok(Some(token))
     }
 
-    /// Važeći token; osvežava ga ako ističe.
+    async fn refresh(&self, refresh_token: &str) -> Result<OAuthToken, AuthError> {
+        let token = self
+            .client(false)?
+            .refresh_token_async(refresh_token)
+            .await
+            .map_err(map_refresh)?;
+        tracing::debug!(key = self.secret_key, "token refreshed");
+        self.store(token.clone()).await;
+        Ok(token)
+    }
+
+    /// A valid token; refreshes it if it is about to expire.
     pub(crate) async fn valid(&self) -> Result<OAuthToken, AuthError> {
+        if let Some(t) = self.fresh().await {
+            return Ok(t);
+        }
+        let _flight = self.flight.lock().await;
+        // Another caller may have refreshed it while this one waited.
+        if let Some(t) = self.fresh().await {
+            return Ok(t);
+        }
         let current = self.current.lock().await.clone();
         match current {
-            Some(t) if t.expires_at > Instant::now() + REFRESH_MARGIN => Ok(t),
-            Some(t) => {
-                let fresh = self
-                    .client(false)?
-                    .refresh_token_async(&t.refresh_token)
-                    .await
-                    .map_err(map_oauth)?;
-                self.store(fresh.clone()).await;
-                Ok(fresh)
-            }
-            None => self.restore().await?.ok_or(AuthError::InvalidCredentials),
+            Some(t) if !t.refresh_token.is_empty() => self.refresh(&t.refresh_token).await,
+            _ => self.restore().await?.ok_or(AuthError::InvalidCredentials),
         }
     }
 
@@ -168,6 +201,19 @@ pub(crate) fn to_access_token(t: &OAuthToken) -> AccessToken {
     AccessToken {
         value: t.access_token.clone(),
         expires_at: SystemTime::now() + left,
+    }
+}
+
+/// A refresh error: Spotify's answer means the login is no longer valid; anything
+/// else (no network, timeout) is a network error and the saved login stays.
+fn map_refresh(e: OAuthError) -> AuthError {
+    match e {
+        OAuthError::ExchangeCode { e } if e.starts_with("Server returned error response") => {
+            tracing::warn!(error = %e, "Spotify rejected the refresh token");
+            AuthError::InvalidCredentials
+        }
+        OAuthError::ExchangeCode { e } => AuthError::Network(e),
+        other => AuthError::Other(other.to_string()),
     }
 }
 
@@ -216,7 +262,10 @@ mod tests {
     #[tokio::test]
     async fn session_and_web_tokens_use_their_own_keys() {
         let store: Arc<dyn SecretStore> = Arc::new(Mem::default());
-        let cfg = LibrespotConfig::default();
+        let cfg = LibrespotConfig {
+            web_api_client_id: Some("own".into()),
+            ..LibrespotConfig::default()
+        };
         let session = TokenManager::for_session(&cfg, store.clone());
         let web = TokenManager::for_web_api(&cfg, store.clone()).unwrap();
         session.store(token("s")).await;
@@ -230,6 +279,24 @@ mod tests {
         web.clear().await.unwrap();
         assert_eq!(store.get(REFRESH_TOKEN_KEY).unwrap().as_deref(), Some("s"));
         assert_eq!(store.get(WEB_REFRESH_TOKEN_KEY).unwrap(), None);
+    }
+
+    #[test]
+    fn refresh_errors_keep_the_login_when_offline() {
+        let rejected = OAuthError::ExchangeCode {
+            e: "Server returned error response: invalid_grant: Refresh token revoked".into(),
+        };
+        assert_eq!(map_refresh(rejected), AuthError::InvalidCredentials);
+        let offline = OAuthError::ExchangeCode {
+            e: "Request failed".into(),
+        };
+        assert!(matches!(map_refresh(offline), AuthError::Network(_)));
+    }
+
+    #[test]
+    fn no_own_web_api_id_by_default() {
+        let store: Arc<dyn SecretStore> = Arc::new(Mem::default());
+        assert!(TokenManager::for_web_api(&LibrespotConfig::default(), store).is_none());
     }
 
     #[tokio::test]

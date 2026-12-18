@@ -30,7 +30,7 @@ mod subfile;
 mod token;
 
 pub use auth::LibrespotAuth;
-pub use config::{Bitrate, LibrespotConfig, DEFAULT_WEB_API_CLIENT_ID};
+pub use config::{Bitrate, LibrespotConfig};
 pub use error::LibrespotError;
 pub use session::SessionManager;
 pub use source::LibrespotSource;
