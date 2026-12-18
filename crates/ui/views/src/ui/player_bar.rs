@@ -173,16 +173,24 @@ impl BarSizes {
             + l.slider * (self.slider + self.gap)
     }
 
-    /// Jačina je uvek ikonica; klizač se otvara pod mišem (`open` je koliko je
-    /// otvoren). Ako sa njim ne staje, kriju se kvalitet, uređaji pa tekst
-    /// pesme, tim redom, koliko god treba.
+    /// If everything fits, the volume slider is always shown. Otherwise volume
+    /// is an icon whose slider opens on hover (`open` is how far, animated);
+    /// while open, quality, devices and lyrics hide in that order as needed.
     fn layout(&self, bar_width: f32, open: f32) -> RightLayout {
         let budget = bar_width - self.fixed;
-        let mut l = RightLayout {
-            slider: open.clamp(0., 1.),
+        // Wide enough for everything: the slider stays out for good.
+        let full = RightLayout {
+            slider: 1.,
             quality: true,
             lyrics: true,
             devices: true,
+        };
+        if self.right_width(full) <= budget {
+            return full;
+        }
+        let mut l = RightLayout {
+            slider: open.clamp(0., 1.),
+            ..full
         };
         for hide in [
             |l: &mut RightLayout| l.quality = false,
@@ -568,6 +576,14 @@ mod tests {
             mute: 18.,
             slider: 104.,
         }
+    }
+
+    #[test]
+    fn wide_bar_keeps_slider_out() {
+        let s = sizes();
+        let l = s.layout(2000., 0.);
+        assert_eq!(l.slider, 1.);
+        assert!(l.quality && l.lyrics && l.devices);
     }
 
     #[test]
