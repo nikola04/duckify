@@ -26,6 +26,7 @@ pub enum AccentPalette {
     Red,
     Teal,
     Orange,
+    Doomsday,
 }
 
 use gpui::{App, Global};

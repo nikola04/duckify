@@ -17,7 +17,7 @@ pub mod policy;
 pub mod queue;
 pub mod state;
 
-pub use command::{PlayContext, PlayerCommand, QueueItem};
+pub use command::{PlayContext, PlayerCommand, QueueItem, QueueLocation};
 pub use event::{PlayerEvent, QueueSnapshot};
 pub use player::{Player, PlayerConfig, PlayerHandle};
 pub use policy::repeat::RepeatMode;

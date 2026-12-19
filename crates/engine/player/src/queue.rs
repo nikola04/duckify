@@ -3,7 +3,7 @@
 //! Drži kontekst (album/plejlista) sa redosledom puštanja (`order`, mešan ili ne),
 //! ručni red (`up_next`, ima prednost) i istoriju.
 
-use crate::command::{PlayContext, QueueItem};
+use crate::command::{PlayContext, QueueItem, QueueLocation};
 use crate::event::QueueSnapshot;
 use crate::policy::repeat::RepeatMode;
 use crate::policy::shuffle::ShuffleStrategy;
@@ -174,6 +174,48 @@ impl Queue {
 
     pub fn clear_up_next(&mut self) {
         self.up_next.clear();
+    }
+
+    /// Uklanja jednu stavku iz snapshot reda. Identifikator sprečava da zastareo
+    /// meni ukloni drugu pesmu ako se red promenio dok je meni bio otvoren.
+    pub fn remove(&mut self, location: QueueLocation) -> bool {
+        match location {
+            QueueLocation::Manual { index, track_id } => {
+                if !self
+                    .up_next
+                    .get(index)
+                    .is_some_and(|item| item.id == track_id)
+                {
+                    return false;
+                }
+                self.up_next.remove(index).is_some()
+            }
+            QueueLocation::Context { index, track_id } => {
+                let start = match (self.cursor, self.current.is_some()) {
+                    (Some(cursor), _) => cursor + 1,
+                    (None, false) => 0,
+                    (None, true) => return false,
+                };
+                let Some(position) = start.checked_add(index) else {
+                    return false;
+                };
+                let Some(item_index) = self.order.get(position).copied() else {
+                    return false;
+                };
+                if self.items[item_index].id != track_id {
+                    return false;
+                }
+
+                self.order.remove(position);
+                self.items.remove(item_index);
+                for index in &mut self.order {
+                    if *index > item_index {
+                        *index -= 1;
+                    }
+                }
+                true
+            }
+        }
     }
 
     /// Uključuje/isključuje mešanje; trenutna pesma ostaje, menja se šta sledi.

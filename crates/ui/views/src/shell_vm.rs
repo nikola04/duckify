@@ -2,7 +2,7 @@
 //! omiljene, šema). Jedan most task sluša `watch::Receiver<AppState>` i javlja promene.
 
 use crate::vm::{History, LibraryLayout, Route};
-use duckify_app::{AppHandle, AppState, PlayContext};
+use duckify_app::{AppHandle, AppState, PlayContext, QueueLocation};
 use duckify_domain::{PlaylistId, Track, TrackId};
 use duckify_theme::{AccentPalette, Appearance, Theme};
 use gpui::{Context, Pixels, Point, Task};
@@ -17,6 +17,8 @@ pub struct ShellVm {
     state: AppState,
     history: History,
     queue_open: bool,
+    /// Side panels covered by the currently open panel, newest last.
+    side_panel_stack: Vec<SidePanel>,
     /// Language dropdown in Settings is open.
     lang_menu_open: bool,
     palette_menu_open: bool,
@@ -79,8 +81,14 @@ pub enum MenuKind {
         track: Box<Track>,
         /// The playlist the row belongs to (offers "Remove from this playlist").
         from_playlist: Option<PlaylistId>,
+        /// The queue position, if this track came from the queue panel.
+        queue_location: Option<QueueLocation>,
         /// Showing the playlist picker of "Add to playlist".
         picking: bool,
+    },
+    /// A queue item whose metadata is not loaded; it can still be removed.
+    QueueTrack {
+        location: QueueLocation,
     },
 }
 
@@ -97,6 +105,13 @@ pub struct DevicesMenu {
     /// Local outputs can be switched (false in demo mode).
     pub local: bool,
     pub tab: DevicesTab,
+}
+
+/// A panel that can be restored after another side panel is closed.
+#[derive(Clone, Debug)]
+enum SidePanel {
+    Queue,
+    Devices(DevicesMenu),
 }
 
 /// The two tabs of the devices panel.
@@ -154,6 +169,7 @@ impl ShellVm {
             state,
             history: History::default(),
             queue_open: true,
+            side_panel_stack: Vec::new(),
             lang_menu_open: false,
             palette_menu_open: false,
             devices: None,
@@ -447,13 +463,29 @@ impl ShellVm {
         }
     }
 
-    /// The right panel shows the queue or the devices, never both.
+    /// Toggle the queue, remembering an open devices panel underneath it.
     pub fn toggle_queue(&mut self, cx: &mut Context<Self>) {
-        self.queue_open = !self.queue_open;
         if self.queue_open {
-            self.devices = None;
+            self.restore_side_panel();
+        } else {
+            if let Some(devices) = self.devices.take() {
+                self.side_panel_stack.push(SidePanel::Devices(devices));
+            }
+            self.queue_open = true;
         }
         cx.notify();
+    }
+
+    /// Restore the panel below the active one, or close the side panel area.
+    fn restore_side_panel(&mut self) {
+        self.queue_open = false;
+        self.devices = None;
+
+        match self.side_panel_stack.pop() {
+            Some(SidePanel::Queue) => self.queue_open = true,
+            Some(SidePanel::Devices(devices)) => self.devices = Some(devices),
+            None => {}
+        }
     }
 
     // --- radnje ---
@@ -493,11 +525,15 @@ impl ShellVm {
         self.devices.as_ref()
     }
 
-    /// Opens the devices panel (in place of the queue) or closes it.
+    /// Toggle devices, remembering an open queue panel underneath it.
     pub fn toggle_devices(&mut self, cx: &mut Context<Self>) {
-        if self.devices.take().is_some() {
+        if self.devices.is_some() {
+            self.restore_side_panel();
             cx.notify();
             return;
+        }
+        if self.queue_open {
+            self.side_panel_stack.push(SidePanel::Queue);
         }
         self.queue_open = false;
         self.app.load_devices();
@@ -538,7 +574,8 @@ impl ShellVm {
     }
 
     pub fn close_devices(&mut self, cx: &mut Context<Self>) {
-        if self.devices.take().is_some() {
+        if self.devices.is_some() {
+            self.restore_side_panel();
             cx.notify();
         }
     }
@@ -727,6 +764,12 @@ impl ShellVm {
     ) {
         self.menu = None;
         self.app.remove_from_playlist(playlist, vec![track]);
+        cx.notify();
+    }
+
+    pub fn remove_from_queue(&mut self, location: QueueLocation, cx: &mut Context<Self>) {
+        self.menu = None;
+        self.app.remove_from_queue(location);
         cx.notify();
     }
 

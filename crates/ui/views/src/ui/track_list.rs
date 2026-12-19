@@ -1,6 +1,6 @@
 //! Ekran liste pesama: zaglavlje sa omotom i dugmićima, zatim redovi.
 
-use super::message;
+use super::{loading_indicator, message};
 use crate::shell_vm::{MenuKind, ShellVm};
 use crate::vm::TrackListVm;
 use duckify_app::PlayContext;
@@ -81,6 +81,7 @@ fn track_row(
                 let kind = MenuKind::Track {
                     track: Box::new(track),
                     from_playlist: from_playlist.clone(),
+                    queue_location: None,
                     picking: false,
                 };
                 s3.update(cx, |s, cx| s.open_menu(kind, pos, cx));
@@ -284,7 +285,7 @@ pub fn render(
                     .py(m.space_8)
                     .into_any_element()
             } else if vm.loading {
-                message(&t, duckify_i18n::t("common.loading")).into_any_element()
+                loading_indicator(&t, "track-list-loading").into_any_element()
             } else if vm.rows.is_empty() {
                 message(&t, duckify_i18n::t("list.empty")).into_any_element()
             } else {
@@ -333,7 +334,7 @@ pub fn render(
                             .w_full()
                             .px(m.space_4)
                             .bg(t.colors.card)
-                            .when(last, |d| d.rounded_b(m.radius_xl))
+                            .when(last, |d| d.rounded_b(m.radius_xl).pb(m.space_4))
                             .child(track_row("track", row, data, &tracks, &vm.context, &shell)),
                     )
                     .into_any_element()

@@ -380,6 +380,11 @@ impl<O: AudioSink> Engine<O> {
                 self.queue.clear_up_next();
                 self.queue_changed();
             }
+            PlayerCommand::RemoveFromQueue(location) => {
+                if self.queue.remove(location) {
+                    self.queue_changed();
+                }
+            }
         }
     }
 
