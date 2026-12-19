@@ -57,7 +57,6 @@ fn db_label(db: f32) -> String {
 
 pub fn render(eq: &EqView, shell: &Entity<ShellVm>, t: &Theme) -> AnyElement {
     let (c, m) = (t.colors, t.metrics.clone());
-    let toggle = shell.clone();
     let max = eq.max_db.max(1.0);
 
     let presets = PRESETS.iter().enumerate().map(|(i, (key, curve))| {
@@ -131,28 +130,91 @@ pub fn render(eq: &EqView, shell: &Entity<ShellVm>, t: &Theme) -> AnyElement {
             )
     });
 
-    div()
+    let presets_section = div()
         .flex()
         .flex_col()
         .gap(m.space_3)
-        .p(m.space_6)
-        .rounded(m.radius_lg)
-        .bg(c.hover)
+        .child(
+            div()
+                .text_size(m.text_base)
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(c.text)
+                .child(duckify_i18n::t("eq.presets")),
+        )
+        .child(div().flex().flex_wrap().gap(m.space_2).children(presets));
+
+    let fine_tuning = div()
+        .flex()
+        .flex_col()
+        .gap(m.space_3)
+        .child(
+            div()
+                .text_size(m.text_base)
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(c.text)
+                .child(duckify_i18n::t("eq.fine_tune")),
+        )
+        .child(div().flex().flex_col().gap(m.space_1).children(bands));
+
+    let back = shell.clone();
+    let master_toggle = shell.clone();
+    div()
+        .flex()
+        .flex_col()
+        .gap(m.space_4)
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(m.space_3)
+                .child(
+                    div()
+                        .id("eq-back")
+                        .flex()
+                        .items_center()
+                        .gap(m.space_2)
+                        .px(m.space_3)
+                        .py(m.space_2)
+                        .rounded(px(999.))
+                        .cursor_pointer()
+                        .text_color(c.text_muted)
+                        .hover(|d| d.bg(c.hover).text_color(c.text))
+                        .child(
+                            duckify_components::Icon::new(duckify_components::IconName::Back)
+                                .size(m.icon_sm),
+                        )
+                        .child(duckify_i18n::t("settings.back"))
+                        .on_click(move |_, _, cx| {
+                            back.update(cx, |s, cx| s.set_settings_eq_open(false, cx))
+                        }),
+                )
+                .child(
+                    div()
+                        .text_size(m.text_display * 0.7)
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(c.text)
+                        .child(duckify_i18n::t("eq.title")),
+                ),
+        )
         .child(
             div()
                 .flex()
                 .items_center()
                 .justify_between()
+                .p(m.space_4)
+                .rounded(m.radius_lg)
+                .bg(c.card)
                 .child(
                     div()
                         .flex()
                         .flex_col()
+                        .gap(m.space_1)
                         .child(
                             div()
                                 .text_size(m.text_base)
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(c.text)
-                                .child(duckify_i18n::t("eq.title")),
+                                .child(duckify_i18n::t("eq.enabled")),
                         )
                         .child(
                             div()
@@ -163,19 +225,22 @@ pub fn render(eq: &EqView, shell: &Entity<ShellVm>, t: &Theme) -> AnyElement {
                 )
                 .child(
                     Switch::new("eq-switch", eq.enabled).on_toggle(move |on, _, cx| {
-                        toggle.update(cx, |s, cx| s.set_eq_enabled(on, cx))
+                        master_toggle.update(cx, |s, cx| s.set_eq_enabled(on, cx))
                     }),
                 ),
         )
-        .child(div().flex().flex_wrap().gap(m.space_2).children(presets))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(m.space_1)
-                .mt(m.space_2)
-                .when(!eq.enabled, |d| d.opacity(0.5))
-                .children(bands),
-        )
+        .when(eq.enabled, |d| {
+            d.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(m.space_4)
+                    .p(m.space_4)
+                    .rounded(m.radius_lg)
+                    .bg(c.card)
+                    .child(presets_section)
+                    .child(fine_tuning),
+            )
+        })
         .into_any_element()
 }

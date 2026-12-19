@@ -123,11 +123,19 @@ pub fn render(
     t: &Theme,
     lang_menu_open: bool,
     palette_menu_open: bool,
+    eq_screen_open: bool,
     cache_dir: Option<std::path::PathBuf>,
     eq: Option<super::equalizer::EqView>,
-) -> impl IntoElement {
+) -> gpui::AnyElement {
     let (c, m) = (t.colors, t.metrics.clone());
     let muted = |s: String| div().text_color(c.text_muted).child(s);
+
+    if eq_screen_open {
+        if let Some(eq) = eq.as_ref() {
+            return super::equalizer::render(eq, shell, t);
+        }
+        return div().into_any_element();
+    }
 
     let s1 = shell.clone();
     let account_action = if vm.logged_in {
@@ -277,11 +285,45 @@ pub fn render(
             &t_("settings.output_device"),
             muted(vm.device.clone()),
         ))
-        .when_some(eq, |d, eq| {
+        .when_some(eq, |d, _eq| {
+            let open_eq = shell.clone();
             d.child(
                 div()
-                    .mt(m.space_3)
-                    .child(super::equalizer::render(&eq, shell, t)),
+                    .id("settings-equalizer")
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(m.space_4)
+                    .w_full()
+                    .mt(m.space_2)
+                    .p(m.space_4)
+                    .rounded(m.radius_lg)
+                    .border_1()
+                    .border_color(c.separator)
+                    .bg(c.card)
+                    .cursor_pointer()
+                    .hover(|d| d.bg(c.card_hover))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(m.space_1)
+                            .child(
+                                div()
+                                    .text_color(c.text)
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child(t_("settings.equalizer")),
+                            )
+                            .child(muted(t_("eq.hint"))),
+                    )
+                    .child(
+                        Icon::new(IconName::ChevronRight)
+                            .size(m.icon_sm)
+                            .color(c.text_muted),
+                    )
+                    .on_click(move |_, _, cx| {
+                        open_eq.update(cx, |s, cx| s.set_settings_eq_open(true, cx))
+                    }),
             )
         })
         .child(section_label(t, t_("settings.storage")).mt(m.space_8))
@@ -342,6 +384,7 @@ pub fn render(
                 .into_iter()
                 .map(|(k, v)| row(t, &v, muted(k.to_string()))),
         )
+        .into_any_element()
 }
 
 fn cache_size(path: &std::path::Path) -> u64 {

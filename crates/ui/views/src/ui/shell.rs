@@ -436,6 +436,7 @@ impl Render for Shell {
             Route::Settings => {
                 let lang_open = self.vm.read(cx).lang_menu_open();
                 let palette_open = self.vm.read(cx).palette_menu_open();
+                let eq_screen_open = self.vm.read(cx).settings_eq_open();
                 let cache_dir = cx
                     .try_global::<crate::Hooks>()
                     .and_then(|h| h.cache_dir.clone());
@@ -454,10 +455,10 @@ impl Render for Shell {
                     &t,
                     lang_open,
                     palette_open,
+                    eq_screen_open,
                     cache_dir,
                     eq,
                 )
-                .into_any_element()
             }
             Route::Saved | Route::Playlist(_) | Route::Album(_) | Route::Lyrics => {
                 div().into_any_element()

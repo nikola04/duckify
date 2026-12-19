@@ -20,6 +20,8 @@ pub struct ShellVm {
     /// Language dropdown in Settings is open.
     lang_menu_open: bool,
     palette_menu_open: bool,
+    /// Equalizer sub-screen inside Settings.
+    settings_eq_open: bool,
     /// Device picker above the volume is open, with the list read when opened.
     devices: Option<DevicesMenu>,
     /// Library folders (kept on this computer).
@@ -154,6 +156,7 @@ impl ShellVm {
             queue_open: true,
             lang_menu_open: false,
             palette_menu_open: false,
+            settings_eq_open: false,
             devices: None,
             play_when_loaded: None,
             _bridge: bridge,
@@ -789,5 +792,16 @@ impl ShellVm {
             save(palette);
         }
         cx.notify();
+    }
+
+    pub fn settings_eq_open(&self) -> bool {
+        self.settings_eq_open
+    }
+
+    pub fn set_settings_eq_open(&mut self, open: bool, cx: &mut Context<Self>) {
+        if self.settings_eq_open != open {
+            self.settings_eq_open = open;
+            cx.notify();
+        }
     }
 }
