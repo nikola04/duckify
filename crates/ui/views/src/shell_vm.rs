@@ -35,6 +35,7 @@ pub struct ShellVm {
     lyrics_full: bool,
     /// Pending write of equalizer settings (replaced on every change).
     eq_save: Option<Task<()>>,
+    eq_transition_id: u64,
     /// Mouse is over the collapsed volume in the bottom bar (the slider shows).
     volume_hover: bool,
     /// The volume slider is being dragged (it stays open until the button is let go).
@@ -145,6 +146,7 @@ impl ShellVm {
             lyrics: std::collections::HashMap::new(),
             lyrics_full: false,
             eq_save: None,
+            eq_transition_id: 0,
             volume_hover: false,
             volume_drag: false,
             volume_anim: (0.0, Instant::now()),
@@ -258,9 +260,16 @@ impl ShellVm {
 
     pub fn set_eq_enabled(&mut self, on: bool, cx: &mut Context<Self>) {
         if let Some(eq) = Self::eq_hook(cx) {
+            if eq.enabled() != on {
+                self.eq_transition_id = self.eq_transition_id.wrapping_add(1);
+            }
             eq.set_enabled(on);
         }
         cx.notify();
+    }
+
+    pub fn eq_transition_id(&self) -> u64 {
+        self.eq_transition_id
     }
 
     /// Sets bands; written to disk once changes stop for a moment.

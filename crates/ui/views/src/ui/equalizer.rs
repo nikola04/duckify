@@ -3,12 +3,15 @@
 use crate::shell_vm::ShellVm;
 use duckify_components::{Switch, ThinSlider};
 use duckify_theme::Theme;
-use gpui::{div, prelude::*, px, AnyElement, Entity, FontWeight, SharedString};
+use gpui::{
+    div, prelude::*, px, Animation, AnimationExt, AnyElement, Entity, FontWeight, SharedString,
+};
 
 /// What Settings shows of the equalizer.
 #[derive(Clone, Debug, PartialEq)]
 pub struct EqView {
     pub enabled: bool,
+    pub transition_id: u64,
     pub bands: Vec<f32>,
     pub gains: Vec<f32>,
     pub max_db: f32,
@@ -157,6 +160,35 @@ pub fn render(eq: &EqView, shell: &Entity<ShellVm>, t: &Theme) -> AnyElement {
         .child(div().flex().flex_col().gap(m.space_1).children(bands));
 
     let master_toggle = shell.clone();
+    let controls = if eq.enabled {
+        div()
+            .flex()
+            .flex_col()
+            .child(presets_section.mt(m.space_4))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(m.space_3)
+                    .mt(m.space_4)
+                    .p(m.space_4)
+                    .rounded(m.radius_lg)
+                    .bg(c.card)
+                    .child(fine_tuning),
+            )
+    } else {
+        div()
+            .mt(m.space_2)
+            .text_size(m.text_small)
+            .text_color(c.text_muted)
+            .child(duckify_i18n::t("eq.disabled_hint"))
+    }
+    .with_animation(
+        SharedString::from(format!("eq-controls-{}", eq.transition_id)),
+        Animation::new(std::time::Duration::from_millis(220)).with_easing(gpui::ease_out_quint()),
+        |d, progress| d.opacity(progress).top(px(6. * (1. - progress))),
+    );
+
     div()
         .flex()
         .flex_col()
@@ -179,28 +211,7 @@ pub fn render(eq: &EqView, shell: &Entity<ShellVm>, t: &Theme) -> AnyElement {
                     }),
                 ),
         )
-        .when(eq.enabled, |d| {
-            d.child(presets_section.mt(m.space_4)).child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(m.space_3)
-                    .mt(m.space_4)
-                    .p(m.space_4)
-                    .rounded(m.radius_lg)
-                    .bg(c.card)
-                    .child(fine_tuning),
-            )
-        })
-        .when(!eq.enabled, |d| {
-            d.child(
-                div()
-                    .mt(m.space_2)
-                    .text_size(m.text_small)
-                    .text_color(c.text_muted)
-                    .child(duckify_i18n::t("eq.disabled_hint")),
-            )
-        })
+        .child(controls)
         .p(m.space_8)
         .max_w(px(720.))
         .into_any_element()

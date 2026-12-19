@@ -445,6 +445,7 @@ impl Render for Shell {
                     .and_then(|h| h.equalizer.clone())
                     .map(|e| super::equalizer::EqView {
                         enabled: e.enabled(),
+                        transition_id: vm.eq_transition_id(),
                         bands: e.bands(),
                         gains: e.gains(),
                         max_db: e.max_db(),
