@@ -380,7 +380,7 @@ pub fn render(
 
     let a = app.clone();
     let seek_vm = vm.clone();
-    let progress = ThinSlider::new("bar-progress", vm.progress).on_change(move |f, _, _| {
+    let progress = ThinSlider::new("bar-progress", vm.progress).on_commit(move |f, _, _| {
         if let Some(pos) = seek_vm.seek_target(f) {
             a.seek(pos);
         }

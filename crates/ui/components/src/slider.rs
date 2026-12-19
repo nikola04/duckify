@@ -1,6 +1,7 @@
 //! Tanak slajder (3 px linija) za napredak pesme i jačinu zvuka.
 //!
-//! Klik postavlja vrednost, prevlačenje je menja. Kružić se vidi samo pod mišem.
+//! Klik postavlja vrednost, prevlačenje je menja. Sa `on_commit` vrednost se
+//! samo prikazuje tokom povlačenja, pa se šalje tek na puštanje miša.
 //!
 //! Kružić se kreće unutar linije (centar od `r` do `širina − r`), pa nikad ne
 //! izlazi van nje; ista „staza“ se koristi i za preračun pozicije miša, tako da
@@ -31,6 +32,14 @@ pub struct ThinSlider {
     value: f32,
     width: Option<Pixels>,
     on_change: Option<ValueHandler>,
+    on_commit: Option<ValueHandler>,
+}
+
+#[derive(Default)]
+struct SliderState {
+    dragging: bool,
+    preview: Option<f32>,
+    pending_commit: Option<(f32, f32)>,
 }
 
 impl ThinSlider {
@@ -44,6 +53,7 @@ impl ThinSlider {
             },
             width: None,
             on_change: None,
+            on_commit: None,
         }
     }
 
@@ -57,13 +67,35 @@ impl ThinSlider {
         self.on_change = Some(Rc::new(f));
         self
     }
+
+    /// Invokes once when the user releases the mouse. The slider previews its
+    /// value while dragging without sending changes to the consumer.
+    pub fn on_commit(mut self, f: impl Fn(f32, &mut Window, &mut App) + 'static) -> Self {
+        self.on_commit = Some(Rc::new(f));
+        self
+    }
 }
 
 impl RenderOnce for ThinSlider {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = cx.theme();
         let (c, m) = (t.colors, t.metrics.clone());
-        let dragging = window.use_keyed_state(self.id.clone(), cx, |_, _| false);
+        let state = window.use_keyed_state(self.id.clone(), cx, |_, _| SliderState::default());
+        let deferred = self.on_commit.is_some();
+        let model_value = self.value;
+        let value = if deferred {
+            let state_now = state.read(cx);
+            state_now.preview.unwrap_or_else(|| {
+                state_now
+                    .pending_commit
+                    .filter(|(before, target)| {
+                        (self.value - before).abs() < 0.001 && (self.value - target).abs() >= 0.001
+                    })
+                    .map_or(self.value, |(_, target)| target)
+            })
+        } else {
+            self.value
+        };
         // (levo, širina) linije u koordinatama prozora, iz poslednjeg crtanja.
         let geom: Rc<Cell<(f32, f32)>> = Rc::new(Cell::new((0.0, 0.0)));
 
@@ -93,49 +125,84 @@ impl RenderOnce for ThinSlider {
         let fill = div()
             .absolute()
             .left(-r)
-            .right(relative(1.0 - self.value))
+            .right(relative(1.0 - value))
             .h(m.track_thickness)
             .rounded(m.track_thickness)
             .bg(c.slider_fill);
         let thumb = div()
             .absolute()
-            .left(relative(self.value))
+            .left(relative(value))
             .ml(-r)
             .size(m.thumb_size)
             .rounded(m.thumb_size)
             .bg(c.slider_thumb)
-            .opacity(if *dragging.read(cx) { 1. } else { 0. })
+            .opacity(if state.read(cx).dragging { 1. } else { 0. })
             .group_hover(GROUP, |s| s.opacity(1.));
 
         let g = geom.clone();
         let geom_down = geom.clone();
-        let drag_down = dragging.clone();
+        let drag_down = state.clone();
         let on_change = self.on_change.clone();
-        let drag = dragging.clone();
+        let on_commit = self.on_commit.clone();
+        let drag = state.clone();
         let tracker = canvas(
             move |bounds: Bounds<Pixels>, _, _| {
                 g.set((f32::from(bounds.origin.x), f32::from(bounds.size.width)));
             },
             move |_, _, window, _| {
-                let Some(on_change) = on_change else { return };
+                if on_change.is_none() && on_commit.is_none() {
+                    return;
+                }
                 let (g2, d2) = (geom.clone(), drag.clone());
+                let change = on_change.clone();
+                let has_commit = on_commit.is_some();
+                let commit = on_commit.clone();
                 window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, cx| {
-                    if phase != DispatchPhase::Bubble || !*d2.read(cx) {
+                    if phase != DispatchPhase::Bubble || !d2.read(cx).dragging {
                         return;
                     }
                     if e.pressed_button != Some(MouseButton::Left) {
-                        d2.update(cx, |d, _| *d = false);
+                        d2.update(cx, |state, cx| {
+                            state.dragging = false;
+                            state.preview = None;
+                            cx.notify();
+                        });
                         return;
                     }
                     let (left, width) = g2.get();
-                    on_change(fraction(f32::from(e.position.x), left, width), window, cx);
+                    let value = fraction(f32::from(e.position.x), left, width);
+                    d2.update(cx, |state, cx| {
+                        state.preview = Some(value);
+                        if has_commit {
+                            cx.notify();
+                        }
+                    });
+                    if !has_commit {
+                        if let Some(change) = &change {
+                            change(value, window, cx);
+                        }
+                    }
                 });
-                window.on_mouse_event(move |_: &MouseUpEvent, _, _, cx| {
-                    if *drag.read(cx) {
-                        drag.update(cx, |d, cx| {
-                            *d = false;
+                let geom_up = geom.clone();
+                window.on_mouse_event(move |e: &MouseUpEvent, _, window, cx| {
+                    if drag.read(cx).dragging {
+                        let value = if commit.is_some() {
+                            let (left, width) = geom_up.get();
+                            Some(fraction(f32::from(e.position.x), left, width))
+                        } else {
+                            drag.read(cx).preview
+                        };
+                        drag.update(cx, |state, cx| {
+                            state.dragging = false;
+                            state.preview = None;
+                            state.pending_commit = value
+                                .filter(|_| commit.is_some())
+                                .map(|value| (model_value, value));
                             cx.notify();
                         });
+                        if let (Some(commit), Some(value)) = (&commit, value) {
+                            commit(value, window, cx);
+                        }
                     }
                 });
             },
@@ -156,15 +223,24 @@ impl RenderOnce for ThinSlider {
             .child(fill)
             .child(thumb);
         el = el.child(track).child(travel);
-        if let Some(f) = self.on_change {
+        if self.on_change.is_some() || self.on_commit.is_some() {
+            let on_change = self.on_change;
+            let deferred = self.on_commit.is_some();
             el = el.on_mouse_down(MouseButton::Left, move |e, w, cx| {
                 cx.stop_propagation();
-                drag_down.update(cx, |d, cx| {
-                    *d = true;
+                let (left, width) = geom_down.get();
+                let value = fraction(f32::from(e.position.x), left, width);
+                drag_down.update(cx, |state, cx| {
+                    state.dragging = true;
+                    state.preview = Some(value);
+                    state.pending_commit = None;
                     cx.notify();
                 });
-                let (left, width) = geom_down.get();
-                f(fraction(f32::from(e.position.x), left, width), w, cx);
+                if !deferred {
+                    if let Some(on_change) = &on_change {
+                        on_change(value, w, cx);
+                    }
+                }
             });
         }
         el

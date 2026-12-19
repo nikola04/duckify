@@ -14,7 +14,5 @@ identity="${DUCKIFY_SIGN_IDENTITY:-Duckify Dev}"
 if security find-identity -p codesigning 2>/dev/null | grep -q "\"$identity\""; then
     codesign --force --sign "$identity" --identifier dev.duckify.app "$bin" 2>/dev/null \
         || echo "duckify: potpisivanje nije uspelo, Keychain će pitati za lozinku" >&2
-else
-    echo "duckify: nema sertifikata „$identity“ (vidi scripts/dev-sign-run.sh); Keychain će pitati posle svakog builda" >&2
 fi
 exec "$@"
