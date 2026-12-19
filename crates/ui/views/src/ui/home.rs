@@ -346,7 +346,7 @@ fn feature_card(p: &PlaylistEntry, shell: &Entity<ShellVm>, t: &Theme) -> AnyEle
                 .top_0()
                 .left_0()
                 .right_0()
-                .h(FEATURE * 0.45)
+                .h(FEATURE * 0.32)
                 .rounded_t(radius)
                 .bg(linear_gradient(
                     180.,
@@ -359,7 +359,7 @@ fn feature_card(p: &PlaylistEntry, shell: &Entity<ShellVm>, t: &Theme) -> AnyEle
                     ),
                     linear_color_stop(
                         Hsla {
-                            a: 0.08,
+                            a: 0.,
                             ..c.header_tint
                         },
                         1.,
@@ -372,13 +372,13 @@ fn feature_card(p: &PlaylistEntry, shell: &Entity<ShellVm>, t: &Theme) -> AnyEle
                 .bottom_0()
                 .left_0()
                 .right_0()
-                .h(FEATURE * 0.45)
+                .h(FEATURE * 0.32)
                 .rounded_b(radius)
                 .bg(linear_gradient(
                     180.,
                     linear_color_stop(
                         Hsla {
-                            a: 0.08,
+                            a: 0.,
                             ..c.header_tint
                         },
                         0.,

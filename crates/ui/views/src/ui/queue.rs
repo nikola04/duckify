@@ -70,6 +70,7 @@ pub fn render(
     let (c, m) = (t.colors, t.metrics.clone());
     let app = shell.read(cx).app().clone();
     let shell = shell.clone();
+    let queue_header_shell = shell.clone();
     let inner = m.queue_width - m.space_4 - m.space_6 * 2.;
     let mut now = card(t).flex_none().child(
         div()
@@ -81,11 +82,7 @@ pub fn render(
                     .text_size(m.text_title - gpui::px(2.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(c.text)
-                    .child(duckify_i18n::t(if show_now_playing {
-                        "queue.now_playing"
-                    } else {
-                        "queue.title"
-                    })),
+                    .child(duckify_i18n::t("queue.now_playing")),
             )
             .child(
                 IconButton::new("queue-close", IconName::Close)
@@ -143,6 +140,25 @@ pub fn render(
         .rounded(m.radius_xl)
         .bg(c.card)
         .overflow_y_scroll();
+    if !show_now_playing {
+        next =
+            next.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .text_size(m.text_title - gpui::px(2.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(c.text)
+                            .child(duckify_i18n::t("queue.title")),
+                    )
+                    .child(IconButton::new("queue-close", IconName::Close).on_click(
+                        move |_, cx| queue_header_shell.update(cx, |s, cx| s.toggle_queue(cx)),
+                    )),
+            );
+    }
     if !vm.up_next.is_empty() {
         next = next
             .child(
@@ -162,11 +178,13 @@ pub fn render(
             .children(vm.next_in_context.iter().map(|e| entry_row(e, &app, t)));
     }
     if !has_next && !show_now_playing {
-        next = next.items_center().justify_center().child(
-            div()
-                .text_size(m.text_base)
-                .text_color(c.text_muted)
-                .child(duckify_i18n::t("queue.no_up_next")),
+        next = next.child(
+            div().flex().flex_1().items_center().justify_center().child(
+                div()
+                    .text_size(m.text_base)
+                    .text_color(c.text_muted)
+                    .child(duckify_i18n::t("queue.no_up_next")),
+            ),
         );
     }
     div()
@@ -180,6 +198,6 @@ pub fn render(
         .pr(m.space_4)
         .pt(m.space_3)
         .pb(m.bar_clearance())
-        .child(now)
+        .when(show_now_playing, |d| d.child(now))
         .when(has_next || !show_now_playing, |d| d.child(next))
 }
