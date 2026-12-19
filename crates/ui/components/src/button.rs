@@ -171,9 +171,9 @@ impl RenderOnce for PillButton {
                 m.space_2 + m.space_1
             })
             .h(if self.compact {
-                m.pill_height - px(8.)
+                m.pill_height - px(2.)
             } else {
-                m.pill_height
+                m.pill_height + px(4.)
             })
             .rounded(radius)
             .bg(bg)
@@ -190,13 +190,13 @@ impl RenderOnce for PillButton {
         // plain text is centred with equal padding.
         el = if self.icon.is_some() {
             if self.compact {
-                el.pl(m.space_3).pr(m.space_3 + m.space_1)
+                el.pl(m.space_4).pr(m.space_4 + m.space_2)
             } else {
                 el.pl(m.space_4).pr(m.space_4 + m.space_2)
             }
         } else {
             el.px(if self.compact {
-                m.space_3
+                m.space_4 + m.space_1
             } else {
                 m.space_4 + m.space_1
             })

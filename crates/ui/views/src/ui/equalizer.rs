@@ -170,7 +170,7 @@ pub fn render(eq: &EqView, shell: &Entity<ShellVm>, t: &Theme) -> AnyElement {
                     .flex()
                     .flex_col()
                     .gap(m.space_3)
-                    .mt(m.space_4)
+                    .mt(m.space_8)
                     .p(m.space_4)
                     .rounded(m.radius_lg)
                     .bg(c.card)
