@@ -1,5 +1,5 @@
 #ifndef AppVersion
-  #define AppVersion "0.2.0-beta"
+  #define AppVersion "0.2.1"
 #endif
 #ifndef ReleaseTag
   #define ReleaseTag AppVersion
