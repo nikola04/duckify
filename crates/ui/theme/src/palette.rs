@@ -49,6 +49,21 @@ fn c(hex: u32) -> Hsla {
     rgba(hex).into()
 }
 
+fn tint(color: Hsla, accent: u32, amount: f32) -> Hsla {
+    let base = color.to_rgb();
+    let channel = |value: f32, shift: u32| {
+        let target = ((accent >> shift) & 0xff) as f32 / 255.0;
+        ((value * (1.0 - amount) + target * amount) * 255.0).round() as u32
+    };
+    let alpha = (base.a * 255.0).round() as u32;
+    c(
+        (channel(base.r, 16) << 24)
+            | (channel(base.g, 8) << 16)
+            | (channel(base.b, 0) << 8)
+            | alpha,
+    )
+}
+
 impl Palette {
     pub fn new(platform: Platform, appearance: Appearance) -> Self {
         let base = match appearance {
@@ -103,19 +118,15 @@ impl Palette {
                 0x24
             });
         self.header_tint = c((header_tint << 8) | 0xff);
-        let background = match (palette, appearance) {
-            (AccentPalette::Indigo, Appearance::Dark) => 0x181820,
-            (AccentPalette::Indigo, Appearance::Light) => 0xfcfcff,
-            (AccentPalette::Green, Appearance::Dark) => 0x181d1b,
-            (AccentPalette::Green, Appearance::Light) => 0xf9fcf9,
-            (AccentPalette::Red, Appearance::Dark) => 0x1d181a,
-            (AccentPalette::Red, Appearance::Light) => 0xfffbfb,
-            (AccentPalette::Teal, Appearance::Dark) => 0x171d1d,
-            (AccentPalette::Teal, Appearance::Light) => 0xf9fcfc,
-            (AccentPalette::Orange, Appearance::Dark) => 0x1e1a17,
-            (AccentPalette::Orange, Appearance::Light) => 0xfffbf9,
-        };
-        self.window_bg = c((background << 8) | 0xff);
+        if palette != AccentPalette::Indigo {
+            let surface_accent = accent;
+            self.window_bg = tint(self.window_bg, surface_accent, 0.025);
+            self.panel = tint(self.panel, surface_accent, 0.02);
+            self.sidebar = tint(self.sidebar, surface_accent, 0.025);
+            self.card = tint(self.card, surface_accent, 0.03);
+            self.card_hover = tint(self.card_hover, surface_accent, 0.035);
+            self.bar = tint(self.bar, surface_accent, 0.025);
+        }
         self.on_accent = c((on_accent << 8) | 0xff);
         self.focus_ring = c((accent << 8) | 0x99);
         self
@@ -274,6 +285,20 @@ mod tests {
                     "{palette:?} {appearance:?} on accent"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn non_indigo_palettes_tint_large_surfaces() {
+        for appearance in [Appearance::Dark, Appearance::Light] {
+            let base = Palette::new(Platform::MacOs, appearance);
+            let green = base.with_accent(AccentPalette::Green, appearance);
+            let red = base.with_accent(AccentPalette::Red, appearance);
+            assert_ne!(green.window_bg, base.window_bg);
+            assert_ne!(green.card, base.card);
+            assert_ne!(green.sidebar, base.sidebar);
+            assert_ne!(green.bar, base.bar);
+            assert_ne!(red.card, green.card);
         }
     }
 
