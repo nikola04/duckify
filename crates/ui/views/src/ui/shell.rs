@@ -281,6 +281,7 @@ impl Shell {
             .items_center()
             .h(m.titlebar_height)
             .pl(m.space_3)
+            .window_control_area(WindowControlArea::Drag)
             .child(
                 div()
                     .flex()
@@ -298,18 +299,17 @@ impl Shell {
                         div()
                             .text_size(m.text_small)
                             .text_color(c.text)
-                            .window_control_area(WindowControlArea::Drag)
                             .child("Duckify"),
                     ),
             )
-            .child(div().flex_1().window_control_area(WindowControlArea::Drag))
+            .child(div().flex_1())
             .child(
                 div()
                     .w(m.search_width)
                     .min_w(Pixels::ZERO)
                     .child(self.search.clone()),
             )
-            .child(div().flex_1().window_control_area(WindowControlArea::Drag))
+            .child(div().flex_1())
             .child(WindowCaption::new())
     }
 
