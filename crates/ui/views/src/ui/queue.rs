@@ -164,7 +164,7 @@ pub fn render(
         .flex()
         .flex_col()
         .flex_1()
-        .min_h(Pixels::ZERO)
+        .min_h(gpui::px(260.))
         .gap(m.space_2)
         .p(m.space_4)
         .rounded(m.radius_xl)
@@ -259,6 +259,7 @@ pub fn render(
         .pr(m.space_4)
         .pt(m.space_3)
         .pb(m.bar_clearance())
+        .overflow_y_scroll()
         .when(show_now_playing, |d| d.child(now))
         .when(has_next || !show_now_playing, |d| d.child(next))
 }
