@@ -1,9 +1,9 @@
-//! Omot: prava slika kad je na disku, a do tada plavo-ljubičasti gradijent
-//! izveden iz ID-ja (on ostaje i ispod slike dok se učitava).
+//! Omot: prava slika kad je na disku, a do tada neutralni sivi gradijent
+//! (on ostaje i ispod slike dok se učitava).
 
 use duckify_theme::{cover_gradient, ActiveTheme};
 use gpui::{
-    div, img, linear_color_stop, linear_gradient, prelude::*, App, Global, ObjectFit, Pixels,
+    div, hsla, img, linear_color_stop, linear_gradient, prelude::*, App, Global, ObjectFit, Pixels,
     SharedString, Window,
 };
 use std::path::PathBuf;
@@ -54,6 +54,8 @@ impl RenderOnce for Cover {
         let m = &cx.theme().metrics;
         let radius = self.radius.unwrap_or(m.radius_sm);
         let (from, to) = cover_gradient(&self.seed);
+        let from = hsla(0., 0., from.l, from.a);
+        let to = hsla(0., 0., to.l, to.a);
         let path = self
             .url
             .as_ref()

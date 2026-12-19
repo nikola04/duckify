@@ -21,9 +21,9 @@ fn entry_row(e: &QueueEntry, app: &AppHandle, t: &Theme) -> Stateful<Div> {
         .flex()
         .items_center()
         .gap(m.space_4 - m.space_1)
-        .px(m.space_3)
+        .px(m.space_2)
         .py(m.space_2)
-        .rounded(m.radius_md)
+        .rounded(m.radius_md + gpui::px(2.))
         .child(Cover::new(e.cover_seed.clone(), m.row_cover).url(e.cover_url.clone()))
         .child(
             div()

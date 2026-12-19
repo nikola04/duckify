@@ -333,7 +333,7 @@ pub fn render(
                             .w_full()
                             .px(m.space_4)
                             .bg(t.colors.card)
-                            .when(last, |d| d.rounded_b(m.radius_xl))
+                            .when(last, |d| d.rounded_b(m.radius_xl).pb(m.space_4))
                             .child(track_row("track", row, data, &tracks, &vm.context, &shell)),
                     )
                     .into_any_element()
