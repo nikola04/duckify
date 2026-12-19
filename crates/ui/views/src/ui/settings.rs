@@ -291,8 +291,8 @@ pub fn render(
                 .mt(m.space_8)
                 .px(m.space_3),
         )
-        .child(row(t, &t_("settings.dark_mode"), theme_switch))
         .child(row(t, &t_("settings.color_palette"), palette_select))
+        .child(row(t, &t_("settings.dark_mode"), theme_switch))
         .child(row(t, &t_("settings.language"), lang_select))
         .child(
             section_label(t, t_("settings.sound"))

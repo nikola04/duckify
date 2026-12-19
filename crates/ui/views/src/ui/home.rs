@@ -2,7 +2,7 @@
 //! of large playlist cards, and the library as a horizontal strip (Liked Songs,
 //! folders, playlists). Playlists drag onto folders; right click opens menus.
 
-use super::{load_failed, message};
+use super::{load_failed, loading_indicator};
 use crate::shell_vm::{MenuKind, ShellVm};
 use crate::vm::{LibraryEntry, PlaylistEntry, Route, SidebarVm};
 use duckify_components::{Cover, Icon, IconButton, IconName, PillButton, PillStyle, TextField};
@@ -672,7 +672,7 @@ pub fn render(
 
     let status = |d: Div| -> Div {
         if vm.loading {
-            d.child(message(t, duckify_i18n::t("common.loading")))
+            d.child(loading_indicator(t, "home-playlists-loading"))
         } else if vm.error.is_some() {
             // The error itself shows as a toast at the bottom.
             d.child(load_failed(t).px(m.space_6))
@@ -838,7 +838,7 @@ pub fn render_library(
             root_drop.update(cx, |s, cx| s.move_playlist(d.id.clone(), None, cx))
         });
     let body = if vm.loading {
-        div().child(message(t, duckify_i18n::t("common.loading")))
+        div().child(loading_indicator(t, "library-loading"))
     } else if vm.error.is_some() {
         div().child(load_failed(t).px(m.space_6).pb(m.space_4))
     } else {

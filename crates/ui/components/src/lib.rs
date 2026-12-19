@@ -13,6 +13,7 @@ mod format;
 mod icon;
 mod nav;
 mod slider;
+mod spinner;
 mod text_field;
 mod track_row;
 
@@ -23,6 +24,7 @@ pub use format::{format_duration, format_total};
 pub use icon::{Icon, IconAssets, IconName, SPOTIFY_ICON_PATH};
 pub use nav::{NavItem, NavLeading};
 pub use slider::ThinSlider;
+pub use spinner::Spinner;
 pub use text_field::{TextField, TextFieldEvent, TEXT_FIELD_CONTEXT};
 pub use track_row::{columns, TrackRow, TrackRowData};
 

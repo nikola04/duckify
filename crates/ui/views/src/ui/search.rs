@@ -1,6 +1,6 @@
 //! Ekran pretrage: pesme, albumi i plejliste, izvođači.
 
-use super::{message, section_label, track_list};
+use super::{loading_indicator, message, section_label, track_list};
 use crate::shell_vm::ShellVm;
 use crate::vm::{Route, SearchItem, SearchVm};
 use duckify_app::PlayContext;
@@ -13,7 +13,7 @@ pub fn render(vm: &SearchVm, shell: &Entity<ShellVm>, t: &Theme) -> impl IntoEle
     let (c, m) = (t.colors, t.metrics.clone());
     let mut col = div().flex().flex_col().gap(m.space_4).p(m.space_6);
     if vm.loading {
-        col = col.child(message(t, duckify_i18n::t("search.searching")));
+        col = col.child(loading_indicator(t, "search-loading"));
     }
     if vm.error.is_some() {
         col = col.child(super::load_failed(t));

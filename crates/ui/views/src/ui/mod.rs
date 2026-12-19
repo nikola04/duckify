@@ -14,6 +14,7 @@ pub mod shell;
 pub mod sidebar;
 pub mod track_list;
 
+use duckify_components::Spinner;
 use duckify_theme::Theme;
 use gpui::{div, prelude::*, Div, FontWeight, SharedString};
 
@@ -52,4 +53,14 @@ pub(crate) fn message(t: &Theme, text: impl Into<SharedString>) -> Div {
         .text_size(t.metrics.text_base)
         .text_color(t.colors.text_muted)
         .child(text.into())
+}
+
+/// Compact centered loading state for content sections.
+pub(crate) fn loading_indicator(t: &Theme, id: &'static str) -> Div {
+    div()
+        .flex()
+        .justify_center()
+        .items_center()
+        .py(t.metrics.space_4)
+        .child(Spinner::new(id).size(t.metrics.icon_sm))
 }
