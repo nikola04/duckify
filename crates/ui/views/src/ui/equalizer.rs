@@ -156,7 +156,6 @@ pub fn render(eq: &EqView, shell: &Entity<ShellVm>, t: &Theme) -> AnyElement {
         )
         .child(div().flex().flex_col().gap(m.space_1).children(bands));
 
-    let back = shell.clone();
     let master_toggle = shell.clone();
     div()
         .flex()
@@ -166,62 +165,13 @@ pub fn render(eq: &EqView, shell: &Entity<ShellVm>, t: &Theme) -> AnyElement {
             div()
                 .flex()
                 .items_center()
-                .gap(m.space_3)
+                .justify_between()
                 .child(
                     div()
-                        .id("eq-back")
-                        .flex()
-                        .items_center()
-                        .gap(m.space_2)
-                        .px(m.space_3)
-                        .py(m.space_2)
-                        .rounded(px(999.))
-                        .cursor_pointer()
-                        .text_color(c.text_muted)
-                        .hover(|d| d.bg(c.hover).text_color(c.text))
-                        .child(
-                            duckify_components::Icon::new(duckify_components::IconName::Back)
-                                .size(m.icon_sm),
-                        )
-                        .child(duckify_i18n::t("settings.back"))
-                        .on_click(move |_, _, cx| {
-                            back.update(cx, |s, cx| s.set_settings_eq_open(false, cx))
-                        }),
-                )
-                .child(
-                    div()
-                        .text_size(m.text_display * 0.7)
-                        .font_weight(FontWeight::BOLD)
+                        .text_size(m.text_title)
+                        .font_weight(FontWeight::SEMIBOLD)
                         .text_color(c.text)
                         .child(duckify_i18n::t("eq.title")),
-                ),
-        )
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .p(m.space_4)
-                .rounded(m.radius_lg)
-                .bg(c.card)
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(m.space_1)
-                        .child(
-                            div()
-                                .text_size(m.text_base)
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(c.text)
-                                .child(duckify_i18n::t("eq.enabled")),
-                        )
-                        .child(
-                            div()
-                                .text_size(m.text_xs)
-                                .text_color(c.text_muted)
-                                .child(duckify_i18n::t("eq.hint")),
-                        ),
                 )
                 .child(
                     Switch::new("eq-switch", eq.enabled).on_toggle(move |on, _, cx| {
@@ -230,17 +180,28 @@ pub fn render(eq: &EqView, shell: &Entity<ShellVm>, t: &Theme) -> AnyElement {
                 ),
         )
         .when(eq.enabled, |d| {
-            d.child(
+            d.child(presets_section.mt(m.space_4)).child(
                 div()
                     .flex()
                     .flex_col()
-                    .gap(m.space_4)
+                    .gap(m.space_3)
+                    .mt(m.space_4)
                     .p(m.space_4)
                     .rounded(m.radius_lg)
                     .bg(c.card)
-                    .child(presets_section)
                     .child(fine_tuning),
             )
         })
+        .when(!eq.enabled, |d| {
+            d.child(
+                div()
+                    .mt(m.space_2)
+                    .text_size(m.text_small)
+                    .text_color(c.text_muted)
+                    .child(duckify_i18n::t("eq.disabled_hint")),
+            )
+        })
+        .p(m.space_8)
+        .max_w(px(720.))
         .into_any_element()
 }

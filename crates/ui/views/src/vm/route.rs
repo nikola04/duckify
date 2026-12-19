@@ -11,6 +11,8 @@ pub enum Route {
     Album(AlbumId),
     Search,
     Settings,
+    /// Equalizer settings, nested under the Settings screen.
+    SettingsEqualizer,
     /// Everything in the library (Liked Songs, folders, playlists).
     Library,
     /// Lyrics of the playing song, filling the main view.
@@ -93,5 +95,16 @@ mod tests {
         assert!(h.back() && h.back());
         assert_eq!(h.current(), &Route::Home);
         assert!(!h.back());
+    }
+
+    #[test]
+    fn equalizer_subscreen_participates_in_global_history() {
+        let mut h = History::default();
+        assert!(h.push(Route::Settings));
+        assert!(h.push(Route::SettingsEqualizer));
+        assert!(h.back());
+        assert_eq!(h.current(), &Route::Settings);
+        assert!(h.forward());
+        assert_eq!(h.current(), &Route::SettingsEqualizer);
     }
 }

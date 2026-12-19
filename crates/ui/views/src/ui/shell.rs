@@ -433,10 +433,10 @@ impl Render for Shell {
             Route::Search => {
                 search::render(&SearchVm::from_state(state, liked), &self.vm, &t).into_any_element()
             }
-            Route::Settings => {
+            Route::Settings | Route::SettingsEqualizer => {
                 let lang_open = self.vm.read(cx).lang_menu_open();
                 let palette_open = self.vm.read(cx).palette_menu_open();
-                let eq_screen_open = self.vm.read(cx).settings_eq_open();
+                let eq_screen_open = route == Route::SettingsEqualizer;
                 let cache_dir = cx
                     .try_global::<crate::Hooks>()
                     .and_then(|h| h.cache_dir.clone());

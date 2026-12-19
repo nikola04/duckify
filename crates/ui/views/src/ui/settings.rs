@@ -2,6 +2,7 @@
 
 use super::section_label;
 use crate::shell_vm::ShellVm;
+use crate::vm::Route;
 use crate::vm::SettingsVm;
 use duckify_components::{Icon, IconName, PillButton, PillStyle, Switch};
 use duckify_i18n::{t as t_, Lang};
@@ -295,34 +296,21 @@ pub fn render(
                     .justify_between()
                     .gap(m.space_4)
                     .w_full()
-                    .mt(m.space_2)
-                    .p(m.space_4)
-                    .rounded(m.radius_lg)
-                    .border_1()
-                    .border_color(c.separator)
-                    .bg(c.card)
+                    .py(m.space_1)
+                    .rounded(m.radius_md)
+                    .text_size(m.text_base)
+                    .focusable()
+                    .focus(|style| style.bg(c.hover))
                     .cursor_pointer()
-                    .hover(|d| d.bg(c.card_hover))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(m.space_1)
-                            .child(
-                                div()
-                                    .text_color(c.text)
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .child(t_("settings.equalizer")),
-                            )
-                            .child(muted(t_("eq.hint"))),
-                    )
+                    .hover(|d| d.bg(c.hover))
+                    .child(div().text_color(c.text).child(t_("settings.equalizer")))
                     .child(
                         Icon::new(IconName::ChevronRight)
                             .size(m.icon_sm)
                             .color(c.text_muted),
                     )
                     .on_click(move |_, _, cx| {
-                        open_eq.update(cx, |s, cx| s.set_settings_eq_open(true, cx))
+                        open_eq.update(cx, |s, cx| s.navigate(Route::SettingsEqualizer, cx))
                     }),
             )
         })
