@@ -38,6 +38,15 @@ impl From<&duckify_domain::Track> for QueueItem {
     }
 }
 
+/// Stable location of an upcoming item in the queue snapshot.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum QueueLocation {
+    /// Position in the manually queued items, including play-next items.
+    Manual { index: usize, track_id: TrackId },
+    /// Position in the upcoming items from the current album or playlist.
+    Context { index: usize, track_id: TrackId },
+}
+
 /// Odakle dolaze pesme koje se puštaju.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum PlayContext {
@@ -75,6 +84,8 @@ pub enum PlayerCommand {
     PlayNext(Vec<QueueItem>),
     /// Briše ručni red.
     ClearQueue,
+    /// Uklanja jednu stavku iz ručnog reda ili trenutnog konteksta.
+    RemoveFromQueue(QueueLocation),
     /// Skok na pesmu iz reda (ručnog ili konteksta); preskočene idu u istoriju.
     SkipTo(TrackId),
 }

@@ -81,6 +81,7 @@ fn track_row(
                 let kind = MenuKind::Track {
                     track: Box::new(track),
                     from_playlist: from_playlist.clone(),
+                    queue_location: None,
                     picking: false,
                 };
                 s3.update(cx, |s, cx| s.open_menu(kind, pos, cx));

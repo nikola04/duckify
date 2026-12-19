@@ -3,6 +3,7 @@
 
 use crate::shell_vm::{Menu, MenuKind, ShellVm};
 use crate::vm::Route;
+use duckify_app::QueueLocation;
 use duckify_components::{Icon, IconName};
 use duckify_theme::Theme;
 use gpui::{
@@ -64,6 +65,17 @@ enum Entry {
 
 fn t(key: &str) -> String {
     duckify_i18n::t(key)
+}
+
+fn remove_queue_item(shell: &Entity<ShellVm>, location: QueueLocation) -> Entry {
+    let shell = shell.clone();
+    Entry::Item(
+        Item::new(t("menu.remove_from_queue"), move |_, cx| {
+            shell.update(cx, |s, cx| s.remove_from_queue(location.clone(), cx))
+        })
+        .icon(IconName::Trash)
+        .danger(),
+    )
 }
 
 /// The menu's entries for what was right-clicked.
@@ -205,9 +217,11 @@ fn entries(kind: &MenuKind, shell: &Entity<ShellVm>, cx: &App) -> Vec<Entry> {
                 ),
             ]
         }
+        MenuKind::QueueTrack { location } => vec![remove_queue_item(&s, location.clone())],
         MenuKind::Track {
             track,
             from_playlist,
+            queue_location,
             picking,
         } => {
             let me = match &vm.state().session {
@@ -285,7 +299,9 @@ fn entries(kind: &MenuKind, shell: &Entity<ShellVm>, cx: &App) -> Vec<Entry> {
                     .icon(IconName::Next),
                 ));
             }
-            {
+            if let Some(location) = queue_location {
+                out.push(remove_queue_item(&s, location.clone()));
+            } else {
                 let (s, tr) = (s.clone(), tr.clone());
                 out.push(Entry::Item(
                     Item::new(t("menu.add_to_queue"), move |_, cx| {

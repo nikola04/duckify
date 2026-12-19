@@ -2,7 +2,7 @@
 //! omiljene, šema). Jedan most task sluša `watch::Receiver<AppState>` i javlja promene.
 
 use crate::vm::{History, LibraryLayout, Route};
-use duckify_app::{AppHandle, AppState, PlayContext};
+use duckify_app::{AppHandle, AppState, PlayContext, QueueLocation};
 use duckify_domain::{PlaylistId, Track, TrackId};
 use duckify_theme::{AccentPalette, Appearance, Theme};
 use gpui::{Context, Pixels, Point, Task};
@@ -79,8 +79,14 @@ pub enum MenuKind {
         track: Box<Track>,
         /// The playlist the row belongs to (offers "Remove from this playlist").
         from_playlist: Option<PlaylistId>,
+        /// The queue position, if this track came from the queue panel.
+        queue_location: Option<QueueLocation>,
         /// Showing the playlist picker of "Add to playlist".
         picking: bool,
+    },
+    /// A queue item whose metadata is not loaded; it can still be removed.
+    QueueTrack {
+        location: QueueLocation,
     },
 }
 
@@ -727,6 +733,12 @@ impl ShellVm {
     ) {
         self.menu = None;
         self.app.remove_from_playlist(playlist, vec![track]);
+        cx.notify();
+    }
+
+    pub fn remove_from_queue(&mut self, location: QueueLocation, cx: &mut Context<Self>) {
+        self.menu = None;
+        self.app.remove_from_queue(location);
         cx.notify();
     }
 

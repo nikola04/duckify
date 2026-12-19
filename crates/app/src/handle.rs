@@ -6,7 +6,7 @@ use crate::bus::EventBus;
 use crate::services::{LibraryRequest, SessionRequest};
 use crate::store::{Action, AppState};
 use duckify_domain::{AlbumId, PlaylistId, Track, TrackId};
-use duckify_player::{PlayContext, PlayerCommand, QueueItem, RepeatMode};
+use duckify_player::{PlayContext, PlayerCommand, QueueItem, QueueLocation, RepeatMode};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::{mpsc, watch};
@@ -158,6 +158,10 @@ impl AppHandle {
 
     pub fn clear_queue(&self) {
         self.cmd(PlayerCommand::ClearQueue);
+    }
+
+    pub fn remove_from_queue(&self, location: QueueLocation) {
+        self.cmd(PlayerCommand::RemoveFromQueue(location));
     }
 
     // --- pretraga i biblioteka ---

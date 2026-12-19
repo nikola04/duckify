@@ -1,23 +1,52 @@
 //! Desni panel: sada svira + sledeće.
 
 use super::section_label;
-use crate::shell_vm::ShellVm;
+use crate::shell_vm::{MenuKind, ShellVm};
 use crate::vm::{QueueEntry, QueueVm};
-use duckify_app::AppHandle;
+use duckify_app::{AppHandle, QueueLocation};
 use duckify_components::{Cover, IconButton, IconName};
 use duckify_theme::Theme;
-use gpui::{div, prelude::*, App, Div, Entity, FontWeight, Pixels, Stateful};
+use gpui::{div, prelude::*, App, Div, Entity, FontWeight, MouseButton, Pixels, Stateful};
 
 /// Red u panelu; klik pušta tu pesmu (skok kroz red).
-fn entry_row(e: &QueueEntry, app: &AppHandle, t: &Theme) -> Stateful<Div> {
+fn entry_row(
+    e: &QueueEntry,
+    location: QueueLocation,
+    app: &AppHandle,
+    shell: &Entity<ShellVm>,
+    t: &Theme,
+) -> Stateful<Div> {
     let (c, m) = (t.colors, t.metrics.clone());
     let (app, id) = (app.clone(), e.id.clone());
+    let (menu_shell, menu_track_id) = (shell.clone(), e.id.clone());
+    let row_id = gpui::ElementId::Name(format!("queue-{}-{location:?}", e.id).into());
     let hover = c.hover;
     div()
-        .id(gpui::ElementId::Name(format!("queue-{}", e.id).into()))
+        .id(row_id)
         .cursor_pointer()
         .hover(move |s| s.bg(hover))
         .on_click(move |_, _, _| app.skip_to(id.clone()))
+        .on_mouse_down(MouseButton::Right, move |event, _, cx| {
+            let position = event.position;
+            let track = menu_shell
+                .read(cx)
+                .state()
+                .tracks
+                .get(&menu_track_id)
+                .cloned();
+            let kind = match track {
+                Some(track) => MenuKind::Track {
+                    track: Box::new(track),
+                    from_playlist: None,
+                    queue_location: Some(location.clone()),
+                    picking: false,
+                },
+                None => MenuKind::QueueTrack {
+                    location: location.clone(),
+                },
+            };
+            menu_shell.update(cx, |s, cx| s.open_menu(kind, position, cx));
+        })
         .flex()
         .items_center()
         .gap(m.space_4 - m.space_1)
@@ -70,6 +99,7 @@ pub fn render(
     let (c, m) = (t.colors, t.metrics.clone());
     let app = shell.read(cx).app().clone();
     let shell = shell.clone();
+    let now_close_shell = shell.clone();
     let queue_header_shell = shell.clone();
     let inner = m.queue_width - m.space_4 - m.space_6 * 2.;
     let mut now = card(t).flex_none().child(
@@ -86,7 +116,7 @@ pub fn render(
             )
             .child(
                 IconButton::new("queue-close", IconName::Close)
-                    .on_click(move |_, cx| shell.update(cx, |s, cx| s.toggle_queue(cx))),
+                    .on_click(move |_, cx| now_close_shell.update(cx, |s, cx| s.toggle_queue(cx))),
             ),
     );
     if show_now_playing {
@@ -166,7 +196,18 @@ pub fn render(
                     .px(m.space_3)
                     .pt(m.space_2),
             )
-            .children(vm.up_next.iter().map(|e| entry_row(e, &app, t)));
+            .children(vm.up_next.iter().enumerate().map(|(index, e)| {
+                entry_row(
+                    e,
+                    QueueLocation::Manual {
+                        index,
+                        track_id: e.id.clone(),
+                    },
+                    &app,
+                    &shell,
+                    t,
+                )
+            }));
     }
     if !vm.next_in_context.is_empty() {
         next = next
@@ -175,7 +216,18 @@ pub fn render(
                     .px(m.space_3)
                     .pt(m.space_2),
             )
-            .children(vm.next_in_context.iter().map(|e| entry_row(e, &app, t)));
+            .children(vm.next_in_context.iter().enumerate().map(|(index, e)| {
+                entry_row(
+                    e,
+                    QueueLocation::Context {
+                        index,
+                        track_id: e.id.clone(),
+                    },
+                    &app,
+                    &shell,
+                    t,
+                )
+            }));
     }
     if !has_next && !show_now_playing {
         next = next.child(
