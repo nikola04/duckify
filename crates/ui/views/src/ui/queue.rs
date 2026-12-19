@@ -168,12 +168,12 @@ pub fn render(
         .gap(m.space_2)
         .p(m.space_4)
         .rounded(m.radius_xl)
-        .bg(c.card)
-        .overflow_y_scroll();
+        .bg(c.card);
     if !show_now_playing {
         next =
             next.child(
                 div()
+                    .flex_none()
                     .flex()
                     .items_center()
                     .justify_between()
@@ -189,8 +189,16 @@ pub fn render(
                     )),
             );
     }
+    let mut list = div()
+        .id("queue-list")
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h(Pixels::ZERO)
+        .gap(m.space_2)
+        .overflow_y_scroll();
     if !vm.up_next.is_empty() {
-        next = next
+        list = list
             .child(
                 section_label(t, duckify_i18n::t("queue.up_next_manual"))
                     .px(m.space_3)
@@ -210,7 +218,7 @@ pub fn render(
             }));
     }
     if !vm.next_in_context.is_empty() {
-        next = next
+        list = list
             .child(
                 section_label(t, duckify_i18n::t("queue.up_next"))
                     .px(m.space_3)
@@ -230,7 +238,7 @@ pub fn render(
             }));
     }
     if !has_next && !show_now_playing {
-        next = next.child(
+        list = list.child(
             div().flex().flex_1().items_center().justify_center().child(
                 div()
                     .text_size(m.text_base)
@@ -239,6 +247,7 @@ pub fn render(
             ),
         );
     }
+    next = next.child(list);
     div()
         .id("queue-panel")
         .flex()
