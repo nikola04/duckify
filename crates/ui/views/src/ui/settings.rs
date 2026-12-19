@@ -8,7 +8,7 @@ use duckify_i18n::{t as t_, Lang};
 use duckify_theme::{AccentPalette, Appearance, Theme};
 use gpui::{
     anchored, deferred, div, point, prelude::*, px, Animation, AnimationExt, App, BoxShadow, Div,
-    Entity, FontWeight, SharedString, Window,
+    Entity, FontWeight, MouseButton, SharedString, Window,
 };
 use std::rc::Rc;
 
@@ -40,6 +40,7 @@ fn settings_dropdown(
     let on_toggle = Rc::new(on_toggle);
     let on_select = Rc::new(on_select);
     let toggle = on_toggle.clone();
+    let outside = on_toggle.clone();
     let trigger = div()
         .id(format!("{id}-trigger"))
         .flex()
@@ -48,7 +49,8 @@ fn settings_dropdown(
         .min_w(px(160.))
         .h(m.pill_height)
         .justify_between()
-        .px(m.space_3)
+        .pl(m.space_4)
+        .pr(m.space_3)
         .py(m.space_1 + px(2.))
         .rounded(px(999.))
         .border_1()
@@ -58,8 +60,9 @@ fn settings_dropdown(
         .text_color(c.text)
         .child(selected)
         .child(Icon::new(IconName::ChevronDown).size(m.icon_sm))
-        .on_click(move |_, window, cx| toggle(!open, window, cx));
-    let outside = on_toggle.clone();
+        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+            toggle(!open, window, cx)
+        });
     let menu = div()
         .id(format!("{id}-menu"))
         .mt(m.space_1)
@@ -69,6 +72,7 @@ fn settings_dropdown(
         .border_1()
         .border_color(c.separator)
         .bg(c.panel)
+        .on_mouse_down_out(move |_, window, cx| outside(false, window, cx))
         .shadow(vec![BoxShadow {
             color: c.bar_shadow,
             offset: point(px(0.), px(4.)),
@@ -77,7 +81,6 @@ fn settings_dropdown(
             inset: false,
         }])
         .occlude()
-        .on_mouse_down_out(move |_, window, cx| outside(false, window, cx))
         .children(options.into_iter().enumerate().map(|(index, label)| {
             let select = on_select.clone();
             div()
