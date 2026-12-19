@@ -281,7 +281,6 @@ impl Shell {
             .items_center()
             .h(m.titlebar_height)
             .pl(m.space_3)
-            .window_control_area(WindowControlArea::Drag)
             .child(
                 div()
                     .flex()
@@ -302,14 +301,24 @@ impl Shell {
                             .child("Duckify"),
                     ),
             )
-            .child(div().flex_1())
+            .child(
+                div()
+                    .flex_1()
+                    .h_full()
+                    .window_control_area(WindowControlArea::Drag),
+            )
             .child(
                 div()
                     .w(m.search_width)
                     .min_w(Pixels::ZERO)
                     .child(self.search.clone()),
             )
-            .child(div().flex_1())
+            .child(
+                div()
+                    .flex_1()
+                    .h_full()
+                    .window_control_area(WindowControlArea::Drag),
+            )
             .child(WindowCaption::new())
     }
 
@@ -778,9 +787,6 @@ impl Render for Shell {
                                 .h_full()
                                 .bg(c.panel)
                                 .rounded_tl(m.radius_lg)
-                                .border_t_1()
-                                .border_l_1()
-                                .border_color(c.separator)
                                 .overflow_hidden()
                                 .child(content_column),
                         ),
