@@ -196,7 +196,8 @@ pub fn render(
         .flex_1()
         .min_h(Pixels::ZERO)
         .gap(m.space_2)
-        .overflow_y_scroll();
+        .overflow_y_scroll()
+        .on_scroll(|_, _, cx| cx.stop_propagation());
     if !vm.up_next.is_empty() {
         list = list
             .child(
