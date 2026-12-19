@@ -32,6 +32,7 @@ actions!(
         OpenSaved,
         GoBack,
         GoForward,
+        Quit,
     ]
 );
 
@@ -71,6 +72,12 @@ pub fn key_bindings() -> Vec<KeyBinding> {
 
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys(key_bindings());
+    cx.on_action(|_: &Quit, cx| cx.quit());
+
+    #[cfg(target_os = "macos")]
+    cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
+    #[cfg(target_os = "windows")]
+    cx.bind_keys([KeyBinding::new("alt-f4", Quit, None)]);
 }
 
 /// Šta određuje izgled otvorene liste. Pozicija pesme se menja 4 puta u sekundi,
