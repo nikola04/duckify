@@ -196,7 +196,7 @@ fn hero(h: &Hero, shell: &Entity<ShellVm>, t: &Theme, available_width: Pixels) -
     // Preserve enough room for the title and action buttons as the content
     // column narrows. The image shrinks smoothly until it reaches a compact size.
     let preferred_art_size = HERO - m.space_8;
-    let width_based_art_size = available_width - m.space_6 - m.space_6 - px(800.);
+    let width_based_art_size = available_width - m.space_6 - m.space_6 - px(420.);
     let art_size = if width_based_art_size < preferred_art_size {
         if width_based_art_size < px(140.) {
             px(140.)
