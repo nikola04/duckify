@@ -142,7 +142,7 @@ pub fn render(
         }
     };
 
-    let (toggle_full, close) = (shell.clone(), shell.clone());
+    let toggle_full = shell.clone();
     let top = div()
         .flex()
         .items_center()
@@ -187,14 +187,7 @@ pub fn render(
                 .on_click(move |_, cx| {
                     toggle_full.update(cx, |s, cx| s.set_lyrics_full(!full, cx));
                 }),
-        )
-        .when(full, |d| {
-            d.child(
-                IconButton::new("lyrics-close", IconName::Close).on_click(move |_, cx| {
-                    close.update(cx, |s, cx| s.set_lyrics_full(false, cx));
-                }),
-            )
-        });
+        );
 
     let body = div()
         .id("lyrics-scroll")

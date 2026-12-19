@@ -179,6 +179,7 @@ pub fn render(
         AccentPalette::Red,
         AccentPalette::Teal,
         AccentPalette::Orange,
+        AccentPalette::Doomsday,
     ];
     let palette_label = |palette| {
         t_(match palette {
@@ -187,6 +188,7 @@ pub fn render(
             AccentPalette::Red => "settings.palette_red",
             AccentPalette::Teal => "settings.palette_teal",
             AccentPalette::Orange => "settings.palette_orange",
+            AccentPalette::Doomsday => "settings.palette_doomsday",
         })
     };
     let selected_palette = palettes

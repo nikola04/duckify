@@ -65,6 +65,7 @@ pub enum AccentPalette {
     Red,
     Teal,
     Orange,
+    Doomsday,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

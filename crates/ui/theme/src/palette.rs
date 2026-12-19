@@ -108,6 +108,12 @@ impl Palette {
             (AccentPalette::Orange, Appearance::Light) => {
                 (0xc2410c, 0xc2410c, 0xc2410c, 0xffeee5, 0xffffff)
             }
+            (AccentPalette::Doomsday, Appearance::Dark) => {
+                (0x36d399, 0x6ee7b7, 0x36d399, 0x18382d, 0x071d13)
+            }
+            (AccentPalette::Doomsday, Appearance::Light) => {
+                (0x047857, 0x047857, 0x047857, 0xe5f5ed, 0xffffff)
+            }
         };
         self.accent = c((accent << 8) | 0xff);
         self.accent_text = c((accent_text << 8) | 0xff);
