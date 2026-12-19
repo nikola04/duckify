@@ -29,6 +29,7 @@ macro_rules! icons {
 
 icons! {
     Home => "home", r#"<path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z" fill="none" stroke="black" stroke-width="1.8" stroke-linejoin="round"/>"#;
+    HomeFilled => "home-filled", r#"<path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z" fill="black"/>"#;
     Heart => "heart", r#"<path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z" fill="none" stroke="black" stroke-width="1.8"/>"#;
     HeartFilled => "heart-filled", r#"<path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z" fill="black" stroke="black" stroke-width="1.8"/>"#;
     Search => "search", r#"<circle cx="11" cy="11" r="7" fill="none" stroke="black" stroke-width="2"/><path d="M20 20l-4-4" stroke="black" stroke-width="2" stroke-linecap="round"/>"#;

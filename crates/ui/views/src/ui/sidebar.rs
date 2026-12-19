@@ -13,6 +13,7 @@ const ICON: Pixels = px(20.);
 
 fn icon(s: NavSection, selected: bool) -> IconName {
     match s {
+        NavSection::Home if selected => IconName::HomeFilled,
         NavSection::Home => IconName::Home,
         NavSection::Saved if selected => IconName::HeartFilled,
         NavSection::Saved => IconName::Heart,
