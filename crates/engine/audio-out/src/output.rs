@@ -299,6 +299,21 @@ impl AudioSink for AudioOutput {
         self.shared.render.lock().discard();
     }
 
+    fn set_volume(&mut self, volume: f32) {
+        self.shared
+            .flags
+            .volume
+            .store(sanitize_volume(volume).to_bits(), Ordering::Relaxed);
+    }
+
+    fn set_volume_immediately(&mut self, volume: f32) {
+        self.shared
+            .flags
+            .volume
+            .store(sanitize_volume(volume).to_bits(), Ordering::Relaxed);
+        self.shared.flags.snap_volume.store(true, Ordering::Release);
+    }
+
     fn set_paused(&mut self, paused: bool) {
         self.shared.flags.paused.store(paused, Ordering::Relaxed);
     }
@@ -312,6 +327,14 @@ impl AudioSink for AudioOutput {
         }
         out.extend(self.events.try_iter());
         out
+    }
+}
+
+fn sanitize_volume(volume: f32) -> f32 {
+    if volume.is_finite() {
+        volume.clamp(0.0, 1.0)
+    } else {
+        0.0
     }
 }
 

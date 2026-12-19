@@ -67,6 +67,10 @@ impl AudioSink for NullSink {
         self.buffered = 0;
     }
 
+    fn set_volume(&mut self, _volume: f32) {}
+
+    fn set_volume_immediately(&mut self, _volume: f32) {}
+
     fn set_paused(&mut self, paused: bool) {
         self.tick();
         self.paused = paused;

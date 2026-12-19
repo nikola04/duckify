@@ -184,11 +184,14 @@ struct Engine<O: AudioSink> {
 
 impl<O: AudioSink> Engine<O> {
     fn new(
-        sink: O,
-        config: PlayerConfig,
+        mut sink: O,
+        mut config: PlayerConfig,
         events: Sender<PlayerEvent>,
         loader: Sender<LoadReq>,
     ) -> Self {
+        let initial_volume = config.mixer.initial_volume;
+        config.mixer.initial_volume = 1.0;
+        sink.set_volume_immediately(initial_volume);
         let format = config.mixer.format;
         let chunk = config.chunk_frames.max(64) * usize::from(format.channels.get());
         Self {
@@ -355,7 +358,11 @@ impl<O: AudioSink> Engine<O> {
             }
             PlayerCommand::SetVolume(v) => {
                 let v = v.clamp(0.0, 1.0);
-                self.mixer.set_volume(v);
+                if self.state.is_rendering() {
+                    self.sink.set_volume(v);
+                } else {
+                    self.sink.set_volume_immediately(v);
+                }
                 self.emit(PlayerEvent::VolumeChanged(v));
             }
             PlayerCommand::SetShuffle(on) => {

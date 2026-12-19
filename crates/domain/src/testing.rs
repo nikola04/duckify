@@ -113,7 +113,7 @@ impl PcmStream for SineStream {
 }
 
 /// Sink koji sve upisuje u `Vec<f32>`; `capacity` simulira veličinu bafera.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct FakeSink {
     pub format: AudioFormat,
     pub written: Vec<f32>,
@@ -123,6 +123,21 @@ pub struct FakeSink {
     pub pending: usize,
     pub paused: bool,
     pub events: Vec<SinkEvent>,
+    pub volume: f32,
+}
+
+impl Default for FakeSink {
+    fn default() -> Self {
+        Self {
+            format: AudioFormat::default(),
+            written: Vec::new(),
+            capacity: None,
+            pending: 0,
+            paused: false,
+            events: Vec::new(),
+            volume: 1.0,
+        }
+    }
 }
 
 impl FakeSink {
@@ -146,7 +161,8 @@ impl AudioSink for FakeSink {
 
     fn write(&mut self, samples: &[f32]) -> usize {
         let n = samples.len().min(self.free_space());
-        self.written.extend_from_slice(&samples[..n]);
+        self.written
+            .extend(samples[..n].iter().map(|sample| sample * self.volume));
         self.pending += n;
         n
     }
@@ -162,6 +178,14 @@ impl AudioSink for FakeSink {
 
     fn clear(&mut self) {
         self.pending = 0;
+    }
+
+    fn set_volume(&mut self, volume: f32) {
+        self.volume = volume.clamp(0.0, 1.0);
+    }
+
+    fn set_volume_immediately(&mut self, volume: f32) {
+        self.set_volume(volume);
     }
 
     fn set_paused(&mut self, paused: bool) {
