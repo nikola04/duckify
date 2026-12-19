@@ -389,6 +389,7 @@ impl Render for Shell {
         let rename_field = self.rename_field.clone();
         let rename = rename_field.as_ref().map(|(id, f)| (*id, f));
         let now = NowPlayingVm::from_state(state, liked);
+        let show_now_playing_in_queue = route != Route::Home;
         let queue_vm = queue_open.then(|| QueueVm::from_state(state));
         let notices = state.notices.clone();
 
@@ -640,6 +641,7 @@ impl Render for Shell {
                         .unwrap_or_else(|| QueueVm::from_state(state)),
                     &self.vm,
                     &t,
+                    show_now_playing_in_queue,
                     cx,
                 )
                 .into_any_element(),

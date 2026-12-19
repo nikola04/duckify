@@ -60,7 +60,13 @@ fn card(t: &Theme) -> Div {
         .bg(c.card)
 }
 
-pub fn render(vm: &QueueVm, shell: &Entity<ShellVm>, t: &Theme, cx: &App) -> impl IntoElement {
+pub fn render(
+    vm: &QueueVm,
+    shell: &Entity<ShellVm>,
+    t: &Theme,
+    show_now_playing: bool,
+    cx: &App,
+) -> impl IntoElement {
     let (c, m) = (t.colors, t.metrics.clone());
     let app = shell.read(cx).app().clone();
     let shell = shell.clone();
@@ -75,48 +81,54 @@ pub fn render(vm: &QueueVm, shell: &Entity<ShellVm>, t: &Theme, cx: &App) -> imp
                     .text_size(m.text_title - gpui::px(2.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(c.text)
-                    .child(duckify_i18n::t("queue.now_playing")),
+                    .child(duckify_i18n::t(if show_now_playing {
+                        "queue.now_playing"
+                    } else {
+                        "queue.title"
+                    })),
             )
             .child(
                 IconButton::new("queue-close", IconName::Close)
                     .on_click(move |_, cx| shell.update(cx, |s, cx| s.toggle_queue(cx))),
             ),
     );
-    match &vm.current {
-        Some(cur) => {
-            now = now
-                .child(
-                    Cover::new(cur.cover_seed.clone(), inner)
-                        .url(cur.cover_url_large.clone())
-                        .radius(m.radius_lg + gpui::px(2.)),
-                )
-                .child(
+    if show_now_playing {
+        match &vm.current {
+            Some(cur) => {
+                now = now
+                    .child(
+                        Cover::new(cur.cover_seed.clone(), inner)
+                            .url(cur.cover_url_large.clone())
+                            .radius(m.radius_lg + gpui::px(2.)),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(m.space_1)
+                            .child(
+                                div()
+                                    .text_size(m.text_title - gpui::px(2.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(c.text)
+                                    .child(cur.title.clone()),
+                            )
+                            .child(
+                                div()
+                                    .text_size(m.text_base)
+                                    .text_color(c.text_muted)
+                                    .child(cur.artist.clone()),
+                            ),
+                    );
+            }
+            None => {
+                now = now.child(
                     div()
-                        .flex()
-                        .flex_col()
-                        .gap(m.space_1)
-                        .child(
-                            div()
-                                .text_size(m.text_title - gpui::px(2.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(c.text)
-                                .child(cur.title.clone()),
-                        )
-                        .child(
-                            div()
-                                .text_size(m.text_base)
-                                .text_color(c.text_muted)
-                                .child(cur.artist.clone()),
-                        ),
+                        .text_size(m.text_base)
+                        .text_color(c.text_muted)
+                        .child(duckify_i18n::t("queue.empty")),
                 );
-        }
-        None => {
-            now = now.child(
-                div()
-                    .text_size(m.text_base)
-                    .text_color(c.text_muted)
-                    .child(duckify_i18n::t("queue.empty")),
-            );
+            }
         }
     }
     let has_next = !vm.up_next.is_empty() || !vm.next_in_context.is_empty();
@@ -149,6 +161,14 @@ pub fn render(vm: &QueueVm, shell: &Entity<ShellVm>, t: &Theme, cx: &App) -> imp
             )
             .children(vm.next_in_context.iter().map(|e| entry_row(e, &app, t)));
     }
+    if !has_next && !show_now_playing {
+        next = next.items_center().justify_center().child(
+            div()
+                .text_size(m.text_base)
+                .text_color(c.text_muted)
+                .child(duckify_i18n::t("queue.no_up_next")),
+        );
+    }
     div()
         .id("queue-panel")
         .flex()
@@ -161,5 +181,5 @@ pub fn render(vm: &QueueVm, shell: &Entity<ShellVm>, t: &Theme, cx: &App) -> imp
         .pt(m.space_3)
         .pb(m.bar_clearance())
         .child(now)
-        .when(has_next, |d| d.child(next))
+        .when(has_next || !show_now_playing, |d| d.child(next))
 }

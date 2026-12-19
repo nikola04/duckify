@@ -101,8 +101,10 @@ remove = "Ukloni"
 cancel = "Otkaži"
 
 [queue]
+title = "Red čekanja"
 now_playing = "Sada svira"
 empty = "Pusti pesmu da bi se pojavila ovde."
+no_up_next = "Nema pesama u redu."
 up_next_manual = "Sledeće u redu"
 up_next = "Sledeće"
 
