@@ -11,7 +11,7 @@
 
 use cpal::{FromSample, Sample};
 use rtrb::{Consumer, Producer, RingBuffer};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 
 /// Najveći sample rate uređaja za koji se rezerviše prostor (bafer se ne
@@ -19,11 +19,26 @@ use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 pub(crate) const MAX_DEVICE_RATE: u32 = 192_000;
 
 /// Atomični signali koje callback deli sa ostatkom sistema.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct Flags {
     pub paused: AtomicBool,
     /// Broj prelaza "ima podataka" → "prazno" (underrun).
     pub underruns: AtomicU64,
+    /// Output gain is applied here so already-buffered samples use the latest value.
+    pub volume: AtomicU32,
+    /// The next callback should apply the gain without a ramp.
+    pub snap_volume: AtomicBool,
+}
+
+impl Default for Flags {
+    fn default() -> Self {
+        Self {
+            paused: AtomicBool::new(false),
+            underruns: AtomicU64::new(0),
+            volume: AtomicU32::new(1.0_f32.to_bits()),
+            snap_volume: AtomicBool::new(false),
+        }
+    }
 }
 
 /// Potrošačka strana bafera; živi u callback-u.
@@ -33,12 +48,20 @@ pub(crate) struct Renderer {
     /// Da li je prethodni callback ostao bez podataka.
     starved: bool,
     flags: Arc<Flags>,
+    volume: f32,
+    volume_step: f32,
 }
 
 impl Renderer {
     /// Puni `out` (interleaved, `out_channels` kanala). Bez alokacija.
     fn render<T: Sample + FromSample<f32>>(&mut self, out: &mut [T], out_channels: usize) {
+        let snap = self.flags.snap_volume.swap(false, Ordering::Acquire);
+        let target = f32::from_bits(self.flags.volume.load(Ordering::Relaxed));
+        if snap {
+            self.volume = target;
+        }
         if self.flags.paused.load(Ordering::Relaxed) || out_channels == 0 {
+            self.volume = target;
             out.fill(T::EQUILIBRIUM);
             return;
         }
@@ -53,10 +76,23 @@ impl Renderer {
                 let at = |k: usize| if k < a.len() { a[k] } else { b[k - a.len()] };
                 for (f, frame) in out.chunks_exact_mut(out_channels).take(n).enumerate() {
                     let base = f * in_ch;
-                    map_frame(frame, in_ch, |c| at(base + c));
+                    if self.volume != target {
+                        let diff = target - self.volume;
+                        if diff.abs() <= self.volume_step {
+                            self.volume = target;
+                        } else {
+                            self.volume += self.volume_step.copysign(diff);
+                        }
+                    }
+                    let gain = self.volume;
+                    map_frame(frame, in_ch, |c| at(base + c) * gain);
                 }
                 chunk.commit_all();
             }
+        } else {
+            // With no queued samples, the next track should begin at the current
+            // setting rather than ramping from a volume that is no longer audible.
+            self.volume = target;
         }
         out[n * out_channels..].fill(T::EQUILIBRIUM);
 
@@ -155,6 +191,9 @@ pub(crate) fn new_ring(
         in_channels,
         starved: true,
         flags,
+        volume: 1.0,
+        // About 50 ms at the common 48 kHz output rate.
+        volume_step: 1.0 / 2_400.0,
     };
     (producer, RenderHandle(Arc::new(Mutex::new(renderer))))
 }

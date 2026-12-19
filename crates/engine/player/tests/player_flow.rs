@@ -49,6 +49,12 @@ impl AudioSink for SharedSink {
     fn clear(&mut self) {
         self.0.lock().unwrap().clear()
     }
+    fn set_volume(&mut self, volume: f32) {
+        self.0.lock().unwrap().set_volume(volume)
+    }
+    fn set_volume_immediately(&mut self, volume: f32) {
+        self.0.lock().unwrap().set_volume_immediately(volume)
+    }
     fn set_paused(&mut self, paused: bool) {
         self.0.lock().unwrap().set_paused(paused)
     }

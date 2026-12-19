@@ -23,6 +23,14 @@ pub trait AudioSink: Send {
     /// Odbacuje sve nepušteno (seek, stop, promena pesme bez fade-a).
     fn clear(&mut self);
 
+    /// Sets output volume with a smooth transition, including samples already in
+    /// the output buffer.
+    fn set_volume(&mut self, volume: f32);
+
+    /// Sets output volume immediately, for changes made while playback is idle
+    /// or paused.
+    fn set_volume_immediately(&mut self, volume: f32);
+
     /// Pauzira/nastavlja uređaj (callback pušta tišinu, bafer ostaje).
     fn set_paused(&mut self, paused: bool);
 
@@ -97,6 +105,14 @@ impl<T: AudioSink + ?Sized> AudioSink for Box<T> {
 
     fn clear(&mut self) {
         (**self).clear()
+    }
+
+    fn set_volume(&mut self, volume: f32) {
+        (**self).set_volume(volume)
+    }
+
+    fn set_volume_immediately(&mut self, volume: f32) {
+        (**self).set_volume_immediately(volume)
     }
 
     fn set_paused(&mut self, paused: bool) {
