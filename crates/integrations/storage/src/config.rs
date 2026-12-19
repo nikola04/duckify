@@ -55,6 +55,18 @@ pub enum Theme {
     Light,
 }
 
+/// UI accent family, separate from the light/dark appearance setting.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AccentPalette {
+    #[default]
+    Indigo,
+    Green,
+    Red,
+    Teal,
+    Orange,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AudioConfig {
@@ -118,6 +130,7 @@ pub struct SpotifyConfig {
 #[serde(default)]
 pub struct UiConfig {
     pub theme: Theme,
+    pub palette: AccentPalette,
     /// UI language code (`en`, `sr`); missing means English.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub language: Option<String>,
@@ -355,6 +368,7 @@ mod tests {
             },
             ui: UiConfig {
                 theme: Theme::Dark,
+                palette: AccentPalette::Teal,
                 language: Some("sr".into()),
             },
             backend: Backend::Librespot,
@@ -364,6 +378,12 @@ mod tests {
         assert!(text.starts_with("version = 1"), "{text}");
         assert!(text.contains("curve = \"linear\""), "{text}");
         assert_eq!(s.load().unwrap(), c);
+    }
+
+    #[test]
+    fn missing_palette_uses_indigo_for_legacy_config() {
+        let parsed: Config = toml::from_str("[ui]\ntheme = \"dark\"\n").unwrap();
+        assert_eq!(parsed.ui.palette, AccentPalette::Indigo);
     }
 
     #[test]

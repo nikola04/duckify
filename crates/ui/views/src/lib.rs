@@ -22,7 +22,7 @@ pub use ui::shell::{bind_keys, Shell};
 use duckify_app::AppHandle;
 pub use duckify_components::Covers;
 use duckify_components::IconAssets;
-use duckify_theme::{Appearance, Metrics, Platform, PlatformChrome, Theme};
+use duckify_theme::{AccentPalette, Appearance, Metrics, Platform, PlatformChrome, Theme};
 use gpui::{
     point, px, size, App, AppContext, Bounds, TaskExt, TitlebarOptions, WindowBackgroundAppearance,
     WindowBounds, WindowOptions,
@@ -32,6 +32,10 @@ use tokio::sync::mpsc;
 /// Ono što UI dobija od sastavljača aplikacije (`bin/duckify`).
 #[derive(Default)]
 pub struct Hooks {
+    /// Accent palette restored from config at startup.
+    pub accent_palette: AccentPalette,
+    /// Saves an accent palette choice to config.
+    pub save_accent_palette: Option<std::sync::Arc<dyn Fn(AccentPalette) + Send + Sync>>,
     /// Izvor omota i kanal koji javlja da je nova slika stigla (prozor se tada
     /// ponovo iscrta). Bez njega se crtaju samo gradijenti.
     pub covers: Option<(Covers, mpsc::UnboundedReceiver<()>)>,
@@ -108,7 +112,8 @@ pub fn run(app: AppHandle, mut hooks: Hooks) {
         });
     }
     application.run(move |cx: &mut App| {
-        Theme::for_current_platform(Appearance::Dark).install(cx);
+        Theme::with_palette(Platform::current(), Appearance::Dark, hooks.accent_palette)
+            .install(cx);
         cx.set_global(hooks);
         if let Some((covers, mut ready)) = covers {
             cx.set_global(covers);

@@ -17,6 +17,17 @@ mod palette;
 pub use metrics::{Metrics, PlatformChrome};
 pub use palette::{cover_gradient, Palette};
 
+/// Accent color family; light/dark appearance remains an independent setting.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum AccentPalette {
+    #[default]
+    Indigo,
+    Green,
+    Red,
+    Teal,
+    Orange,
+}
+
 use gpui::{App, Global};
 
 /// Platforma za koju se bira varijanta izgleda.
@@ -70,16 +81,26 @@ impl Appearance {
 pub struct Theme {
     pub platform: Platform,
     pub appearance: Appearance,
+    pub accent_palette: AccentPalette,
     pub colors: Palette,
     pub metrics: Metrics,
 }
 
 impl Theme {
     pub fn new(platform: Platform, appearance: Appearance) -> Self {
+        Self::with_palette(platform, appearance, AccentPalette::Indigo)
+    }
+
+    pub fn with_palette(
+        platform: Platform,
+        appearance: Appearance,
+        accent_palette: AccentPalette,
+    ) -> Self {
         Self {
             platform,
             appearance,
-            colors: Palette::new(platform, appearance),
+            accent_palette,
+            colors: Palette::new(platform, appearance).with_accent(accent_palette, appearance),
             metrics: Metrics::for_platform(platform),
         }
     }
@@ -100,8 +121,19 @@ impl Theme {
 
     /// Menja šemu (svetla/tamna) u globalnoj temi.
     pub fn set_appearance(cx: &mut App, appearance: Appearance) {
-        let platform = cx.global::<Theme>().platform;
-        cx.set_global(Theme::new(platform, appearance));
+        let (platform, palette) = {
+            let old = cx.global::<Theme>();
+            (old.platform, old.accent_palette)
+        };
+        cx.set_global(Theme::with_palette(platform, appearance, palette));
+    }
+
+    pub fn set_accent_palette(cx: &mut App, palette: AccentPalette) {
+        let (platform, appearance) = {
+            let old = cx.global::<Theme>();
+            (old.platform, old.appearance)
+        };
+        cx.set_global(Theme::with_palette(platform, appearance, palette));
     }
 }
 

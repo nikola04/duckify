@@ -4,7 +4,7 @@
 use crate::vm::{History, LibraryLayout, Route};
 use duckify_app::{AppHandle, AppState, PlayContext};
 use duckify_domain::{PlaylistId, Track, TrackId};
-use duckify_theme::{Appearance, Theme};
+use duckify_theme::{AccentPalette, Appearance, Theme};
 use gpui::{Context, Pixels, Point, Task};
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
@@ -763,6 +763,17 @@ impl ShellVm {
 
     pub fn set_appearance(&mut self, appearance: Appearance, cx: &mut Context<Self>) {
         Theme::set_appearance(cx, appearance);
+        cx.notify();
+    }
+
+    pub fn set_accent_palette(&mut self, palette: AccentPalette, cx: &mut Context<Self>) {
+        Theme::set_accent_palette(cx, palette);
+        if let Some(save) = cx
+            .try_global::<crate::Hooks>()
+            .and_then(|h| h.save_accent_palette.clone())
+        {
+            save(palette);
+        }
         cx.notify();
     }
 }

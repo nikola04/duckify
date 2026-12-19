@@ -11,7 +11,8 @@ use duckify_librespot::LibrespotConfig;
 use duckify_mixer::{EqControl, EqualPower, FadePolicy, Linear};
 use duckify_player::PlayerConfig;
 use duckify_storage::{
-    AppPaths, Config, ConfigStore, CrossfadeCurve, KeyringSecretStore, RedbStore,
+    AccentPalette as ConfigAccentPalette, AppPaths, Config, ConfigStore, CrossfadeCurve,
+    KeyringSecretStore, RedbStore,
 };
 use duckify_webapi::{Cached, RateLimited, Retrying, WebApiCatalog};
 use std::sync::Arc;
@@ -284,6 +285,7 @@ pub fn ui_hooks(
     rt: tokio::runtime::Handle,
     outputs: Outputs,
     eq: EqControl,
+    accent_palette: duckify_theme::AccentPalette,
 ) -> duckify_views::Hooks {
     let equalizer: Option<Arc<dyn duckify_views::EqualizerHook>> =
         (!args.no_audio).then(|| Arc::new(EqHook(eq)) as _);
@@ -294,6 +296,14 @@ pub fn ui_hooks(
             tracing::warn!(error = %e, "language not saved");
         }
     });
+    let save_accent_palette: Arc<dyn Fn(duckify_theme::AccentPalette) + Send + Sync> =
+        Arc::new(|palette| {
+            let palette = accent_palette_to_config(palette);
+            if let Err(e) = ConfigStore::system().and_then(|s| s.update(|c| c.ui.palette = palette))
+            {
+                tracing::warn!(error = %e, "accent palette not saved");
+            }
+        });
     let lyrics = (!args.demo).then(|| lyrics_lookup(rt.clone()));
     let store = covers_store(args, rt);
     let clear_cache: Option<Arc<dyn Fn() -> Result<(), String> + Send + Sync>> =
@@ -302,6 +312,8 @@ pub fn ui_hooks(
             Arc::new(move || s.clear().map_err(|e| e.to_string())) as _
         });
     duckify_views::Hooks {
+        accent_palette,
+        save_accent_palette: Some(save_accent_palette),
         covers: store.map(|(s, ready)| {
             let lookup = move |url: &str| s.local(url);
             (duckify_views::Covers(Arc::new(lookup)), ready)
@@ -321,6 +333,30 @@ pub fn ui_hooks(
         outputs,
         #[cfg(target_os = "windows")]
         window_handle_ready: None,
+    }
+}
+
+pub fn accent_palette_from_config(palette: ConfigAccentPalette) -> duckify_theme::AccentPalette {
+    use duckify_theme::AccentPalette as T;
+    use ConfigAccentPalette as C;
+    match palette {
+        C::Indigo => T::Indigo,
+        C::Green => T::Green,
+        C::Red => T::Red,
+        C::Teal => T::Teal,
+        C::Orange => T::Orange,
+    }
+}
+
+fn accent_palette_to_config(palette: duckify_theme::AccentPalette) -> ConfigAccentPalette {
+    use duckify_theme::AccentPalette as T;
+    use ConfigAccentPalette as C;
+    match palette {
+        T::Indigo => C::Indigo,
+        T::Green => C::Green,
+        T::Red => C::Red,
+        T::Teal => C::Teal,
+        T::Orange => C::Orange,
     }
 }
 

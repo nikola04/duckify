@@ -1422,6 +1422,7 @@ dependencies = [
  "duckify-mixer",
  "duckify-player",
  "duckify-storage",
+ "duckify-theme",
  "duckify-views",
  "duckify-webapi",
  "rustls 0.23.49",

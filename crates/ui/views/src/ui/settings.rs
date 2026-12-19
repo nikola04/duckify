@@ -5,7 +5,7 @@ use crate::shell_vm::ShellVm;
 use crate::vm::SettingsVm;
 use duckify_components::{Icon, IconName, PillButton, PillStyle, Switch};
 use duckify_i18n::{t as t_, Lang};
-use duckify_theme::{Appearance, Theme};
+use duckify_theme::{AccentPalette, Appearance, Theme};
 use gpui::{
     anchored, deferred, div, point, prelude::*, px, BoxShadow, Div, Entity, FontWeight,
     SharedString,
@@ -65,6 +65,45 @@ pub fn render(
             },
         )
     };
+
+    let palette_select = div().flex().flex_wrap().gap(m.space_1).children(
+        [
+            AccentPalette::Indigo,
+            AccentPalette::Green,
+            AccentPalette::Red,
+            AccentPalette::Teal,
+            AccentPalette::Orange,
+        ]
+        .into_iter()
+        .map(|palette| {
+            let shell = shell.clone();
+            let label = t_(match palette {
+                AccentPalette::Indigo => "settings.palette_indigo",
+                AccentPalette::Green => "settings.palette_green",
+                AccentPalette::Red => "settings.palette_red",
+                AccentPalette::Teal => "settings.palette_teal",
+                AccentPalette::Orange => "settings.palette_orange",
+            });
+            div()
+                .id(format!("palette-{palette:?}"))
+                .px(m.space_2)
+                .py(m.space_1)
+                .rounded(m.radius_sm)
+                .border_1()
+                .border_color(if palette == vm.accent_palette {
+                    c.accent
+                } else {
+                    c.separator
+                })
+                .text_color(c.text)
+                .cursor_pointer()
+                .hover(|d| d.bg(c.hover))
+                .child(label)
+                .on_click(move |_, _, cx| {
+                    shell.update(cx, |s, cx| s.set_accent_palette(palette, cx))
+                })
+        }),
+    );
 
     let lang_select = {
         let open = lang_menu_open;
@@ -168,6 +207,7 @@ pub fn render(
         ))
         .child(section_label(t, t_("settings.appearance")).mt(m.space_8))
         .child(row(t, &t_("settings.dark_mode"), theme_switch))
+        .child(row(t, &t_("settings.color_palette"), palette_select))
         .child(row(t, &t_("settings.language"), lang_select))
         .child(section_label(t, t_("settings.sound")).mt(m.space_8))
         .child(row(

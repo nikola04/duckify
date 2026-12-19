@@ -126,7 +126,6 @@ fn hero(vm: &TrackListVm, tracks: &Rc<Vec<Track>>, shell: &Entity<ShellVm>, t: &
         _ => None,
     };
     let s_menu = shell.clone();
-    let (from, to) = duckify_theme::cover_gradient(&vm.cover_seed);
     let cover_radius = m.radius_xl - px(6.);
     let cover: gpui::AnyElement = if vm.context == PlayContext::SavedTracks {
         div()
@@ -161,7 +160,7 @@ fn hero(vm: &TrackListVm, tracks: &Rc<Vec<Track>>, shell: &Entity<ShellVm>, t: &
         .p(m.space_6)
         .rounded(m.radius_xl)
         .bg(c.card)
-        // Soft colour wash from the cover's seed, like the home hero.
+        // Soft palette wash behind the playlist cover and title.
         .child(
             div()
                 .absolute()
@@ -169,8 +168,20 @@ fn hero(vm: &TrackListVm, tracks: &Rc<Vec<Track>>, shell: &Entity<ShellVm>, t: &
                 .rounded(m.radius_xl)
                 .bg(gpui::linear_gradient(
                     110.,
-                    gpui::linear_color_stop(gpui::Hsla { a: 0.30, ..from }, 0.),
-                    gpui::linear_color_stop(gpui::Hsla { a: 0.08, ..to }, 1.),
+                    gpui::linear_color_stop(
+                        gpui::Hsla {
+                            a: 0.82,
+                            ..c.header_tint
+                        },
+                        0.,
+                    ),
+                    gpui::linear_color_stop(
+                        gpui::Hsla {
+                            a: 0.12,
+                            ..c.header_tint
+                        },
+                        1.,
+                    ),
                 )),
         )
         .child(div().relative().child(cover))

@@ -448,7 +448,7 @@ impl Render for Shell {
                         max_db: e.max_db(),
                     });
                 settings::render(
-                    &SettingsVm::from_state(state, t.appearance),
+                    &SettingsVm::from_state(state, t.appearance, t.accent_palette),
                     &self.vm,
                     &t,
                     lang_open,

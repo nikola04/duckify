@@ -7,7 +7,7 @@ use crate::shell_vm::{MenuKind, ShellVm};
 use crate::vm::{LibraryEntry, PlaylistEntry, Route, SidebarVm};
 use duckify_components::{Cover, Icon, IconButton, IconName, PillButton, PillStyle, TextField};
 use duckify_domain::{AlbumId, PlaylistId};
-use duckify_theme::{cover_gradient, ActiveTheme, Theme};
+use duckify_theme::{ActiveTheme, Theme};
 use gpui::{
     div, linear_color_stop, linear_gradient, prelude::*, px, AnyElement, Context, Div, Entity,
     FontWeight, Hsla, MouseButton, Pixels, SharedString, Stateful, Window,
@@ -62,15 +62,6 @@ impl Render for DragPreview {
             .text_size(m.text_small)
             .text_color(c.text)
             .child(self.0.clone())
-    }
-}
-
-fn black(a: f32) -> Hsla {
-    Hsla {
-        h: 0.,
-        s: 0.,
-        l: 0.,
-        a,
     }
 }
 
@@ -147,7 +138,6 @@ fn hero(h: &Hero, shell: &Entity<ShellVm>, t: &Theme, available_width: Pixels) -
                 false,
             ),
         };
-    let (from, to) = cover_gradient(&seed);
     let buttons = match h {
         Hero::NowPlaying { playing, album, .. } => {
             let (s1, s2, s3) = (shell.clone(), shell.clone(), shell.clone());
@@ -256,7 +246,8 @@ fn hero(h: &Hero, shell: &Entity<ShellVm>, t: &Theme, available_width: Pixels) -
         .rounded(m.radius_xl)
         .overflow_hidden()
         .bg(c.card)
-        // Soft colour wash taken from the artwork's seed.
+        // A soft wash from the selected palette keeps the welcome/now playing
+        // banner coordinated with the rest of the interface.
         .child(
             div()
                 .absolute()
@@ -264,8 +255,20 @@ fn hero(h: &Hero, shell: &Entity<ShellVm>, t: &Theme, available_width: Pixels) -
                 .rounded(m.radius_xl)
                 .bg(linear_gradient(
                     110.,
-                    linear_color_stop(Hsla { a: 0.30, ..from }, 0.),
-                    linear_color_stop(Hsla { a: 0.10, ..to }, 1.),
+                    linear_color_stop(
+                        Hsla {
+                            a: 0.82,
+                            ..c.header_tint
+                        },
+                        0.,
+                    ),
+                    linear_color_stop(
+                        Hsla {
+                            a: 0.12,
+                            ..c.header_tint
+                        },
+                        1.,
+                    ),
                 )),
         )
         .child(
@@ -347,8 +350,20 @@ fn feature_card(p: &PlaylistEntry, shell: &Entity<ShellVm>, t: &Theme) -> AnyEle
                 .rounded_t(radius)
                 .bg(linear_gradient(
                     180.,
-                    linear_color_stop(black(0.55), 0.),
-                    linear_color_stop(black(0.), 1.),
+                    linear_color_stop(
+                        Hsla {
+                            a: 0.88,
+                            ..c.header_tint
+                        },
+                        0.,
+                    ),
+                    linear_color_stop(
+                        Hsla {
+                            a: 0.08,
+                            ..c.header_tint
+                        },
+                        1.,
+                    ),
                 )),
         )
         .child(
@@ -361,8 +376,20 @@ fn feature_card(p: &PlaylistEntry, shell: &Entity<ShellVm>, t: &Theme) -> AnyEle
                 .rounded_b(radius)
                 .bg(linear_gradient(
                     180.,
-                    linear_color_stop(black(0.), 0.),
-                    linear_color_stop(black(0.6), 1.),
+                    linear_color_stop(
+                        Hsla {
+                            a: 0.08,
+                            ..c.header_tint
+                        },
+                        0.,
+                    ),
+                    linear_color_stop(
+                        Hsla {
+                            a: 0.92,
+                            ..c.header_tint
+                        },
+                        1.,
+                    ),
                 )),
         )
         .child(

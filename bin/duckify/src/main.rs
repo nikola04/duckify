@@ -28,6 +28,7 @@ fn main() -> anyhow::Result<()> {
         .build()?;
     let _guard = rt.enter();
     let (cfg, paths) = wiring::load_config();
+    let accent_palette = wiring::accent_palette_from_config(cfg.ui.palette);
     if let Some(lang) = cfg
         .ui
         .language
@@ -48,7 +49,7 @@ fn main() -> anyhow::Result<()> {
     // Medijski tasteri na macOS-u stižu tek kad GPUI pokrene run loop, pa ih
     // kačimo malo posle starta prozora.
     handle.login();
-    let hooks = wiring::ui_hooks(&args, rt.handle().clone(), outputs, eq);
+    let hooks = wiring::ui_hooks(&args, rt.handle().clone(), outputs, eq, accent_palette);
     #[cfg(target_os = "windows")]
     {
         let mut hooks = hooks;

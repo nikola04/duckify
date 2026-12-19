@@ -1,6 +1,6 @@
 //! Boje. Plavo-ljubičasta paleta sa indigo akcentom.
 
-use crate::{Appearance, Platform};
+use crate::{AccentPalette, Appearance, Platform};
 use gpui::{hsla, rgba, Hsla};
 
 /// Sve boje koje UI koristi. Komponente ne izmišljaju svoje.
@@ -59,6 +59,66 @@ impl Palette {
             Platform::Windows => base.windows(appearance),
             Platform::MacOs | Platform::Linux => base,
         }
+    }
+
+    pub fn with_accent(mut self, palette: AccentPalette, appearance: Appearance) -> Self {
+        let (accent, accent_text, selected, header_tint, on_accent) = match (palette, appearance) {
+            (AccentPalette::Indigo, Appearance::Dark) => {
+                (0x5e5ce6, 0xa5a3ff, 0x5e5ce6, 0x1f1e3a, 0xffffff)
+            }
+            (AccentPalette::Indigo, Appearance::Light) => {
+                (0x5856d6, 0x4240b8, 0x5856d6, 0xeeeeff, 0xffffff)
+            }
+            (AccentPalette::Green, Appearance::Dark) => {
+                (0x4ade80, 0x86efac, 0x4ade80, 0x183326, 0x102116)
+            }
+            (AccentPalette::Green, Appearance::Light) => {
+                (0x087443, 0x087443, 0x087443, 0xe5f5eb, 0xffffff)
+            }
+            (AccentPalette::Red, Appearance::Dark) => {
+                (0xff6961, 0xff9b95, 0xff6961, 0x3a2022, 0x271010)
+            }
+            (AccentPalette::Red, Appearance::Light) => {
+                (0xb42318, 0xb42318, 0xb42318, 0xffeeee, 0xffffff)
+            }
+            (AccentPalette::Teal, Appearance::Dark) => {
+                (0x2dd4bf, 0x5eead4, 0x2dd4bf, 0x173331, 0x10211f)
+            }
+            (AccentPalette::Teal, Appearance::Light) => {
+                (0x0f766e, 0x0f766e, 0x0f766e, 0xe5f5f3, 0xffffff)
+            }
+            (AccentPalette::Orange, Appearance::Dark) => {
+                (0xfb923c, 0xfdba74, 0xfb923c, 0x38291f, 0x27180c)
+            }
+            (AccentPalette::Orange, Appearance::Light) => {
+                (0xc2410c, 0xc2410c, 0xc2410c, 0xffeee5, 0xffffff)
+            }
+        };
+        self.accent = c((accent << 8) | 0xff);
+        self.accent_text = c((accent_text << 8) | 0xff);
+        self.selected = c((selected << 8)
+            | if appearance == Appearance::Dark {
+                0x33
+            } else {
+                0x24
+            });
+        self.header_tint = c((header_tint << 8) | 0xff);
+        let background = match (palette, appearance) {
+            (AccentPalette::Indigo, Appearance::Dark) => 0x181820,
+            (AccentPalette::Indigo, Appearance::Light) => 0xfcfcff,
+            (AccentPalette::Green, Appearance::Dark) => 0x181d1b,
+            (AccentPalette::Green, Appearance::Light) => 0xf9fcf9,
+            (AccentPalette::Red, Appearance::Dark) => 0x1d181a,
+            (AccentPalette::Red, Appearance::Light) => 0xfffbfb,
+            (AccentPalette::Teal, Appearance::Dark) => 0x171d1d,
+            (AccentPalette::Teal, Appearance::Light) => 0xf9fcfc,
+            (AccentPalette::Orange, Appearance::Dark) => 0x1e1a17,
+            (AccentPalette::Orange, Appearance::Light) => 0xfffbf9,
+        };
+        self.window_bg = c((background << 8) | 0xff);
+        self.on_accent = c((on_accent << 8) | 0xff);
+        self.focus_ring = c((accent << 8) | 0x99);
+        self
     }
 
     fn dark() -> Self {
@@ -192,6 +252,29 @@ mod tests {
             Palette::new(Platform::MacOs, Appearance::Light).accent,
             c(0x5856d6ff)
         );
+    }
+
+    #[test]
+    fn every_accent_palette_has_readable_text_in_both_appearances() {
+        for palette in [
+            AccentPalette::Indigo,
+            AccentPalette::Green,
+            AccentPalette::Red,
+            AccentPalette::Teal,
+            AccentPalette::Orange,
+        ] {
+            for appearance in [Appearance::Dark, Appearance::Light] {
+                let p = Palette::new(Platform::MacOs, appearance).with_accent(palette, appearance);
+                assert!(
+                    contrast(p.accent_text, p.panel) >= 4.5,
+                    "{palette:?} {appearance:?} accent text"
+                );
+                assert!(
+                    contrast(p.on_accent, p.accent) >= 4.5,
+                    "{palette:?} {appearance:?} on accent"
+                );
+            }
+        }
     }
 
     #[test]
