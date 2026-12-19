@@ -2,6 +2,7 @@
 
 use super::section_label;
 use crate::shell_vm::ShellVm;
+use crate::vm::Route;
 use crate::vm::SettingsVm;
 use duckify_components::{Icon, IconName, PillButton, PillStyle, Switch};
 use duckify_i18n::{t as t_, Lang};
@@ -19,7 +20,8 @@ fn row(t: &Theme, label: &str, value: impl IntoElement) -> Div {
         .items_center()
         .justify_between()
         .gap(m.space_4)
-        .py(m.space_1)
+        .h(m.pill_height + px(4.))
+        .px(m.space_3)
         .text_size(m.text_base)
         .child(div().text_color(c.text).child(label.to_string()))
         .child(value)
@@ -51,13 +53,14 @@ fn settings_dropdown(
         .justify_between()
         .pl(m.space_4)
         .pr(m.space_3)
-        .py(m.space_1 + px(2.))
+        .py(m.space_1)
         .rounded(px(999.))
         .border_1()
         .border_color(if open { c.accent } else { c.separator })
         .bg(c.hover)
         .cursor_pointer()
         .text_color(c.text)
+        .text_size(m.text_small)
         .child(selected)
         .child(Icon::new(IconName::ChevronDown).size(m.icon_sm))
         .on_mouse_down(MouseButton::Left, move |_, window, cx| {
@@ -66,7 +69,7 @@ fn settings_dropdown(
     let menu = div()
         .id(format!("{id}-menu"))
         .mt(m.space_1)
-        .min_w(px(180.))
+        .min_w(px(160.))
         .p(m.space_2)
         .rounded(px(20.))
         .border_1()
@@ -85,9 +88,10 @@ fn settings_dropdown(
             let select = on_select.clone();
             div()
                 .id(format!("{id}-option-{index}"))
-                .px(m.space_4)
-                .py(m.space_2)
+                .px(m.space_3)
+                .py(m.space_1 + px(2.))
                 .rounded(px(999.))
+                .text_size(m.text_small)
                 .when(index == selected_index, |d| {
                     d.bg(c.selected)
                         .text_color(c.accent_text)
@@ -123,15 +127,24 @@ pub fn render(
     t: &Theme,
     lang_menu_open: bool,
     palette_menu_open: bool,
+    eq_screen_open: bool,
     cache_dir: Option<std::path::PathBuf>,
     eq: Option<super::equalizer::EqView>,
-) -> impl IntoElement {
+) -> gpui::AnyElement {
     let (c, m) = (t.colors, t.metrics.clone());
     let muted = |s: String| div().text_color(c.text_muted).child(s);
+
+    if eq_screen_open {
+        if let Some(eq) = eq.as_ref() {
+            return super::equalizer::render(eq, shell, t);
+        }
+        return div().into_any_element();
+    }
 
     let s1 = shell.clone();
     let account_action = if vm.logged_in {
         PillButton::new("logout", t_("settings.logout"))
+            .compact()
             .on_click(move |_, cx| s1.read(cx).app().logout())
     } else {
         PillButton::new(
@@ -240,7 +253,6 @@ pub fn render(
     div()
         .flex()
         .flex_col()
-        .gap(m.space_3)
         .p(m.space_8)
         .max_w(gpui::px(720.))
         .child(
@@ -250,7 +262,11 @@ pub fn render(
                 .text_color(c.text)
                 .child(t_("settings.title")),
         )
-        .child(section_label(t, t_("settings.account")).mt(m.space_4))
+        .child(
+            section_label(t, t_("settings.account"))
+                .mt(m.space_4)
+                .px(m.space_3),
+        )
         .child(row(
             t,
             &vm.account,
@@ -259,32 +275,71 @@ pub fn render(
                 .items_center()
                 .gap(m.space_3)
                 .when_some(vm.premium, |d, p| {
-                    d.child(muted(t_(if p {
-                        "settings.premium"
-                    } else {
-                        "settings.free"
-                    })))
+                    d.child(
+                        muted(t_(if p {
+                            "settings.premium"
+                        } else {
+                            "settings.free"
+                        }))
+                        .text_size(m.text_small),
+                    )
                 })
                 .child(account_action),
         ))
-        .child(section_label(t, t_("settings.appearance")).mt(m.space_8))
+        .child(
+            section_label(t, t_("settings.appearance"))
+                .mt(m.space_8)
+                .px(m.space_3),
+        )
         .child(row(t, &t_("settings.dark_mode"), theme_switch))
         .child(row(t, &t_("settings.color_palette"), palette_select))
         .child(row(t, &t_("settings.language"), lang_select))
-        .child(section_label(t, t_("settings.sound")).mt(m.space_8))
+        .child(
+            section_label(t, t_("settings.sound"))
+                .mt(m.space_8)
+                .px(m.space_3),
+        )
         .child(row(
             t,
             &t_("settings.output_device"),
-            muted(vm.device.clone()),
+            muted(vm.device.clone()).text_size(m.text_small),
         ))
-        .when_some(eq, |d, eq| {
+        .when_some(eq, |d, _eq| {
+            let open_eq = shell.clone();
             d.child(
                 div()
-                    .mt(m.space_3)
-                    .child(super::equalizer::render(&eq, shell, t)),
+                    .id("settings-equalizer")
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(m.space_4)
+                    .w_full()
+                    .mx(-m.space_2)
+                    .pl(m.space_4 + m.space_1)
+                    .pr(m.space_3)
+                    .h(m.pill_height + px(4.))
+                    .rounded(m.radius_md)
+                    .text_size(m.text_base)
+                    .focusable()
+                    .focus(|style| style.bg(c.hover))
+                    .cursor_pointer()
+                    .hover(|d| d.bg(c.hover))
+                    .child(div().text_color(c.text).child(t_("settings.equalizer")))
+                    .child(
+                        Icon::new(IconName::ChevronRight)
+                            .size(m.icon_sm)
+                            .color(c.text_muted),
+                    )
+                    .on_click(move |_, _, cx| {
+                        open_eq.update(cx, |s, cx| s.navigate(Route::SettingsEqualizer, cx))
+                    }),
             )
         })
-        .child(section_label(t, t_("settings.storage")).mt(m.space_8))
+        .child(
+            section_label(t, t_("settings.storage"))
+                .mt(m.space_8)
+                .px(m.space_3),
+        )
         .child(row(
             t,
             &t_("settings.cache_folder"),
@@ -317,6 +372,7 @@ pub fn render(
                     .flex()
                     .w_full()
                     .justify_end()
+                    .px(m.space_3)
                     .gap(m.space_3)
                     .py(m.space_2)
                     .child(
@@ -336,12 +392,17 @@ pub fn render(
                     ),
             )
         })
-        .child(section_label(t, t_("settings.shortcuts")).mt(m.space_8))
+        .child(
+            section_label(t, t_("settings.shortcuts"))
+                .mt(m.space_8)
+                .px(m.space_3),
+        )
         .children(
             shortcuts
                 .into_iter()
                 .map(|(k, v)| row(t, &v, muted(k.to_string()))),
         )
+        .into_any_element()
 }
 
 fn cache_size(path: &std::path::Path) -> u64 {

@@ -3,12 +3,15 @@
 use crate::shell_vm::ShellVm;
 use duckify_components::{Switch, ThinSlider};
 use duckify_theme::Theme;
-use gpui::{div, prelude::*, px, AnyElement, Entity, FontWeight, SharedString};
+use gpui::{
+    div, prelude::*, px, Animation, AnimationExt, AnyElement, Entity, FontWeight, SharedString,
+};
 
 /// What Settings shows of the equalizer.
 #[derive(Clone, Debug, PartialEq)]
 pub struct EqView {
     pub enabled: bool,
+    pub transition_id: u64,
     pub bands: Vec<f32>,
     pub gains: Vec<f32>,
     pub max_db: f32,
@@ -57,7 +60,6 @@ fn db_label(db: f32) -> String {
 
 pub fn render(eq: &EqView, shell: &Entity<ShellVm>, t: &Theme) -> AnyElement {
     let (c, m) = (t.colors, t.metrics.clone());
-    let toggle = shell.clone();
     let max = eq.max_db.max(1.0);
 
     let presets = PRESETS.iter().enumerate().map(|(i, (key, curve))| {
@@ -131,13 +133,66 @@ pub fn render(eq: &EqView, shell: &Entity<ShellVm>, t: &Theme) -> AnyElement {
             )
     });
 
-    div()
+    let presets_section = div()
         .flex()
         .flex_col()
         .gap(m.space_3)
-        .p(m.space_6)
-        .rounded(m.radius_lg)
-        .bg(c.hover)
+        .child(
+            div()
+                .text_size(m.text_base)
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(c.text)
+                .child(duckify_i18n::t("eq.presets")),
+        )
+        .child(div().flex().flex_wrap().gap(m.space_2).children(presets));
+
+    let fine_tuning = div()
+        .flex()
+        .flex_col()
+        .gap(m.space_3)
+        .child(
+            div()
+                .text_size(m.text_base)
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(c.text)
+                .child(duckify_i18n::t("eq.fine_tune")),
+        )
+        .child(div().flex().flex_col().gap(m.space_1).children(bands));
+
+    let master_toggle = shell.clone();
+    let controls = if eq.enabled {
+        div()
+            .flex()
+            .flex_col()
+            .child(presets_section.mt(m.space_4))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(m.space_3)
+                    .mt(m.space_8)
+                    .p(m.space_4)
+                    .rounded(m.radius_lg)
+                    .bg(c.card)
+                    .child(fine_tuning),
+            )
+    } else {
+        div()
+            .mt(m.space_2)
+            .text_size(m.text_small)
+            .text_color(c.text_muted)
+            .child(duckify_i18n::t("eq.disabled_hint"))
+    }
+    .with_animation(
+        SharedString::from(format!("eq-controls-{}", eq.transition_id)),
+        Animation::new(std::time::Duration::from_millis(220)).with_easing(gpui::ease_out_quint()),
+        |d, progress| d.opacity(progress).top(px(6. * (1. - progress))),
+    );
+
+    div()
+        .flex()
+        .flex_col()
+        .gap(m.space_4)
         .child(
             div()
                 .flex()
@@ -145,37 +200,19 @@ pub fn render(eq: &EqView, shell: &Entity<ShellVm>, t: &Theme) -> AnyElement {
                 .justify_between()
                 .child(
                     div()
-                        .flex()
-                        .flex_col()
-                        .child(
-                            div()
-                                .text_size(m.text_base)
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(c.text)
-                                .child(duckify_i18n::t("eq.title")),
-                        )
-                        .child(
-                            div()
-                                .text_size(m.text_xs)
-                                .text_color(c.text_muted)
-                                .child(duckify_i18n::t("eq.hint")),
-                        ),
+                        .text_size(m.text_title)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(c.text)
+                        .child(duckify_i18n::t("eq.title")),
                 )
                 .child(
                     Switch::new("eq-switch", eq.enabled).on_toggle(move |on, _, cx| {
-                        toggle.update(cx, |s, cx| s.set_eq_enabled(on, cx))
+                        master_toggle.update(cx, |s, cx| s.set_eq_enabled(on, cx))
                     }),
                 ),
         )
-        .child(div().flex().flex_wrap().gap(m.space_2).children(presets))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(m.space_1)
-                .mt(m.space_2)
-                .when(!eq.enabled, |d| d.opacity(0.5))
-                .children(bands),
-        )
+        .child(controls)
+        .p(m.space_8)
+        .max_w(px(720.))
         .into_any_element()
 }

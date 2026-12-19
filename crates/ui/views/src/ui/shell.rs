@@ -433,9 +433,10 @@ impl Render for Shell {
             Route::Search => {
                 search::render(&SearchVm::from_state(state, liked), &self.vm, &t).into_any_element()
             }
-            Route::Settings => {
+            Route::Settings | Route::SettingsEqualizer => {
                 let lang_open = self.vm.read(cx).lang_menu_open();
                 let palette_open = self.vm.read(cx).palette_menu_open();
+                let eq_screen_open = route == Route::SettingsEqualizer;
                 let cache_dir = cx
                     .try_global::<crate::Hooks>()
                     .and_then(|h| h.cache_dir.clone());
@@ -444,6 +445,7 @@ impl Render for Shell {
                     .and_then(|h| h.equalizer.clone())
                     .map(|e| super::equalizer::EqView {
                         enabled: e.enabled(),
+                        transition_id: vm.eq_transition_id(),
                         bands: e.bands(),
                         gains: e.gains(),
                         max_db: e.max_db(),
@@ -454,10 +456,10 @@ impl Render for Shell {
                     &t,
                     lang_open,
                     palette_open,
+                    eq_screen_open,
                     cache_dir,
                     eq,
                 )
-                .into_any_element()
             }
             Route::Saved | Route::Playlist(_) | Route::Album(_) | Route::Lyrics => {
                 div().into_any_element()
