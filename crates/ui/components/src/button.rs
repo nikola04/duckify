@@ -108,6 +108,7 @@ pub struct PillButton {
     label: SharedString,
     icon: Option<IconName>,
     style: PillStyle,
+    compact: bool,
     on_click: Option<Handler>,
 }
 
@@ -118,6 +119,7 @@ impl PillButton {
             label: label.into(),
             icon: None,
             style: PillStyle::Secondary,
+            compact: false,
             on_click: None,
         }
     }
@@ -129,6 +131,12 @@ impl PillButton {
 
     pub fn style(mut self, style: PillStyle) -> Self {
         self.style = style;
+        self
+    }
+
+    /// Smaller pill for secondary actions in dense settings rows.
+    pub fn compact(mut self) -> Self {
+        self.compact = true;
         self
     }
 
@@ -157,21 +165,41 @@ impl RenderOnce for PillButton {
             .flex_none()
             .items_center()
             .justify_center()
-            .gap(m.space_2 + m.space_1)
-            .h(m.pill_height)
+            .gap(if self.compact {
+                m.space_2
+            } else {
+                m.space_2 + m.space_1
+            })
+            .h(if self.compact {
+                m.pill_height - px(8.)
+            } else {
+                m.pill_height
+            })
             .rounded(radius)
             .bg(bg)
             .text_color(fg)
-            .text_size(m.text_base)
+            .text_size(if self.compact {
+                m.text_small
+            } else {
+                m.text_base
+            })
             .font_weight(FontWeight::SEMIBOLD)
             .cursor_pointer()
             .hover(|s| s.opacity(0.9));
         // With an icon the right side gets a little more room (optical balance);
         // plain text is centred with equal padding.
         el = if self.icon.is_some() {
-            el.pl(m.space_4).pr(m.space_4 + m.space_2)
+            if self.compact {
+                el.pl(m.space_3).pr(m.space_3 + m.space_1)
+            } else {
+                el.pl(m.space_4).pr(m.space_4 + m.space_2)
+            }
         } else {
-            el.px(m.space_4 + m.space_1)
+            el.px(if self.compact {
+                m.space_3
+            } else {
+                m.space_4 + m.space_1
+            })
         };
         if let Some(icon) = self.icon {
             el = el.child(Icon::new(icon).size(m.icon_sm).color(fg));

@@ -435,6 +435,7 @@ impl Render for Shell {
             }
             Route::Settings => {
                 let lang_open = self.vm.read(cx).lang_menu_open();
+                let palette_open = self.vm.read(cx).palette_menu_open();
                 let cache_dir = cx
                     .try_global::<crate::Hooks>()
                     .and_then(|h| h.cache_dir.clone());
@@ -452,6 +453,7 @@ impl Render for Shell {
                     &self.vm,
                     &t,
                     lang_open,
+                    palette_open,
                     cache_dir,
                     eq,
                 )

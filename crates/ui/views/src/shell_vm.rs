@@ -19,6 +19,7 @@ pub struct ShellVm {
     queue_open: bool,
     /// Language dropdown in Settings is open.
     lang_menu_open: bool,
+    palette_menu_open: bool,
     /// Device picker above the volume is open, with the list read when opened.
     devices: Option<DevicesMenu>,
     /// Library folders (kept on this computer).
@@ -152,6 +153,7 @@ impl ShellVm {
             history: History::default(),
             queue_open: true,
             lang_menu_open: false,
+            palette_menu_open: false,
             devices: None,
             play_when_loaded: None,
             _bridge: bridge,
@@ -730,6 +732,17 @@ impl ShellVm {
         }
     }
 
+    pub fn palette_menu_open(&self) -> bool {
+        self.palette_menu_open
+    }
+
+    pub fn set_palette_menu(&mut self, open: bool, cx: &mut Context<Self>) {
+        if self.palette_menu_open != open {
+            self.palette_menu_open = open;
+            cx.notify();
+        }
+    }
+
     pub fn set_language(&mut self, lang: duckify_i18n::Lang, cx: &mut Context<Self>) {
         self.lang_menu_open = false;
         duckify_i18n::set_lang(lang);
@@ -767,6 +780,7 @@ impl ShellVm {
     }
 
     pub fn set_accent_palette(&mut self, palette: AccentPalette, cx: &mut Context<Self>) {
+        self.palette_menu_open = false;
         Theme::set_accent_palette(cx, palette);
         if let Some(save) = cx
             .try_global::<crate::Hooks>()

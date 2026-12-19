@@ -7,9 +7,10 @@ use duckify_components::{Icon, IconName, PillButton, PillStyle, Switch};
 use duckify_i18n::{t as t_, Lang};
 use duckify_theme::{AccentPalette, Appearance, Theme};
 use gpui::{
-    anchored, deferred, div, point, prelude::*, px, BoxShadow, Div, Entity, FontWeight,
-    SharedString,
+    anchored, deferred, div, point, prelude::*, px, Animation, AnimationExt, App, BoxShadow, Div,
+    Entity, FontWeight, SharedString, Window,
 };
+use std::rc::Rc;
 
 fn row(t: &Theme, label: &str, value: impl IntoElement) -> Div {
     let (c, m) = (t.colors, t.metrics.clone());
@@ -24,11 +25,101 @@ fn row(t: &Theme, label: &str, value: impl IntoElement) -> Div {
         .child(value)
 }
 
+/// Shared appearance dropdown for palette and language settings.
+fn settings_dropdown(
+    id: &'static str,
+    selected: String,
+    options: Vec<String>,
+    selected_index: usize,
+    open: bool,
+    t: &Theme,
+    on_toggle: impl Fn(bool, &mut Window, &mut App) + 'static,
+    on_select: impl Fn(usize, &mut Window, &mut App) + 'static,
+) -> Div {
+    let (c, m) = (t.colors, t.metrics.clone());
+    let on_toggle = Rc::new(on_toggle);
+    let on_select = Rc::new(on_select);
+    let toggle = on_toggle.clone();
+    let trigger = div()
+        .id(format!("{id}-trigger"))
+        .flex()
+        .items_center()
+        .gap(m.space_2)
+        .min_w(px(160.))
+        .h(m.pill_height)
+        .justify_between()
+        .px(m.space_3)
+        .py(m.space_1 + px(2.))
+        .rounded(px(999.))
+        .border_1()
+        .border_color(if open { c.accent } else { c.separator })
+        .bg(c.hover)
+        .cursor_pointer()
+        .text_color(c.text)
+        .child(selected)
+        .child(Icon::new(IconName::ChevronDown).size(m.icon_sm))
+        .on_click(move |_, window, cx| toggle(!open, window, cx));
+    let outside = on_toggle.clone();
+    let menu = div()
+        .id(format!("{id}-menu"))
+        .mt(m.space_1)
+        .min_w(px(180.))
+        .p(m.space_2)
+        .rounded(px(20.))
+        .border_1()
+        .border_color(c.separator)
+        .bg(c.panel)
+        .shadow(vec![BoxShadow {
+            color: c.bar_shadow,
+            offset: point(px(0.), px(4.)),
+            blur_radius: px(12.),
+            spread_radius: px(0.),
+            inset: false,
+        }])
+        .occlude()
+        .on_mouse_down_out(move |_, window, cx| outside(false, window, cx))
+        .children(options.into_iter().enumerate().map(|(index, label)| {
+            let select = on_select.clone();
+            div()
+                .id(format!("{id}-option-{index}"))
+                .px(m.space_4)
+                .py(m.space_2)
+                .rounded(px(999.))
+                .when(index == selected_index, |d| {
+                    d.bg(c.selected)
+                        .text_color(c.accent_text)
+                        .font_weight(FontWeight::SEMIBOLD)
+                })
+                .when(index != selected_index, |d| d.text_color(c.text))
+                .cursor_pointer()
+                .hover(|d| d.bg(c.hover))
+                .child(label)
+                .on_click(move |_, window, cx| select(index, window, cx))
+        }))
+        .with_animation(
+            SharedString::from(format!("settings-dropdown-{id}")),
+            Animation::new(std::time::Duration::from_millis(140))
+                .with_easing(gpui::ease_out_quint()),
+            |d, progress| d.opacity(progress).top(px(-4. * (1. - progress))),
+        );
+    div().flex().flex_col().child(trigger).when(open, |d| {
+        d.child(
+            deferred(
+                anchored()
+                    .offset(point(px(0.), m.pill_height + m.space_1))
+                    .child(menu),
+            )
+            .with_priority(1),
+        )
+    })
+}
+
 pub fn render(
     vm: &SettingsVm,
     shell: &Entity<ShellVm>,
     t: &Theme,
     lang_menu_open: bool,
+    palette_menu_open: bool,
     cache_dir: Option<std::path::PathBuf>,
     eq: Option<super::equalizer::EqView>,
 ) -> impl IntoElement {
@@ -66,104 +157,72 @@ pub fn render(
         )
     };
 
-    let palette_select = div().flex().flex_wrap().gap(m.space_1).children(
-        [
-            AccentPalette::Indigo,
-            AccentPalette::Green,
-            AccentPalette::Red,
-            AccentPalette::Teal,
-            AccentPalette::Orange,
-        ]
-        .into_iter()
-        .map(|palette| {
-            let shell = shell.clone();
-            let label = t_(match palette {
-                AccentPalette::Indigo => "settings.palette_indigo",
-                AccentPalette::Green => "settings.palette_green",
-                AccentPalette::Red => "settings.palette_red",
-                AccentPalette::Teal => "settings.palette_teal",
-                AccentPalette::Orange => "settings.palette_orange",
-            });
-            div()
-                .id(format!("palette-{palette:?}"))
-                .px(m.space_2)
-                .py(m.space_1)
-                .rounded(m.radius_sm)
-                .border_1()
-                .border_color(if palette == vm.accent_palette {
-                    c.accent
-                } else {
-                    c.separator
-                })
-                .text_color(c.text)
-                .cursor_pointer()
-                .hover(|d| d.bg(c.hover))
-                .child(label)
-                .on_click(move |_, _, cx| {
-                    shell.update(cx, |s, cx| s.set_accent_palette(palette, cx))
-                })
-        }),
-    );
-
-    let lang_select = {
-        let open = lang_menu_open;
-        let current = duckify_i18n::lang();
-        let toggle = shell.clone();
-        let trigger = div()
-            .id("lang-select")
-            .flex()
-            .items_center()
-            .gap(m.space_2)
-            .min_w(px(160.))
-            .justify_between()
-            .px(m.space_3)
-            .py(m.space_1 + px(2.))
-            .rounded(m.radius_md)
-            .border_1()
-            .border_color(c.separator)
-            .bg(c.hover)
-            .cursor_pointer()
-            .text_color(c.text)
-            .child(current.native_name())
-            .child(Icon::new(IconName::ChevronDown).size(m.icon_sm))
-            .on_click(move |_, _, cx| toggle.update(cx, |s, cx| s.set_lang_menu(!open, cx)));
-        let close = shell.clone();
-        let menu = div()
-            .id("lang-menu")
-            .mt(m.space_1)
-            .min_w(px(160.))
-            .p(m.space_1)
-            .rounded(m.radius_md)
-            .border_1()
-            .border_color(c.separator)
-            .bg(c.panel)
-            .shadow(vec![BoxShadow {
-                color: c.bar_shadow,
-                offset: point(px(0.), px(4.)),
-                blur_radius: px(12.),
-                spread_radius: px(0.),
-                inset: false,
-            }])
-            .occlude()
-            .on_mouse_down_out(move |_, _, cx| close.update(cx, |s, cx| s.set_lang_menu(false, cx)))
-            .children(Lang::ALL.iter().map(|&lang| {
-                let pick = shell.clone();
-                div()
-                    .id(lang.code())
-                    .px(m.space_3)
-                    .py(m.space_1 + px(2.))
-                    .rounded(m.radius_sm)
-                    .cursor_pointer()
-                    .text_color(c.text)
-                    .when(lang == current, |d| d.font_weight(FontWeight::SEMIBOLD))
-                    .hover(|s| s.bg(c.hover))
-                    .child(lang.native_name())
-                    .on_click(move |_, _, cx| pick.update(cx, |s, cx| s.set_language(lang, cx)))
-            }));
-        div().flex().flex_col().child(trigger).when(open, |d| {
-            d.child(deferred(anchored().child(menu)).with_priority(1))
+    let palettes = [
+        AccentPalette::Indigo,
+        AccentPalette::Green,
+        AccentPalette::Red,
+        AccentPalette::Teal,
+        AccentPalette::Orange,
+    ];
+    let palette_label = |palette| {
+        t_(match palette {
+            AccentPalette::Indigo => "settings.palette_indigo",
+            AccentPalette::Green => "settings.palette_green",
+            AccentPalette::Red => "settings.palette_red",
+            AccentPalette::Teal => "settings.palette_teal",
+            AccentPalette::Orange => "settings.palette_orange",
         })
     };
+    let selected_palette = palettes
+        .iter()
+        .position(|palette| *palette == vm.accent_palette)
+        .unwrap_or_default();
+    let palette_options = palettes
+        .iter()
+        .map(|palette| palette_label(*palette))
+        .collect();
+    let palette_toggle = shell.clone();
+    let palette_pick = shell.clone();
+    let palette_select = settings_dropdown(
+        "palette",
+        palette_label(vm.accent_palette),
+        palette_options,
+        selected_palette,
+        palette_menu_open,
+        t,
+        move |open, _, cx| palette_toggle.update(cx, |s, cx| s.set_palette_menu(open, cx)),
+        move |index, _, cx| {
+            if let Some(palette) = palettes.get(index) {
+                palette_pick.update(cx, |s, cx| s.set_accent_palette(*palette, cx));
+            }
+        },
+    );
+
+    let current_lang = duckify_i18n::lang();
+    let selected_lang = Lang::ALL
+        .iter()
+        .position(|lang| *lang == current_lang)
+        .unwrap_or_default();
+    let language_options = Lang::ALL
+        .iter()
+        .map(|lang| lang.native_name().to_string())
+        .collect();
+    let language_toggle = shell.clone();
+    let language_pick = shell.clone();
+    let lang_select = settings_dropdown(
+        "language",
+        current_lang.native_name().to_string(),
+        language_options,
+        selected_lang,
+        lang_menu_open,
+        t,
+        move |open, _, cx| language_toggle.update(cx, |s, cx| s.set_lang_menu(open, cx)),
+        move |index, _, cx| {
+            if let Some(lang) = Lang::ALL.get(index) {
+                language_pick.update(cx, |s, cx| s.set_language(*lang, cx));
+            }
+        },
+    );
 
     let p = t.platform.shortcut_prefix();
     let shortcuts: [(SharedString, String); 6] = [
@@ -259,6 +318,7 @@ pub fn render(
                     .py(m.space_2)
                     .child(
                         PillButton::new("cache-open", t_("settings.open_folder"))
+                            .compact()
                             .style(PillStyle::Secondary)
                             .on_click(move |_, cx| {
                                 let _ = std::fs::create_dir_all(&open_dir);
@@ -267,6 +327,7 @@ pub fn render(
                     )
                     .child(
                         PillButton::new("cache-clear", t_("settings.clear_cache"))
+                            .compact()
                             .style(PillStyle::Secondary)
                             .on_click(move |_, cx| s5.update(cx, |s, cx| s.clear_cache(cx))),
                     ),
