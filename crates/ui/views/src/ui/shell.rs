@@ -403,10 +403,10 @@ impl Render for Shell {
                     || duckify_i18n::t("home.welcome"),
                     |n| duckify_i18n::tf("home.greeting", &[("name", &n)]),
                 );
-                let side_panel_width = if queue_open || devices_panel.is_some() {
-                    m.queue_width
-                } else {
+                let side_panel_compensation = if queue_open || devices_panel.is_some() {
                     Pixels::ZERO
+                } else {
+                    m.queue_width
                 };
                 let hero = match state.current_track() {
                     Some(tr) => home::Hero::NowPlaying {
@@ -429,7 +429,7 @@ impl Render for Shell {
                     rename,
                     &self.vm,
                     &t,
-                    window.viewport_size().width - m.sidebar_width - side_panel_width,
+                    window.viewport_size().width - m.sidebar_width - side_panel_compensation,
                 )
                 .into_any_element()
             }
