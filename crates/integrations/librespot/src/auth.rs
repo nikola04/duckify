@@ -38,7 +38,11 @@ impl LibrespotAuth {
 
     /// Logs in to the own Web API app and checks that this account may use it.
     /// Returns whether the Web API should use it; otherwise the playback token is used.
-    async fn connect_web_api(&self, web: &TokenManager) -> Result<bool, AuthError> {
+    async fn connect_web_api(
+        &self,
+        web: &TokenManager,
+        playback_account: &str,
+    ) -> Result<bool, AuthError> {
         if web.is_forbidden() {
             tracing::info!(
                 "this account may not use Duckify's Web API app, using the playback token"
@@ -47,7 +51,7 @@ impl LibrespotAuth {
         }
         let token = web.obtain().await?;
         match probe(&token.access_token).await {
-            Some(403) => {
+            Some((403, _)) => {
                 tracing::warn!(
                     "Web API app answered 403: the account is not on the app's user list; \
                      using the playback token (may hit 429 sooner)"
@@ -55,7 +59,33 @@ impl LibrespotAuth {
                 web.mark_forbidden().await;
                 Ok(false)
             }
-            status => {
+            Some((status, Some(web_account)))
+                if status < 400
+                    && !playback_account.is_empty()
+                    && web_account != playback_account =>
+            {
+                tracing::warn!(
+                    "playback and Web API logins are different accounts; using the playback account for catalog requests"
+                );
+                Ok(false)
+            }
+            Some((status, Some(web_account)))
+                if status < 400
+                    && !playback_account.is_empty()
+                    && web_account == playback_account =>
+            {
+                tracing::info!(status, account_match = true, "Web API app checked");
+                Ok(true)
+            }
+            Some((status, _)) if status < 400 => {
+                tracing::warn!(
+                    status,
+                    "Web API login succeeded, but account matching could not be checked"
+                );
+                Ok(true)
+            }
+            result => {
+                let status = result.map(|(status, _)| status);
                 tracing::info!(?status, "Web API app checked");
                 Ok(true)
             }
@@ -85,23 +115,29 @@ impl AuthProvider for LibrespotAuth {
             // "premium" pokriva i Student/Family/Duo. Ako podatak ne stigne na vreme,
             // ne odbijamo prijavu: puštanje će samo javiti grešku ako nalog nije Premium.
             let premium = match self.sessions.account_type(Duration::from_secs(3)).await {
-                Some(t) if t == "premium" => true,
+                Some(t) if t == "premium" => {
+                    tracing::info!(account_type = %t, "Spotify playback account type received");
+                    true
+                }
                 Some(t) => {
                     tracing::warn!(account_type = %t, "account is not Premium");
                     return Err(AuthError::PremiumRequired);
                 }
                 None => {
-                    tracing::warn!("account type not received, continuing");
+                    tracing::warn!(
+                        "Spotify playback account type was not received within 3 seconds"
+                    );
                     true
                 }
             };
             // Second browser consent only on the first login with the own app.
+            let playback_account = self.sessions.username().unwrap_or_default();
             let use_web = match &self.web_tokens {
-                Some(web) => self.connect_web_api(web).await?,
+                Some(web) => self.connect_web_api(web, &playback_account).await?,
                 None => false,
             };
             self.use_web.store(use_web, Ordering::SeqCst);
-            let id = self.sessions.username().unwrap_or_default();
+            let id = playback_account;
             Ok(UserProfile {
                 id: UserId::new(id),
                 display_name: None,
@@ -138,8 +174,8 @@ impl AuthProvider for LibrespotAuth {
     }
 }
 
-/// HTTP status of `GET /v1/me` with this token; `None` if the request failed.
-async fn probe(access_token: &str) -> Option<u16> {
+/// HTTP status and, when available, account ID from `GET /v1/me`.
+async fn probe(access_token: &str) -> Option<(u16, Option<String>)> {
     let resp = reqwest::Client::new()
         .get(PROBE_URL)
         .bearer_auth(access_token)
@@ -147,7 +183,19 @@ async fn probe(access_token: &str) -> Option<u16> {
         .send()
         .await;
     match resp {
-        Ok(r) => Some(r.status().as_u16()),
+        Ok(r) => {
+            let status = r.status().as_u16();
+            let account_id = if (200..300).contains(&status) {
+                r.bytes()
+                    .await
+                    .ok()
+                    .and_then(|body| serde_json::from_slice::<serde_json::Value>(&body).ok())
+                    .and_then(|body| body.get("id")?.as_str().map(str::to_owned))
+            } else {
+                None
+            };
+            Some((status, account_id))
+        }
         Err(e) => {
             tracing::warn!(error = %e, "Web API check failed, keeping the app");
             None

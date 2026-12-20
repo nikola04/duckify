@@ -1429,6 +1429,7 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1503,6 +1504,7 @@ dependencies = [
  "librespot-oauth",
  "librespot-playback",
  "reqwest 0.13.5",
+ "serde_json",
  "symphonia",
  "thiserror 2.0.21",
  "tokio",

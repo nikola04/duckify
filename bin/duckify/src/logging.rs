@@ -48,12 +48,21 @@ pub fn init(verbose: bool) {
     let filter = EnvFilter::try_new(format!("{base},api={api}"))
         .unwrap_or_else(|_| EnvFilter::new(format!("{default},api={api}")));
     let builder = tracing_subscriber::fmt().with_env_filter(filter);
-    match log_file().as_deref().and_then(open) {
-        Some(file) => builder
-            .with_ansi(false)
-            .with_writer(std::io::stderr.and(Mutex::new(file)))
-            .init(),
-        None => builder.with_writer(std::io::stderr).init(),
+    let path = log_file();
+    match path.as_deref().and_then(open) {
+        Some(file) => {
+            builder
+                .with_ansi(false)
+                .with_writer(std::io::stderr.and(Mutex::new(file)))
+                .init();
+            if let Some(path) = path {
+                tracing::info!(log_file = %path.display(), "log file opened");
+            }
+        }
+        None => {
+            builder.with_writer(std::io::stderr).init();
+            tracing::error!(?path, "could not open Duckify log file");
+        }
     }
 }
 
