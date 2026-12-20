@@ -200,7 +200,7 @@ async fn load(
                     "Spotify rejected the audio-key request; refusing to decode encrypted audio"
                 );
                 return Err(SourceError::AccessDenied(format!(
-                    "Spotify refused the audio decryption key ({error}); this is a playback authorization failure, not a local decoder or audio-device error"
+                    "Spotify refused the audio decryption key ({error})"
                 )));
             }
 
