@@ -333,6 +333,8 @@ pub fn ui_hooks(
         outputs,
         #[cfg(target_os = "windows")]
         window_handle_ready: None,
+        #[cfg(target_os = "windows")]
+        activation_requests: None,
     }
 }
 

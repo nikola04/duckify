@@ -57,6 +57,9 @@ pub struct Hooks {
     /// Dobavlja Windows HWND kada GPUI kreira glavni prozor (za Windows media controls).
     #[cfg(target_os = "windows")]
     pub window_handle_ready: Option<std::sync::Arc<dyn Fn(usize) + Send + Sync>>,
+    /// Signali iz dodatnih Windows pokretanja da prikaže postojeći prozor.
+    #[cfg(target_os = "windows")]
+    pub activation_requests: Option<mpsc::UnboundedReceiver<()>>,
 }
 
 impl gpui::Global for Hooks {}
@@ -99,6 +102,8 @@ const WINDOW_MIN: (f32, f32) = (880., 560.);
 /// podešavanja, keš na disku).
 pub fn run(app: AppHandle, mut hooks: Hooks) {
     let covers = hooks.covers.take();
+    #[cfg(target_os = "windows")]
+    let activation_requests = hooks.activation_requests.take();
     let application = gpui_platform::application().with_assets(IconAssets);
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     let application = application.with_quit_mode(gpui::QuitMode::Explicit);
@@ -140,12 +145,7 @@ pub fn run(app: AppHandle, mut hooks: Hooks) {
                 while let Some(command) = tray_commands.recv().await {
                     match command {
                         tray::TrayCommand::Show => {
-                            cx.update(|cx| {
-                                if cx.windows().is_empty() {
-                                    open_main_window(tray_app.clone(), cx);
-                                }
-                                cx.activate(true);
-                            });
+                            cx.update(|cx| show_or_open_main_window(tray_app.clone(), cx));
                         }
                         tray::TrayCommand::Quit => {
                             cx.update(|cx| cx.quit());
@@ -156,9 +156,35 @@ pub fn run(app: AppHandle, mut hooks: Hooks) {
             })
             .detach();
         }
+        #[cfg(target_os = "windows")]
+        if let Some(mut activation_requests) = activation_requests {
+            let activation_app = app.clone();
+            cx.spawn(async move |cx| {
+                while activation_requests.recv().await.is_some() {
+                    cx.update(|cx| show_or_open_main_window(activation_app.clone(), cx));
+                }
+            })
+            .detach();
+        }
         open_main_window(app.clone(), cx);
         cx.activate(true);
     });
+}
+
+fn show_or_open_main_window(app: AppHandle, cx: &mut App) {
+    if let Some(window) = cx.windows().into_iter().next() {
+        if window
+            .update(cx, |_, window, cx| {
+                cx.activate(true);
+                window.activate_window();
+            })
+            .is_ok()
+        {
+            return;
+        }
+    }
+    open_main_window(app, cx);
+    cx.activate(true);
 }
 
 /// Opens the main window without owning the player lifetime. On macOS the

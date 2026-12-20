@@ -18,8 +18,8 @@ use std::time::Duration;
 
 fn main() -> anyhow::Result<()> {
     #[cfg(target_os = "windows")]
-    let _instance = match instance::acquire()? {
-        Some(instance) => instance,
+    let (_instance, activation_requests) = match instance::acquire()? {
+        Some(primary) => primary,
         None => return Ok(()),
     };
 
@@ -66,6 +66,7 @@ fn main() -> anyhow::Result<()> {
     #[cfg(target_os = "windows")]
     {
         let mut hooks = hooks;
+        hooks.activation_requests = Some(activation_requests);
         let media_handle = handle.clone();
         let runtime = rt.handle().clone();
         hooks.window_handle_ready = Some(std::sync::Arc::new(move |hwnd| {
