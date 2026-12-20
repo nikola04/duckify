@@ -8,6 +8,8 @@
 	<string>Duckify</string>
 	<key>CFBundleIdentifier</key>
 	<string>dev.duckify.app</string>
+	<key>CFBundleIconFile</key>
+	<string>Duckify.icns</string>
 	<key>CFBundleName</key>
 	<string>Duckify</string>
 	<key>CFBundlePackageType</key>

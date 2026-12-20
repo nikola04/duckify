@@ -1425,6 +1425,7 @@ dependencies = [
  "duckify-theme",
  "duckify-views",
  "duckify-webapi",
+ "embed-resource",
  "rustls 0.23.49",
  "tokio",
  "tracing",

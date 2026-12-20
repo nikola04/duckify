@@ -23,6 +23,7 @@ else
 fi
 
 cp "$root/packaging/macos/Info.plist" "$bundle/Contents/Info.plist"
+cp "$root/packaging/icons/Duckify.icns" "$bundle/Contents/Resources/Duckify.icns"
 chmod +x "$bundle/Contents/MacOS/Duckify"
 
 # Signing. With MACOS_SIGN_P12 (base64 .p12 from scripts/make-signing-cert.sh) and

@@ -25,6 +25,7 @@ SetupLogging=yes
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
+SetupIconFile=..\icons\duckify.ico
 UninstallDisplayIcon={app}\{#AppExeName}
 
 [Tasks]
@@ -34,8 +35,8 @@ Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription:
 Source: "..\..\target\release\duckify.exe"; DestDir: "{app}"; DestName: "{#AppExeName}"; Flags: ignoreversion
 
 [Icons]
-Name: "{autoprograms}\Duckify"; Filename: "{app}\{#AppExeName}"
-Name: "{autodesktop}\Duckify"; Filename: "{app}\{#AppExeName}"; Tasks: desktopicon
+Name: "{autoprograms}\Duckify"; Filename: "{app}\{#AppExeName}"; IconFilename: "{app}\{#AppExeName}"
+Name: "{autodesktop}\Duckify"; Filename: "{app}\{#AppExeName}"; IconFilename: "{app}\{#AppExeName}"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\{#AppExeName}"; Description: "Launch Duckify"; Flags: postinstall nowait skipifsilent
