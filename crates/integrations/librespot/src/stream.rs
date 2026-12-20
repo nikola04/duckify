@@ -18,6 +18,7 @@ pub(crate) struct LibrespotPcm {
     pending: Vec<f32>,
     pending_pos: usize,
     finished: bool,
+    pending_error: Option<SourceError>,
 }
 
 impl LibrespotPcm {
@@ -35,11 +36,12 @@ impl LibrespotPcm {
             pending: Vec::new(),
             pending_pos: 0,
             finished: false,
+            pending_error: None,
         }
     }
 
-    /// Dekodira sledeći paket u `pending`. `false` na kraju ili grešci.
-    fn refill(&mut self) -> bool {
+    /// Dekodira sledeći paket u `pending`. `false` znači čist kraj toka.
+    fn refill(&mut self) -> Result<bool, SourceError> {
         loop {
             match self.decoder.next_packet() {
                 Ok(Some((_, AudioPacket::Samples(s)))) => {
@@ -49,13 +51,13 @@ impl LibrespotPcm {
                     self.pending.clear();
                     self.pending.extend(s.iter().map(|&v| v as f32));
                     self.pending_pos = 0;
-                    return true;
+                    return Ok(true);
                 }
                 Ok(Some((_, AudioPacket::Raw(_)))) => continue,
-                Ok(None) => return false,
+                Ok(None) => return Ok(false),
                 Err(e) => {
                     tracing::warn!(error = %e, "decode error, ending track");
-                    return false;
+                    return Err(SourceError::Decode(e.to_string()));
                 }
             }
         }
@@ -63,14 +65,30 @@ impl LibrespotPcm {
 }
 
 impl PcmStream for LibrespotPcm {
-    fn read(&mut self, out: &mut [f32]) -> usize {
+    fn read(&mut self, out: &mut [f32]) -> Result<usize, SourceError> {
+        if let Some(error) = self.pending_error.take() {
+            return Err(error);
+        }
         let ch = usize::from(FORMAT.channels.get());
         let want = out.len() - out.len() % ch;
         let mut written = 0;
         while written < want && !self.finished {
-            if self.pending_pos >= self.pending.len() && !self.refill() {
-                self.finished = true;
-                break;
+            if self.pending_pos >= self.pending.len() {
+                match self.refill() {
+                    Ok(true) => {}
+                    Ok(false) => {
+                        self.finished = true;
+                        break;
+                    }
+                    Err(error) => {
+                        self.finished = true;
+                        if written == 0 {
+                            return Err(error);
+                        }
+                        self.pending_error = Some(error);
+                        break;
+                    }
+                }
             }
             let n = (self.pending.len() - self.pending_pos).min(want - written);
             out[written..written + n]
@@ -78,12 +96,13 @@ impl PcmStream for LibrespotPcm {
             self.pending_pos += n;
             written += n;
         }
-        written
+        Ok(written)
     }
 
     fn seek(&mut self, pos: Duration) -> Result<(), SourceError> {
         self.pending.clear();
         self.pending_pos = 0;
+        self.pending_error = None;
         if pos >= self.duration {
             self.finished = true;
             return Ok(());

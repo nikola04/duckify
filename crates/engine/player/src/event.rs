@@ -35,7 +35,7 @@ pub enum PlayerEvent {
     VolumeChanged(f32),
     ShuffleChanged(bool),
     RepeatChanged(RepeatMode),
-    /// Pesma nije mogla da se otvori; plejer prelazi na sledeću.
+    /// Pesma nije mogla da se otvori ili dekodira; pri grešci dekodiranja plejer staje.
     TrackFailed {
         track: TrackId,
         error: PlaybackError,

@@ -75,6 +75,8 @@ pub enum MixerEvent {
 pub struct RenderInfo {
     /// Broj upisanih "pravih" uzoraka (ostatak do `out.len()` je tišina).
     pub written: usize,
+    /// Prva greška izvora zvuka u ovom bloku.
+    pub source_error: Option<(TrackId, SourceError)>,
     /// Najviše 4 događaja po pozivu (redom kojim su nastali).
     pub events: [Option<MixerEvent>; 4],
 }
@@ -118,18 +120,21 @@ impl Lane {
     }
 
     /// Čita dok ne popuni `buf` ili tok ne završi. Vraća broj frejmova.
-    fn read_into(&mut self, buf: &mut [f32], ch: usize) -> usize {
+    fn read_into(&mut self, buf: &mut [f32], ch: usize) -> Result<usize, SourceError> {
         let mut filled = 0;
         while !self.ended && filled < buf.len() {
-            let n = self.stream.read(&mut buf[filled..]);
-            if n == 0 {
-                self.ended = true;
+            match self.stream.read(&mut buf[filled..]) {
+                Ok(0) => self.ended = true,
+                Ok(n) => filled += n,
+                Err(error) => {
+                    self.ended = true;
+                    return Err(error);
+                }
             }
-            filled += n;
         }
         let frames = filled / ch;
         self.frames += frames as u64;
-        frames
+        Ok(frames)
     }
 }
 
@@ -294,6 +299,7 @@ impl Mixer {
         let ch = self.channels;
         let total = out.len() / ch;
         let mut f = 0usize;
+        let mut source_error = None;
 
         while f < total && self.events.free() >= MAX_EVENTS_PER_STEP {
             self.check_preload();
@@ -324,10 +330,13 @@ impl Mixer {
 
             let slice = &mut out[f * ch..(f + n) * ch];
             let (m, cur_ended) = match self.current.as_mut() {
-                Some(lane) => {
-                    let got = lane.read_into(slice, ch);
-                    (got, got < n)
-                }
+                Some(lane) => match lane.read_into(slice, ch) {
+                    Ok(got) => (got, got < n),
+                    Err(error) => {
+                        source_error = Some((lane.id.clone(), error));
+                        (0, true)
+                    }
+                },
                 None => {
                     slice.fill(0.0);
                     (n, false)
@@ -335,17 +344,25 @@ impl Mixer {
             };
 
             if m > 0 {
-                self.mix_fade(&mut out[f * ch..(f + m) * ch]);
+                source_error = self
+                    .mix_fade(&mut out[f * ch..(f + m) * ch])
+                    .or(source_error);
             }
             f += m;
 
             if cur_ended {
+                if source_error.is_some() {
+                    break;
+                }
                 if let Some(lane) = self.current.take() {
                     self.events.push(MixerEvent::TrackFinished(lane.id));
                 }
                 if self.next.is_some() {
                     self.promote_next();
                 }
+            }
+            if source_error.is_some() {
+                break;
             }
         }
 
@@ -356,6 +373,7 @@ impl Mixer {
 
         let mut info = RenderInfo {
             written,
+            source_error,
             events: Default::default(),
         };
         for slot in info.events.iter_mut() {
@@ -368,14 +386,17 @@ impl Mixer {
     }
 
     /// Meša izlaznu pesmu (ako je prelaz u toku) preko `out` koji već sadrži ulaznu.
-    fn mix_fade(&mut self, out: &mut [f32]) {
+    fn mix_fade(&mut self, out: &mut [f32]) -> Option<(TrackId, SourceError)> {
         let ch = self.channels;
         let Some(fd) = self.fade.as_mut() else {
-            return;
+            return None;
         };
         let frames = out.len() / ch;
         let a = &mut self.scratch[..frames * ch];
-        let got = fd.lane.read_into(a, ch);
+        let (got, error) = match fd.lane.read_into(a, ch) {
+            Ok(got) => (got, None),
+            Err(error) => (0, Some(error)),
+        };
         a[got * ch..].fill(0.0);
 
         let len = fd.len as f32;
@@ -387,12 +408,14 @@ impl Mixer {
             }
         }
         fd.done += frames as u64;
+        let error = error.map(|error| (fd.lane.id.clone(), error));
 
         if fd.done >= fd.len {
             if let Some(fd) = self.fade.take() {
                 self.events.push(MixerEvent::TrackFinished(fd.lane.id));
             }
         }
+        error
     }
 
     fn promote_next(&mut self) {

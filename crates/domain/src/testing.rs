@@ -82,7 +82,7 @@ impl SineStream {
 }
 
 impl PcmStream for SineStream {
-    fn read(&mut self, out: &mut [f32]) -> usize {
+    fn read(&mut self, out: &mut [f32]) -> Result<usize, SourceError> {
         let ch = usize::from(self.format.channels.get());
         let rate = self.format.sample_rate.get() as f32;
         let frames = (out.len() / ch).min((self.total_frames - self.frame) as usize);
@@ -92,7 +92,7 @@ impl PcmStream for SineStream {
             out[f * ch..(f + 1) * ch].fill(v);
         }
         self.frame += frames as u64;
-        frames * ch
+        Ok(frames * ch)
     }
 
     fn seek(&mut self, pos: Duration) -> Result<(), SourceError> {
@@ -205,7 +205,7 @@ pub fn track_source_contract<T: TrackSource>(src: &T, id: &TrackId) {
     assert!(fmt.sample_rate.get() > 0, "sample rate > 0");
     assert!(fmt.channels.get() > 0, "channels > 0");
     let mut buf = vec![0.0f32; 4096];
-    let n = s.read(&mut buf);
+    let n = s.read(&mut buf).expect("read");
     assert!(n > 0, "prvo čitanje vraća podatke");
     assert_eq!(n % usize::from(fmt.channels.get()), 0, "ceo broj frejmova");
     assert!(
@@ -213,10 +213,17 @@ pub fn track_source_contract<T: TrackSource>(src: &T, id: &TrackId) {
         "uzorci u [-1, 1]"
     );
     s.seek(Duration::from_secs(10)).expect("seek");
-    assert!(s.read(&mut buf) > 0, "čitanje posle seek-a");
+    assert!(
+        s.read(&mut buf).expect("read after seek") > 0,
+        "čitanje posle seek-a"
+    );
     if let Some(d) = s.duration() {
         s.seek(d + Duration::from_secs(1)).expect("seek iza kraja");
-        assert_eq!(s.read(&mut buf), 0, "posle kraja vraća 0");
+        assert_eq!(
+            s.read(&mut buf).expect("read after end"),
+            0,
+            "posle kraja vraća 0"
+        );
     }
 }
 

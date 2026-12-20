@@ -61,6 +61,10 @@ pub enum Input {
     /// Pesma je otvorena i predata mikseru.
     Opened(TrackId),
     OpenFailed(TrackId, PlaybackError),
+    /// Otvaranje je odbijeno za celu sesiju; ne preskači kroz red pesama.
+    FatalOpenFailed(TrackId, PlaybackError),
+    /// Dekodiranje toka je puklo tokom reprodukcije.
+    StreamFailed(PlaybackError),
     Pause,
     Resume,
     Stop,
@@ -111,6 +115,12 @@ pub fn transition(s: PlayerState, input: Input) -> (PlayerState, Vec<Effect>) {
         ),
         (S::Loading { track }, I::OpenFailed(t, e)) if t == track => {
             (S::Error(e), vec![Effect::Advance])
+        }
+        (S::Loading { track }, I::FatalOpenFailed(t, e)) if t == track => {
+            (S::Error(e), vec![Effect::StopOutput])
+        }
+        (S::Playing { .. } | S::Buffering { .. }, I::StreamFailed(e)) => {
+            (S::Error(e), vec![Effect::StopOutput])
         }
         // Pauza tokom učitavanja: pesma se otvori pa stoji pauzirana.
         (S::Loading { track }, I::Pause) => (

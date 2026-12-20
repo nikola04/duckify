@@ -7,6 +7,7 @@ use crate::subfile::Subfile;
 use duckify_domain::ports::{PcmStream, TrackSource};
 use duckify_domain::{SourceError, TrackId};
 use librespot_audio::{AudioDecrypt, AudioFile};
+use librespot_core::audio_key::AudioKeyError;
 use librespot_core::{Session, SpotifyId, SpotifyUri};
 use librespot_metadata::audio::{AudioFileFormat, AudioFiles, AudioItem};
 use librespot_playback::decoder::{AudioDecoder, SymphoniaDecoder};
@@ -152,6 +153,21 @@ async fn load(
     let spotify_id = SpotifyId::from_base62(id.as_str()).map_err(|_| SourceError::NotFound)?;
     let session = sessions.get().await?;
     let item = audio_item(&session, spotify_id).await?;
+    let audio_track_id = match &item.track_id {
+        SpotifyUri::Track { id } => *id,
+        _ => {
+            return Err(SourceError::Other(
+                "Spotify returned a non-track audio item for a track request".into(),
+            ));
+        }
+    };
+    if audio_track_id != spotify_id {
+        tracing::info!(
+            requested_track = %spotify_id,
+            alternative_track = %audio_track_id,
+            "using an alternative Spotify track ID"
+        );
+    }
     let (format, file_id) = preferred_formats(bitrate)
         .into_iter()
         .find_map(|f| item.files.get(&f).map(|fid| (f, *fid)))
@@ -163,11 +179,42 @@ async fn load(
     let controller = encrypted
         .get_stream_loader_controller()
         .map_err(|e| SourceError::Other(e.to_string()))?;
-    let key = match session.audio_key().request(spotify_id, file_id).await {
-        Ok(k) => Some(k),
-        Err(e) => {
-            tracing::warn!(error = %e, "no key, trying without decryption");
-            None
+    let key = match session.audio_key().request(audio_track_id, file_id).await {
+        Ok(key) => Some(key),
+        Err(error) => {
+            let denied = matches!(
+                error.error.downcast_ref::<AudioKeyError>(),
+                Some(AudioKeyError::AesKey)
+            );
+            if denied {
+                tracing::error!(
+                    requested_track = %spotify_id,
+                    key_track = %audio_track_id,
+                    format = ?format,
+                    file_id = ?file_id,
+                    country = %session.country(),
+                    account_type = session
+                        .get_user_attribute("type")
+                        .unwrap_or_else(|| "unknown".to_string()),
+                    error = %error,
+                    "Spotify rejected the audio-key request; refusing to decode encrypted audio"
+                );
+                return Err(SourceError::AccessDenied(format!(
+                    "Spotify refused the audio decryption key ({error}); this is a playback authorization failure, not a local decoder or audio-device error"
+                )));
+            }
+
+            tracing::error!(
+                requested_track = %spotify_id,
+                key_track = %audio_track_id,
+                format = ?format,
+                file_id = ?file_id,
+                error = %error,
+                "Spotify audio-key request failed; refusing to decode encrypted audio"
+            );
+            return Err(SourceError::Network(format!(
+                "Spotify audio-key request failed: {error}"
+            )));
         }
     };
     let decrypted = AudioDecrypt::new(key, encrypted);

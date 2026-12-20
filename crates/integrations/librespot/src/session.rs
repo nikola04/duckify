@@ -105,6 +105,10 @@ impl SessionManager {
                     AuthError::Network(msg)
                 }
             })?;
+        tracing::info!(
+            country = %session.country(),
+            "Spotify playback session authenticated"
+        );
         if let Ok(mut g) = self.current.lock() {
             if let Some(old) = g.replace(session.clone()) {
                 old.shutdown();

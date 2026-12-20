@@ -12,8 +12,9 @@ pub trait TrackSource: Send + Sync {
 /// Dekodiran tok interleaved `f32` uzoraka.
 pub trait PcmStream: Send {
     /// Upisuje do `out.len()` uzoraka i vraća broj upisanih (uvek ceo broj frejmova).
-    /// `0` znači kraj pesme. Sme da blokira dok čeka podatke.
-    fn read(&mut self, out: &mut [f32]) -> usize;
+    /// `Ok(0)` znači kraj pesme. Greška prekida reprodukciju te pesme. Sme da blokira
+    /// dok čeka podatke.
+    fn read(&mut self, out: &mut [f32]) -> Result<usize, SourceError>;
 
     /// Pomera poziciju. Pozicija veća od trajanja znači kraj.
     fn seek(&mut self, pos: Duration) -> Result<(), SourceError>;

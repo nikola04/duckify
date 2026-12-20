@@ -22,6 +22,8 @@ use std::time::{Duration, Instant};
 
 /// Posle ovoliko uzastopnih neuspešnih otvaranja plejer staje.
 const MAX_CONSECUTIVE_FAILURES: usize = 10;
+/// UI thread must not wait indefinitely for a decoder or audio driver during exit.
+const SHUTDOWN_WAIT: Duration = Duration::from_millis(250);
 /// "Previous" vraća na početak pesme ako je prošlo više od ovoga.
 const RESTART_THRESHOLD: Duration = Duration::from_secs(3);
 /// Najviše blokova po jednom krugu petlje, da komande ne čekaju.
@@ -90,6 +92,7 @@ impl PlayerHandle {
 pub struct Player {
     handle: PlayerHandle,
     engine: Option<JoinHandle<()>>,
+    shutdown_done: Receiver<()>,
 }
 
 impl Player {
@@ -126,16 +129,19 @@ impl Player {
                 }
             })?;
 
+        let (shutdown_tx, shutdown_done) = mpsc::sync_channel(1);
         let engine = std::thread::Builder::new()
             .name("duckify-player".into())
             .spawn(move || {
                 Engine::new(sink, config, ev_tx, load_tx).run(rx);
+                let _ = shutdown_tx.send(());
             })?;
 
         Ok((
             Self {
                 handle: PlayerHandle { tx },
                 engine: Some(engine),
+                shutdown_done,
             },
             ev_rx,
         ))
@@ -154,7 +160,11 @@ impl Drop for Player {
     fn drop(&mut self) {
         let _ = self.handle.tx.send(Msg::Shutdown);
         if let Some(t) = self.engine.take() {
-            let _ = t.join();
+            // A PcmStream read may be waiting on Spotify's network buffer, and the
+            // audio backend may be waiting on a device. Don't block the UI forever.
+            if self.shutdown_done.recv_timeout(SHUTDOWN_WAIT).is_ok() {
+                let _ = t.join();
+            }
         }
     }
 }
@@ -475,6 +485,11 @@ impl<O: AudioSink> Engine<O> {
                     track: track.clone(),
                     error: error.clone(),
                 });
+                if matches!(error, PlaybackError::Source(SourceError::AccessDenied(_))) {
+                    tracing::error!(%track, "playback authorization was denied; stopping instead of skipping tracks");
+                    self.dispatch(Input::FatalOpenFailed(track, error));
+                    return;
+                }
                 if self.failures >= MAX_CONSECUTIVE_FAILURES {
                     self.dispatch(Input::Stop);
                     return;
@@ -605,6 +620,16 @@ impl<O: AudioSink> Engine<O> {
                 break;
             }
             let info = self.mixer.render(&mut self.buf);
+            if let Some((track, error)) = info.source_error {
+                let playback_error = PlaybackError::Source(error);
+                tracing::warn!(%track, error = %playback_error, "stream decoding failed");
+                self.emit(PlayerEvent::TrackFailed {
+                    track,
+                    error: playback_error.clone(),
+                });
+                self.dispatch(Input::StreamFailed(playback_error));
+                break;
+            }
             let written = self.sink.write(&self.buf[..info.written]);
             if written < info.written {
                 tracing::warn!(
