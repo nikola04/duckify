@@ -57,7 +57,7 @@ impl TestStream {
 }
 
 impl PcmStream for TestStream {
-    fn read(&mut self, out: &mut [f32]) -> usize {
+    fn read(&mut self, out: &mut [f32]) -> Result<usize, SourceError> {
         let ch = usize::from(self.format.channels.get());
         let frames = (out.len() / ch)
             .min(self.max_read)
@@ -69,7 +69,7 @@ impl PcmStream for TestStream {
             out[i * ch..(i + 1) * ch].fill(v);
         }
         self.pos += frames as u64;
-        frames * ch
+        Ok(frames * ch)
     }
 
     fn seek(&mut self, pos: Duration) -> Result<(), SourceError> {

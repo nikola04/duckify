@@ -12,6 +12,8 @@ pub enum SourceError {
     Unavailable(String),
     #[error("not logged in")]
     NotAuthenticated,
+    #[error("access denied: {0}")]
+    AccessDenied(String),
     #[error("network error: {0}")]
     Network(String),
     #[error("decode error: {0}")]
