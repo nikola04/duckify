@@ -6,6 +6,8 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod cli;
+#[cfg(target_os = "windows")]
+mod instance;
 mod logging;
 mod media;
 mod null_sink;
@@ -15,12 +17,23 @@ mod wiring;
 use std::time::Duration;
 
 fn main() -> anyhow::Result<()> {
+    #[cfg(target_os = "windows")]
+    let _instance = match instance::acquire()? {
+        Some(instance) => instance,
+        None => return Ok(()),
+    };
+
     let args = wiring::Args::parse(std::env::args().skip(1))?;
     logging::init(args.verbose);
     // librespot uključuje rustls `ring`, a reqwest `aws-lc-rs`; kad su oba u
     // grafu, rustls ne može sam da izabere, pa ga biramo ovde, pre bilo kakve mreže.
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     tracing::info!("Duckify {}", env!("CARGO_PKG_VERSION"));
+    tracing::info!(
+        os = std::env::consts::OS,
+        arch = std::env::consts::ARCH,
+        "runtime platform"
+    );
 
     // Servisi rade na tokio runtime-u u pozadini; glavna nit ostaje za GPUI (macOS).
     let rt = tokio::runtime::Builder::new_multi_thread()
@@ -64,7 +77,8 @@ fn main() -> anyhow::Result<()> {
         }));
         duckify_views::run(handle, hooks);
         drop(app);
-        return Ok(());
+        drop(_guard);
+        rt.shutdown_background();
     }
     #[cfg(not(target_os = "windows"))]
     {
@@ -76,6 +90,7 @@ fn main() -> anyhow::Result<()> {
         });
         duckify_views::run(handle, hooks);
     }
+    #[cfg(not(target_os = "windows"))]
     drop(app);
     Ok(())
 }
