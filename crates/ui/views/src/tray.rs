@@ -10,6 +10,11 @@ use tray_icon::{
     Icon, TrayIcon, TrayIconBuilder,
 };
 
+#[cfg(target_os = "macos")]
+const TRAY_ICON_SIZE: u32 = 36;
+#[cfg(target_os = "windows")]
+const TRAY_ICON_SIZE: u32 = 16;
+
 const PREVIOUS: &str = "duckify.previous";
 const TOGGLE_PAUSE: &str = "duckify.toggle-pause";
 const NEXT: &str = "duckify.next";
@@ -78,7 +83,7 @@ pub fn install(app: AppHandle, cx: &mut App) -> mpsc::UnboundedReceiver<TrayComm
         _ => {}
     }));
 
-    let icon = match Icon::from_rgba(icon_rgba(), 16, 16) {
+    let icon = match Icon::from_rgba(icon_rgba(), TRAY_ICON_SIZE, TRAY_ICON_SIZE) {
         Ok(icon) => icon,
         Err(error) => {
             tracing::warn!(%error, "could not create playback tray icon");
@@ -105,9 +110,19 @@ pub fn install(app: AppHandle, cx: &mut App) -> mpsc::UnboundedReceiver<TrayComm
     receiver
 }
 
-/// Small generated music-note icon so the tray feature does not need a second
-/// platform-specific asset format. macOS turns it into a template icon.
-#[cfg(any(target_os = "macos", target_os = "windows"))]
+/// Transparent 2x template glyph for the macOS menu bar.
+#[cfg(target_os = "macos")]
+fn icon_rgba() -> Vec<u8> {
+    image::load_from_memory(include_bytes!(
+        "../../../../packaging/icons/duckify-menubar.png"
+    ))
+    .expect("embedded macOS status bar icon should be a valid PNG")
+    .into_rgba8()
+    .into_raw()
+}
+
+/// Small generated music-note icon for the Windows notification area.
+#[cfg(target_os = "windows")]
 fn icon_rgba() -> Vec<u8> {
     let mut rgba = vec![0; 16 * 16 * 4];
     for y in 0..16 {
