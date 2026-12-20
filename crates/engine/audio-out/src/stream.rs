@@ -29,12 +29,12 @@ impl Backend for CpalBackend {
     fn devices(&self) -> Result<Vec<String>, OutputError> {
         #[cfg(target_os = "macos")]
         {
-            return macos_output_devices();
+            macos_output_devices()
         }
 
         #[cfg(not(target_os = "macos"))]
         {
-            return other_platform_output_devices();
+            other_platform_output_devices()
         }
     }
 
@@ -52,7 +52,7 @@ impl Backend for CpalBackend {
     ) -> Result<Box<dyn OpenStream>, OutputError> {
         #[cfg(target_os = "macos")]
         {
-            return macos_open(name, render, on_error);
+            macos_open(name, render, on_error)
         }
 
         #[cfg(not(target_os = "macos"))]

@@ -123,10 +123,3 @@ fn icon_rgba() -> Vec<u8> {
     }
     rgba
 }
-
-/// No native tray backend is installed on other platforms yet.
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
-pub fn install(_app: AppHandle, _cx: &mut App) -> mpsc::UnboundedReceiver<TrayCommand> {
-    let (_, receiver) = mpsc::unbounded_channel();
-    receiver
-}

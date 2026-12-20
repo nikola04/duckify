@@ -189,17 +189,9 @@ impl RenderOnce for PillButton {
         // With an icon the right side gets a little more room (optical balance);
         // plain text is centred with equal padding.
         el = if self.icon.is_some() {
-            if self.compact {
-                el.pl(m.space_4).pr(m.space_4 + m.space_2)
-            } else {
-                el.pl(m.space_4).pr(m.space_4 + m.space_2)
-            }
+            el.pl(m.space_4).pr(m.space_4 + m.space_2)
         } else {
-            el.px(if self.compact {
-                m.space_4 + m.space_1
-            } else {
-                m.space_4 + m.space_1
-            })
+            el.px(m.space_4 + m.space_1)
         };
         if let Some(icon) = self.icon {
             el = el.child(Icon::new(icon).size(m.icon_sm).color(fg));

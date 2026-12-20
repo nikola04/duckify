@@ -12,6 +12,7 @@
 //! (to radi `bin/duckify`). Ne menja stanje mimo `AppHandle`.
 
 mod shell_vm;
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 mod tray;
 mod ui;
 pub mod vm;
@@ -130,28 +131,31 @@ pub fn run(app: AppHandle, mut hooks: Hooks) {
             .detach();
         }
         bind_keys(cx);
-        let tray_commands = tray::install(app.clone(), cx);
-        let tray_app = app.clone();
-        cx.spawn(async move |cx| {
-            let mut tray_commands = tray_commands;
-            while let Some(command) = tray_commands.recv().await {
-                match command {
-                    tray::TrayCommand::Show => {
-                        cx.update(|cx| {
-                            if cx.windows().is_empty() {
-                                open_main_window(tray_app.clone(), cx);
-                            }
-                            cx.activate(true);
-                        });
-                    }
-                    tray::TrayCommand::Quit => {
-                        cx.update(|cx| cx.quit());
-                        break;
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
+        {
+            let tray_commands = tray::install(app.clone(), cx);
+            let tray_app = app.clone();
+            cx.spawn(async move |cx| {
+                let mut tray_commands = tray_commands;
+                while let Some(command) = tray_commands.recv().await {
+                    match command {
+                        tray::TrayCommand::Show => {
+                            cx.update(|cx| {
+                                if cx.windows().is_empty() {
+                                    open_main_window(tray_app.clone(), cx);
+                                }
+                                cx.activate(true);
+                            });
+                        }
+                        tray::TrayCommand::Quit => {
+                            cx.update(|cx| cx.quit());
+                            break;
+                        }
                     }
                 }
-            }
-        })
-        .detach();
+            })
+            .detach();
+        }
         open_main_window(app.clone(), cx);
         cx.activate(true);
     });

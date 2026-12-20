@@ -171,7 +171,7 @@ impl Control {
             DeviceEvent::DevicesChanged => {
                 self.broken
                     || match &self.preferred {
-                        Some(p) => self.backend.devices().map_or(false, |devices| {
+                        Some(p) => self.backend.devices().is_ok_and(|devices| {
                             let available = devices.contains(p);
                             if self.current.as_ref() == Some(p) {
                                 // Izabrani uređaj je nestao: zatvori njegov

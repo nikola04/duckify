@@ -175,7 +175,7 @@ fn gapless_sa_fake_track_source() {
         let mut b = vec![0.0f32; 4096];
         let mut n = 0;
         loop {
-            let k = s.read(&mut b);
+            let k = s.read(&mut b).expect("test stream read");
             if k == 0 {
                 break n;
             }

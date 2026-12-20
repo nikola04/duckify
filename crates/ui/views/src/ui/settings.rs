@@ -28,6 +28,7 @@ fn row(t: &Theme, label: &str, value: impl IntoElement) -> Div {
 }
 
 /// Shared appearance dropdown for palette and language settings.
+#[allow(clippy::too_many_arguments)]
 fn settings_dropdown(
     id: &'static str,
     selected: String,
@@ -121,6 +122,7 @@ fn settings_dropdown(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn render(
     vm: &SettingsVm,
     shell: &Entity<ShellVm>,

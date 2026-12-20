@@ -388,9 +388,7 @@ impl Mixer {
     /// Meša izlaznu pesmu (ako je prelaz u toku) preko `out` koji već sadrži ulaznu.
     fn mix_fade(&mut self, out: &mut [f32]) -> Option<(TrackId, SourceError)> {
         let ch = self.channels;
-        let Some(fd) = self.fade.as_mut() else {
-            return None;
-        };
+        let fd = self.fade.as_mut()?;
         let frames = out.len() / ch;
         let a = &mut self.scratch[..frames * ch];
         let (got, error) = match fd.lane.read_into(a, ch) {

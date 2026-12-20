@@ -602,7 +602,7 @@ mod tests {
         let mut buf = vec![0.0; 1024];
         let mut total = 0;
         loop {
-            let n = s.read(&mut buf);
+            let n = s.read(&mut buf).expect("fake stream read");
             if n == 0 {
                 break;
             }
