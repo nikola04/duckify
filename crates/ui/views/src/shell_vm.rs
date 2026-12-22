@@ -3,6 +3,7 @@
 
 use crate::vm::{AuthAction, AuthDialog, AuthDialogVm, History, LibraryLayout, Route};
 use duckify_app::{AppHandle, AppState, PlayContext, QueueLocation, SessionStatus};
+use duckify_domain::ports::OutputSelector;
 use duckify_domain::{AuthError, PlaylistId, Track, TrackId};
 use duckify_theme::{AccentPalette, Appearance, Theme};
 use gpui::{ClipboardItem, Context, Pixels, Point, Task};
@@ -99,12 +100,13 @@ pub enum MenuKind {
     },
 }
 
-/// Local outputs as read when the device picker opened.
+/// Local outputs as last read from the system.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct DevicesMenu {
     pub outputs: Vec<String>,
-    /// Device playing right now.
-    pub current: Option<String>,
+    /// The system default output. Not the device of the stream: a switch happens in
+    /// the background, so right after a choice that is still the previous one.
+    pub system_default: Option<String>,
     /// The user's choice (`None` = system default).
     pub selected: Option<String>,
     /// Spotify Connect devices on the account (filled from app state at render).
@@ -112,6 +114,35 @@ pub struct DevicesMenu {
     /// Local outputs can be switched (false in demo mode).
     pub local: bool,
     pub tab: DevicesTab,
+}
+
+impl DevicesMenu {
+    fn read(o: &dyn OutputSelector, tab: DevicesTab) -> Self {
+        let menu = Self {
+            outputs: o.devices(),
+            system_default: o.system_default(),
+            selected: o.selected(),
+            connect: duckify_app::Loadable::Loading,
+            local: true,
+            tab,
+        };
+        tracing::info!(
+            target: "audio_devices",
+            devices = ?menu.outputs,
+            current = ?o.current(),
+            system_default = ?menu.system_default,
+            selected = ?menu.selected,
+            "devices panel read"
+        );
+        menu
+    }
+
+    /// The device under "System default", while that is the choice.
+    pub fn default_detail(&self) -> Option<String> {
+        self.system_default
+            .clone()
+            .filter(|_| self.selected.is_none())
+    }
 }
 
 /// A panel that can be restored after another side panel is closed.
@@ -230,7 +261,11 @@ impl ShellVm {
         if self.state.session != state.session {
             self.session_changed(&state.session, cx);
         }
+        let output_changed = self.state.playback.device != state.playback.device;
         self.state = state;
+        if output_changed && self.devices.is_some() {
+            self.devices = Some(self.read_outputs(cx));
+        }
         self.ensure_lyrics(cx);
         self.try_pending_play();
     }
@@ -592,6 +627,10 @@ impl ShellVm {
     pub fn toggle_queue(&mut self, cx: &mut Context<Self>) {
         if self.queue_open {
             self.restore_side_panel();
+            // The output may have changed while the queue covered the panel.
+            if self.devices.is_some() {
+                self.devices = Some(self.read_outputs(cx));
+            }
         } else {
             if let Some(devices) = self.devices.take() {
                 self.side_panel_stack.push(SidePanel::Devices(devices));
@@ -685,24 +724,7 @@ impl ShellVm {
                 ..DevicesMenu::default()
             };
         };
-        let outputs = o.devices();
-        let current = o.current();
-        let selected = o.selected();
-        tracing::info!(
-            target: "audio_devices",
-            devices = ?outputs,
-            current = ?current,
-            selected = ?selected,
-            "devices panel opened"
-        );
-        DevicesMenu {
-            outputs,
-            current,
-            selected,
-            connect: duckify_app::Loadable::Loading,
-            local: true,
-            tab,
-        }
+        DevicesMenu::read(o.as_ref(), tab)
     }
 
     pub fn close_devices(&mut self, cx: &mut Context<Self>) {
@@ -974,5 +996,51 @@ impl ShellVm {
             save(palette);
         }
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex;
+
+    /// The stream stays on `current`: the switch has not happened yet.
+    struct SlowSwitch {
+        default: Mutex<&'static str>,
+        selected: Mutex<Option<String>>,
+    }
+
+    impl OutputSelector for SlowSwitch {
+        fn devices(&self) -> Vec<String> {
+            vec!["Speakers".into(), "Headphones".into(), "DAC".into()]
+        }
+        fn current(&self) -> Option<String> {
+            Some("DAC".into())
+        }
+        fn system_default(&self) -> Option<String> {
+            Some(self.default.lock().unwrap().to_string())
+        }
+        fn selected(&self) -> Option<String> {
+            self.selected.lock().unwrap().clone()
+        }
+        fn select(&self, device: Option<String>) {
+            *self.selected.lock().unwrap() = device;
+        }
+    }
+
+    #[test]
+    fn system_default_names_the_default_and_not_the_previous_choice() {
+        let o = SlowSwitch {
+            default: Mutex::new("Speakers"),
+            selected: Mutex::new(Some("DAC".into())),
+        };
+        let detail = || DevicesMenu::read(&o, DevicesTab::Local).default_detail();
+        assert_eq!(detail(), None);
+
+        o.select(None);
+        assert_eq!(detail().as_deref(), Some("Speakers"));
+
+        *o.default.lock().unwrap() = "Headphones";
+        assert_eq!(detail().as_deref(), Some("Headphones"));
     }
 }

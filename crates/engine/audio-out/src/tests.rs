@@ -313,6 +313,26 @@ fn izbor_uredjaja_otvara_samo_kad_se_nesto_menja() {
 }
 
 #[test]
+fn povratak_na_podrazumevani_prebacuje_izlaz_i_prati_promene() {
+    use duckify_domain::ports::OutputSelector;
+    let config = OutputConfig {
+        device: Some("B".into()),
+        ..OutputConfig::default()
+    };
+    let (mut out, dev, watcher) = open_with(&[("A", CD), ("B", CD)], config);
+    assert_eq!(dev.active().as_deref(), Some("B"));
+
+    out.device_switch().select(None);
+    wait_event(&mut out, |e| matches!(e, SinkEvent::DeviceChanged { .. })).expect("prelaz na A");
+    assert_eq!(dev.active().as_deref(), Some("A"));
+
+    dev.set_default("B");
+    watcher.fire(DeviceEvent::DefaultOutputChanged);
+    wait_event(&mut out, |e| matches!(e, SinkEvent::DeviceChanged { .. })).expect("prelaz na B");
+    assert_eq!(dev.active().as_deref(), Some("B"));
+}
+
+#[test]
 fn drop_zatvara_stream() {
     let (out, dev, _) = open(&[("A", CD)]);
     assert!(dev.active().is_some());

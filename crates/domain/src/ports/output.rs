@@ -45,6 +45,8 @@ pub trait OutputSelector: Send + Sync {
     fn devices(&self) -> Vec<String>;
     /// Device the stream is playing on right now.
     fn current(&self) -> Option<String>;
+    /// The system default output right now, whatever the stream is playing on.
+    fn system_default(&self) -> Option<String>;
     /// The user's choice; `None` follows the system default output.
     fn selected(&self) -> Option<String>;
     /// `None` follows the system default output.
