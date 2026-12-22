@@ -20,6 +20,10 @@ pub enum Action {
         result: Result<SearchResults, CatalogError>,
     },
     PlaylistsLoading,
+    /// The playlist list saved by the last run, shown until the fresh one arrives.
+    PlaylistsCached(Vec<Playlist>),
+    /// Another account logged in: the lists on screen are not its own.
+    LibraryCleared,
     ConnectLoading,
     ConnectLoaded(Result<Vec<duckify_domain::ConnectDevice>, CatalogError>),
     PlaylistsLoaded(Result<Vec<Playlist>, CatalogError>),

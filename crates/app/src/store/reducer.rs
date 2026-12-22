@@ -51,7 +51,14 @@ pub fn reduce(state: &mut AppState, action: Action) {
                 }
             }
         }
-        Action::PlaylistsLoading => state.library.playlists = Loadable::Loading,
+        // A list already on screen stays there while it is refreshed.
+        Action::PlaylistsLoading => {
+            if state.library.playlists.loaded().is_none() {
+                state.library.playlists = Loadable::Loading;
+            }
+        }
+        Action::PlaylistsCached(list) => state.library.playlists = Loadable::Loaded(list),
+        Action::LibraryCleared => state.library = LibraryState::default(),
         Action::ConnectLoading => state.library.connect = Loadable::Loading,
         Action::ConnectLoaded(r) => {
             state.library.connect = match r {
@@ -62,6 +69,7 @@ pub fn reduce(state: &mut AppState, action: Action) {
         Action::PlaylistsLoaded(r) => {
             state.library.playlists = match r {
                 Ok(p) => Loadable::Loaded(p),
+                Err(_) if state.library.playlists.loaded().is_some() => return,
                 Err(e) => {
                     push_notice(state, e.to_string());
                     Loadable::Failed(e.to_string())

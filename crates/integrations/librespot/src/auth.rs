@@ -5,9 +5,9 @@ use crate::session::SessionManager;
 use crate::token::{to_access_token, TokenManager};
 use duckify_domain::ports::{AccessToken, AuthObserver, AuthProvider, AuthState};
 use duckify_domain::{AuthError, UserId, UserProfile};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use tokio::sync::watch;
 
 /// Cheapest Web API call that every account may make; 403 = not on the app's list.
 const PROBE_URL: &str = "https://api.spotify.com/v1/me";
@@ -17,10 +17,37 @@ pub struct LibrespotAuth {
     tokens: Arc<TokenManager>,
     /// Sopstvena Web API aplikacija; `None` = Web API koristi token sesije.
     web_tokens: Option<Arc<TokenManager>>,
-    /// Whether the Web API uses `web_tokens` (false after a 403 from the own app).
-    use_web: AtomicBool,
+    /// Which tokens the Web API uses; requests wait until the login decides.
+    web_access: watch::Sender<WebAccess>,
     state: Mutex<AuthState>,
     events: Arc<Events>,
+}
+
+/// Which login the Web API requests go through.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WebAccess {
+    /// The login has not decided yet. The playback token must not be used
+    /// meanwhile: its client ID is shared by every librespot program and mostly
+    /// answers 429, which then holds back all other requests too.
+    Undecided,
+    OwnApp,
+    /// No own app, or this account may not use it (403).
+    PlaybackToken,
+    /// Logged out, or the login failed.
+    Closed,
+}
+
+/// Waits for the login under way to decide; `Closed` means there is no login.
+async fn decided(access: &watch::Sender<WebAccess>) -> Result<WebAccess, AuthError> {
+    let mut rx = access.subscribe();
+    let access = rx
+        .wait_for(|a| *a != WebAccess::Undecided)
+        .await
+        .map_or(WebAccess::Closed, |a| *a);
+    match access {
+        WebAccess::Closed => Err(AuthError::InvalidCredentials),
+        a => Ok(a),
+    }
 }
 
 /// Undoes a login that did not finish: failed, or cancelled by dropping its future.
@@ -30,6 +57,7 @@ impl Drop for Unfinished<'_> {
     fn drop(&mut self) {
         if let Some(auth) = self.0 {
             auth.sessions.shutdown();
+            auth.web_access.send_replace(WebAccess::Closed);
             auth.set(AuthState::LoggedOut);
         }
     }
@@ -46,7 +74,7 @@ impl LibrespotAuth {
             sessions,
             tokens,
             web_tokens,
-            use_web: AtomicBool::new(false),
+            web_access: watch::Sender::new(WebAccess::Undecided),
             state: Mutex::new(AuthState::LoggedOut),
             events,
         }
@@ -119,7 +147,6 @@ impl LibrespotAuth {
     /// Forgets both logins, so the next one asks in the browser. Tries both even if
     /// one fails.
     async fn forget(&self) -> Result<(), AuthError> {
-        self.use_web.store(false, Ordering::SeqCst);
         let web = match &self.web_tokens {
             Some(web) => web.clear().await,
             None => Ok(()),
@@ -152,6 +179,7 @@ impl AuthProvider for LibrespotAuth {
 
     async fn login(&self) -> Result<UserProfile, AuthError> {
         self.set(AuthState::LoggingIn);
+        self.web_access.send_replace(WebAccess::Undecided);
         let mut unfinished = Unfinished(Some(self));
         let result = async {
             let token = self.tokens.obtain().await?;
@@ -189,7 +217,11 @@ impl AuthProvider for LibrespotAuth {
                 Some(web) => self.connect_web_api(web, &playback_account).await?,
                 None => false,
             };
-            self.use_web.store(use_web, Ordering::SeqCst);
+            self.web_access.send_replace(if use_web {
+                WebAccess::OwnApp
+            } else {
+                WebAccess::PlaybackToken
+            });
             let id = playback_account;
             Ok(UserProfile {
                 id: UserId::new(id),
@@ -207,13 +239,15 @@ impl AuthProvider for LibrespotAuth {
 
     async fn logout(&self) -> Result<(), AuthError> {
         self.sessions.shutdown();
+        self.web_access.send_replace(WebAccess::Closed);
         self.set(AuthState::LoggedOut);
         self.forget().await
     }
 
     async fn access_token(&self) -> Result<AccessToken, AuthError> {
+        let access = decided(&self.web_access).await?;
         let tokens = match &self.web_tokens {
-            Some(web) if self.use_web.load(Ordering::SeqCst) => web,
+            Some(web) if access == WebAccess::OwnApp => web,
             _ => &self.tokens,
         };
         tokens.valid().await.map(|t| to_access_token(&t))
@@ -246,5 +280,28 @@ async fn probe(access_token: &str) -> Option<(u16, Option<String>)> {
             tracing::warn!(error = %e, "Web API check failed, keeping the app");
             None
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Regression: the first request at startup went out with the shared playback
+    /// token and its 429 held back everything after it.
+    #[tokio::test]
+    async fn web_api_waits_until_the_login_decides_the_token() {
+        let access = watch::Sender::new(WebAccess::Undecided);
+        let mut waiting = Box::pin(decided(&access));
+        assert!(
+            tokio::time::timeout(Duration::from_millis(20), &mut waiting)
+                .await
+                .is_err()
+        );
+        access.send_replace(WebAccess::OwnApp);
+        assert_eq!(waiting.await, Ok(WebAccess::OwnApp));
+
+        access.send_replace(WebAccess::Closed);
+        assert_eq!(decided(&access).await, Err(AuthError::InvalidCredentials));
     }
 }

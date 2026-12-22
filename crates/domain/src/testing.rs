@@ -235,6 +235,8 @@ pub struct FakeCatalog {
     pub artists: Vec<Artist>,
     pub playlists: std::sync::Mutex<Vec<(Playlist, Vec<TrackId>)>>,
     pub saved: std::sync::Mutex<Vec<TrackId>>,
+    /// `my_playlists` fails with this until it is taken out.
+    pub playlists_fail: std::sync::Mutex<Option<CatalogError>>,
 }
 
 /// Pravi pesmu sa zadatim ID-jem, imenom, izvođačem i albumom.
@@ -422,6 +424,9 @@ impl ArtistReader for FakeCatalog {
 
 impl PlaylistReader for FakeCatalog {
     async fn my_playlists(&self, page: PageReq) -> Result<Page<Playlist>, CatalogError> {
+        if let Some(e) = self.playlists_fail.lock().expect("lock").clone() {
+            return Err(e);
+        }
         let all: Vec<_> = self
             .playlists
             .lock()
