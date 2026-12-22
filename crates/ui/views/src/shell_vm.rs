@@ -171,7 +171,10 @@ impl ShellVm {
                 }
             }
         });
-        app.load_playlists();
+        // Before the login ends there is nothing to ask with; the login itself loads them.
+        if matches!(state.session, SessionStatus::LoggedIn(_)) {
+            app.load_playlists();
+        }
         let auth_dialog = AuthDialog::for_status(&state.session);
         let layout_path = cx
             .try_global::<crate::Hooks>()

@@ -1,12 +1,13 @@
 //! Biblioteka: plejliste, albumi, omiljene pesme. Liste se pune po stranicama.
 
 use crate::bus::EventBus;
-use crate::store::{Action, CachedList, ListSource, SessionStatus};
+use crate::store::{Action, CachedList, CachedPlaylists, ListSource, SessionStatus};
 use duckify_domain::ports::{
     AlbumReader, ConnectDevices, KeyValueStore, PlaylistReader, PlaylistWriter, SavedTracks,
 };
 use duckify_domain::{
     AlbumId, CatalogError, ConnectDevice, Page, PageReq, Playlist, PlaylistId, Track, TrackId,
+    UserId,
 };
 use std::collections::HashMap;
 use std::future::Future;
@@ -18,6 +19,10 @@ use tokio::task::JoinHandle;
 const PAGE: u32 = 50;
 /// A playlist list load this recent is reused instead of loading again.
 const PLAYLISTS_DEDUPE: std::time::Duration = std::time::Duration::from_secs(30);
+/// Pause before a failed refresh is tried again while the saved playlist list is shown.
+const PLAYLISTS_RETRY: std::time::Duration = std::time::Duration::from_secs(60);
+/// Disk key of the playlist list, shown at the next start before the login ends.
+const PLAYLISTS_KEY: &str = "playlists";
 /// Zaštita od beskonačnih lista.
 const MAX_PAGES: usize = 400;
 /// Koliko dugo keširana lista važi na disku (posle toga se ne prikazuje).
@@ -84,7 +89,28 @@ impl ListCache {
         }
     }
 
-    /// Forgets every list used since the start (memory and disk) and the liked songs.
+    fn playlists(&self) -> Option<CachedPlaylists> {
+        let bytes = self.disk.as_ref()?.get(PLAYLISTS_KEY).ok()??;
+        serde_json::from_slice(&bytes)
+            .map_err(|e| tracing::debug!(error = %e, "saved playlist list unreadable"))
+            .ok()
+    }
+
+    fn put_playlists(&self, list: &CachedPlaylists) {
+        let Some(disk) = &self.disk else { return };
+        let saved = serde_json::to_vec(list)
+            .map_err(|e| e.to_string())
+            .and_then(|b| {
+                disk.put(PLAYLISTS_KEY, &b, Some(LIST_CACHE_TTL))
+                    .map_err(|e| e.to_string())
+            });
+        if let Err(e) = saved {
+            tracing::warn!(error = %e, "playlist list not saved");
+        }
+    }
+
+    /// Forgets every list used since the start (memory and disk), the playlist list
+    /// and the liked songs.
     /// Other lists on disk expire by themselves ([`LIST_CACHE_TTL`]).
     pub fn clear(&self) {
         let keys: Vec<String> = self
@@ -93,7 +119,11 @@ impl ListCache {
             .map(|mut m| m.drain().map(|(k, _)| k).collect())
             .unwrap_or_default();
         if let Some(disk) = &self.disk {
-            for k in keys.iter().map(String::as_str).chain(["list:saved"]) {
+            for k in keys
+                .iter()
+                .map(String::as_str)
+                .chain(["list:saved", PLAYLISTS_KEY])
+            {
                 let _ = disk.delete(k);
             }
         }
@@ -196,6 +226,12 @@ pub struct LibraryService<C> {
     playlists_task: Option<JoinHandle<()>>,
     /// Asked for again during the load: repeat it if this one fails.
     playlists_retry: bool,
+    /// The playlist list on screen, with changes made here; also saved on disk.
+    playlists: Option<CachedPlaylists>,
+    /// When to repeat a failed refresh of the list on screen.
+    playlists_again: Option<tokio::time::Instant>,
+    /// Account of the current login.
+    account: Option<UserId>,
     playlist_names: HashMap<PlaylistId, String>,
     own_device: Option<String>,
 }
@@ -224,6 +260,9 @@ where
             playlists_at: None,
             playlists_task: None,
             playlists_retry: false,
+            playlists: None,
+            playlists_again: None,
+            account: None,
             playlist_names: HashMap::new(),
             own_device: None,
         }
@@ -236,15 +275,20 @@ where
     }
 
     pub async fn run(mut self) {
+        self.show_saved();
         loop {
+            let again = self.playlists_again;
             tokio::select! {
                 req = self.inbox.recv() => match req {
                     Some(r) => self.handle(r).await,
                     None => break,
                 },
+                () = tokio::time::sleep_until(again.unwrap_or_else(tokio::time::Instant::now)),
+                    if again.is_some() => self.load_playlists(),
                 ev = self.events.recv() => match ev {
                     // Posle prijave odmah učitaj plejliste.
-                    Ok(Action::Session(SessionStatus::LoggedIn(_))) => {
+                    Ok(Action::Session(SessionStatus::LoggedIn(profile))) => {
+                        self.logged_in(profile.id);
                         self.handle(LibraryRequest::LoadPlaylists).await;
                         self.sync_liked();
                     }
@@ -254,13 +298,11 @@ where
                         if let Some(t) = self.open_task.take() {
                             t.abort();
                         }
-                        self.cache.clear();
-                        self.snapshots.clear();
-                        self.playlist_names.clear();
-                        self.playlists_at = None;
-                        if let Ok(mut c) = self.cursor.lock() {
-                            *c = None;
+                        if let Some(t) = self.playlists_task.take() {
+                            t.abort();
                         }
+                        self.account = None;
+                        self.forget_library();
                     }
                     // Srce u traci: proveri pesmu koja je upravo krenula.
                     Ok(Action::Player(duckify_player::PlayerEvent::TrackChanged { track, .. })) => {
@@ -273,6 +315,7 @@ where
                             t.abort();
                         }
                         self.playlists_at = None;
+                        self.playlists_again = None;
                     }
                     Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
@@ -287,8 +330,59 @@ where
         }
     }
 
+    /// Shows the playlists and liked songs saved by the last run, before any request.
+    fn show_saved(&mut self) {
+        if let Some(saved) = self.cache.playlists() {
+            // Names only: an old `snapshot_id` would make an old track list look current.
+            self.playlist_names = names(&saved.list);
+            self.bus
+                .publish(Action::PlaylistsCached(saved.list.clone()));
+            self.playlists = Some(saved);
+        }
+        if let Some(c) = self.cache.get(&ListSource::Saved) {
+            self.bus.publish(Action::LikedAll(
+                c.tracks.iter().map(|t| t.id.clone()).collect(),
+            ));
+        }
+    }
+
+    /// The saved library may belong to another account (its login expired and
+    /// someone else logged in): it goes away then.
+    fn logged_in(&mut self, account: UserId) {
+        if account.as_str().is_empty() {
+            return;
+        }
+        let owner = self.playlists.as_ref().and_then(|p| p.owner.as_ref());
+        if owner.is_some_and(|o| *o != account) {
+            self.forget_library();
+            self.bus.publish(Action::LibraryCleared);
+        }
+        self.account = Some(account);
+    }
+
+    fn forget_library(&mut self) {
+        self.cache.clear();
+        self.snapshots.clear();
+        self.playlist_names.clear();
+        self.playlists = None;
+        self.playlists_at = None;
+        self.playlists_again = None;
+        if let Ok(mut c) = self.cursor.lock() {
+            *c = None;
+        }
+    }
+
+    /// Changes the shown playlist list the same way here and on disk.
+    fn edit_playlists(&mut self, f: impl FnOnce(&mut Vec<Playlist>)) {
+        if let Some(p) = &mut self.playlists {
+            f(&mut p.list);
+            self.cache.put_playlists(p);
+        }
+    }
+
     /// Čita listu plejlisti u pozadini, da otvaranje pesama ne čeka na nju.
     fn load_playlists(&mut self) {
+        self.playlists_again = None;
         // Window start and login both ask at once: one load is enough.
         if self.playlists_task.is_some() {
             self.playlists_retry = true;
@@ -321,9 +415,27 @@ where
                     .iter()
                     .filter_map(|p| Some((p.id.clone(), p.snapshot_id.clone()?)))
                     .collect();
-                self.playlist_names = list.into_iter().map(|p| (p.id, p.name)).collect();
+                self.playlist_names = names(&list);
+                let saved = CachedPlaylists {
+                    owner: self.account.clone(),
+                    list,
+                };
+                self.cache.put_playlists(&saved);
+                self.playlists = Some(saved);
             }
             Err(_) if self.playlists_retry => self.load_playlists(),
+            // The list on screen is from an earlier load: refresh it once Spotify allows.
+            Err(e) if self.playlists.is_some() => {
+                let wait = match e {
+                    CatalogError::RateLimited {
+                        retry_after: Some(d),
+                    } => d.max(PLAYLISTS_RETRY),
+                    CatalogError::Unauthorized => return,
+                    _ => PLAYLISTS_RETRY,
+                };
+                tracing::warn!(error = %e, ?wait, "playlists not refreshed, showing the saved list");
+                self.playlists_again = Some(tokio::time::Instant::now() + wait);
+            }
             Err(_) => {}
         }
     }
@@ -424,6 +536,7 @@ where
                 match self.catalog.create(&name).await {
                     Ok(p) => {
                         let id = p.id.clone();
+                        self.edit_playlists(|l| l.insert(0, p.clone()));
                         self.bus.publish(Action::PlaylistCreated(p));
                         if !tracks.is_empty() {
                             let r = self.catalog.add(&id, &tracks).await;
@@ -462,6 +575,7 @@ where
                     self.snapshots.remove(&playlist);
                     let name = self.playlist_name(&playlist);
                     self.playlist_names.remove(&playlist);
+                    self.edit_playlists(|l| l.retain(|p| p.id != playlist));
                     self.bus.publish(Action::PlaylistDeleted(playlist));
                     self.bus.publish(Action::Toast(duckify_i18n::tf(
                         "notice.playlist_deleted",
@@ -505,17 +619,12 @@ where
         }
     }
 
-    /// Skup omiljenih: iz keša liste omiljenih, pa jedan mali zahtev (limit=1)
-    /// da se vidi da li se nešto promenilo. Cela lista se nikad ne preuzima ovde.
+    /// Skup omiljenih je već prikazan iz keša (`show_saved`); jedan mali zahtev
+    /// (limit=1) kaže da li se nešto promenilo. Cela lista se nikad ne preuzima ovde.
     fn sync_liked(&self) {
         let cached = self.cache.get(&ListSource::Saved);
-        if let Some(c) = &cached {
-            self.bus.publish(Action::LikedAll(
-                c.tracks.iter().map(|t| t.id.clone()).collect(),
-            ));
-            if is_fresh(c) {
-                return;
-            }
+        if cached.as_ref().is_some_and(is_fresh) {
+            return;
         }
         let cached_version = cached.and_then(|c| c.version);
         let (catalog, bus, cache) = (self.catalog.clone(), self.bus.clone(), self.cache.clone());
@@ -776,6 +885,12 @@ impl Cursor {
             next.offset = next.offset.saturating_sub(gone);
         }
     }
+}
+
+fn names(list: &[Playlist]) -> HashMap<PlaylistId, String> {
+    list.iter()
+        .map(|p| (p.id.clone(), p.name.clone()))
+        .collect()
 }
 
 /// What a page fetch needs from the service.

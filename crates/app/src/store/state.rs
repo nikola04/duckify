@@ -2,7 +2,7 @@
 
 use duckify_domain::ports::BrowserPrompt;
 use duckify_domain::{
-    AlbumId, AuthError, Playlist, PlaylistId, SearchResults, Track, TrackId, UserProfile,
+    AlbumId, AuthError, Playlist, PlaylistId, SearchResults, Track, TrackId, UserId, UserProfile,
 };
 use duckify_player::{QueueSnapshot, RepeatMode};
 use std::collections::{HashMap, HashSet};
@@ -190,6 +190,14 @@ pub struct CachedList {
     /// or total + newest track for liked songs). Same version = no refetch.
     #[serde(default)]
     pub version: Option<String>,
+}
+
+/// The playlist list as saved on disk.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct CachedPlaylists {
+    /// Account it belongs to, if known.
+    pub owner: Option<UserId>,
+    pub list: Vec<Playlist>,
 }
 
 impl CachedList {

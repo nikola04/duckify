@@ -10,7 +10,7 @@ use duckify_domain::ports::{
 use duckify_domain::testing::{
     fake_playlist, fake_track, FakeAuth, FakeCatalog, FakeSink, FakeTrackSource,
 };
-use duckify_domain::{AudioFormat, AuthError, SourceError, TrackId, UserProfile};
+use duckify_domain::{AudioFormat, AuthError, CatalogError, SourceError, TrackId, UserProfile};
 use std::sync::atomic::Ordering::SeqCst;
 use std::sync::Arc;
 use std::time::Duration;
@@ -560,4 +560,94 @@ async fn failed_logout_can_be_tried_again() {
     *auth.logout_fail.lock().unwrap() = None;
     h.logout();
     until(&h, |s| s.session == SessionStatus::LoggedOut).await;
+}
+
+fn saved_app(store: &Arc<MemKv>, catalog: Arc<FakeCatalog>, auth: Arc<BrowserAuth>) -> App {
+    let sink = FakeSink::new(AudioFormat::CD);
+    App::builder(FakeTrackSource::new(), sink, catalog, auth)
+        .store(store.clone())
+        .build()
+        .unwrap()
+}
+
+/// First run: loads the playlists and saves them.
+async fn load_playlists_and_quit(store: &Arc<MemKv>) {
+    let app = app_with_store(store.clone());
+    let h = app.handle();
+    h.login();
+    until(&h, |s| s.library.playlists.loaded().is_some()).await;
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while !store.0.lock().unwrap().contains_key("playlists") {
+        assert!(std::time::Instant::now() < deadline);
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn saved_playlists_show_before_the_login_ends_and_then_refresh() {
+    let store = Arc::new(MemKv::default());
+    load_playlists_and_quit(&store).await;
+
+    let (catalog, auth) = (catalog(), Arc::new(BrowserAuth::default()));
+    catalog.add_playlist(fake_playlist("p2", "Nova"), vec![]);
+    let app = saved_app(&store, catalog, auth.clone());
+    let h = app.handle();
+    h.login();
+    let s = until(&h, |s| {
+        in_browser(s) && s.library.playlists.loaded().is_some()
+    })
+    .await;
+    assert_eq!(s.library.playlists.loaded().unwrap()[0].name, "Moja lista");
+
+    auth.go.notify_one();
+    until(&h, |s| {
+        s.library.playlists.loaded().is_some_and(|l| l.len() == 2)
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn rate_limited_refresh_keeps_the_saved_playlists() {
+    let store = Arc::new(MemKv::default());
+    load_playlists_and_quit(&store).await;
+
+    let catalog = catalog();
+    *catalog.playlists_fail.lock().unwrap() = Some(CatalogError::RateLimited {
+        retry_after: Some(Duration::from_secs(40)),
+    });
+    let auth = Arc::new(BrowserAuth::default());
+    auth.go.notify_one();
+    let app = saved_app(&store, catalog, auth);
+    let h = app.handle();
+    h.login();
+    until(&h, |s| matches!(s.session, SessionStatus::LoggedIn(_))).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let s = h.state();
+    assert_eq!(s.library.playlists.loaded().unwrap().len(), 1);
+    assert!(s.notices.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn saved_playlists_of_another_account_go_away_after_login() {
+    let store = Arc::new(MemKv::default());
+    let saved = duckify_app::store::CachedPlaylists {
+        owner: Some("someone-else".into()),
+        list: vec![fake_playlist("x", "Tuđa")],
+    };
+    let bytes = serde_json::to_vec(&saved).unwrap();
+    store.0.lock().unwrap().insert("playlists".into(), bytes);
+
+    let catalog = catalog();
+    *catalog.playlists_fail.lock().unwrap() = Some(CatalogError::Network("offline".into()));
+    let auth = Arc::new(BrowserAuth::default());
+    auth.go.notify_one();
+    let app = saved_app(&store, catalog, auth);
+    let h = app.handle();
+    until(&h, |s| s.library.playlists.loaded().is_some()).await;
+    h.login();
+    until(&h, |s| {
+        matches!(s.library.playlists, duckify_app::Loadable::Failed(_))
+    })
+    .await;
+    assert!(!store.0.lock().unwrap().contains_key("playlists"));
 }
