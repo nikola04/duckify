@@ -261,3 +261,199 @@ fn skip_to_jumps_to_track_in_queue() {
         .iter()
         .any(|e| matches!(e, PlayerEvent::TrackChanged { track, .. } if track.as_str() == "b")));
 }
+
+/// Izvor kod koga test odlučuje kada se koja pesma otvori i kako čitanje prolazi.
+struct GatedSource {
+    opened: std::sync::mpsc::Sender<String>,
+    /// Ishod svakog otvaranja, redom: `true` = uspeh.
+    outcomes: Mutex<Receiver<bool>>,
+}
+
+impl duckify_domain::ports::TrackSource for GatedSource {
+    fn open(
+        &self,
+        id: &TrackId,
+    ) -> Result<Box<dyn duckify_domain::ports::PcmStream>, duckify_domain::SourceError> {
+        let _ = self.opened.send(id.to_string());
+        match self.outcomes.lock().unwrap().recv() {
+            Ok(true) => FakeTrackSource::new()
+                .with_track(id.clone(), 440.0, Duration::from_secs(60))
+                .open(id),
+            _ => Err(duckify_domain::SourceError::Network("offline".into())),
+        }
+    }
+}
+
+struct Gated {
+    player: Player,
+    events: Receiver<PlayerEvent>,
+    opened: Receiver<String>,
+    outcomes: std::sync::mpsc::Sender<bool>,
+}
+
+impl Gated {
+    fn new() -> Self {
+        let (opened_tx, opened) = std::sync::mpsc::channel();
+        let (outcomes, outcomes_rx) = std::sync::mpsc::channel();
+        let source = GatedSource {
+            opened: opened_tx,
+            outcomes: Mutex::new(outcomes_rx),
+        };
+        let sink = SharedSink::new(AudioFormat::CD.samples_for(Duration::from_millis(300)));
+        sink.start_device();
+        let (player, events) = Player::spawn(source, sink, PlayerConfig::default()).unwrap();
+        Self {
+            player,
+            events,
+            opened,
+            outcomes,
+        }
+    }
+
+    fn play(&self, ids: &[&str]) {
+        self.player.send(PlayerCommand::PlayTracks {
+            tracks: items(ids),
+            start: 0,
+            context: PlayContext::None,
+        });
+    }
+
+    fn next_opened(&self) -> String {
+        self.opened.recv_timeout(Duration::from_secs(5)).unwrap()
+    }
+
+    fn wait_paused(&self) {
+        wait_for(&self.events, |e| {
+            matches!(
+                e,
+                PlayerEvent::StateChanged(duckify_player::PlayerState::Paused { .. })
+            )
+        });
+    }
+
+    fn wait_position(&self, id: &str) {
+        wait_for(
+            &self.events,
+            |e| matches!(e, PlayerEvent::Position { track, .. } if track.as_str() == id),
+        );
+    }
+}
+
+#[test]
+fn skipping_fast_opens_only_the_chosen_track() {
+    let g = Gated::new();
+    g.play(&["a", "b", "c", "d"]);
+    assert_eq!(g.next_opened(), "a");
+    for _ in 0..3 {
+        g.player.send(PlayerCommand::Next);
+    }
+    wait_for(
+        &g.events,
+        |e| matches!(e, PlayerEvent::StateChanged(s) if s.track().is_some_and(|t| t.as_str() == "d")),
+    );
+    g.outcomes.send(true).unwrap();
+    assert_eq!(g.next_opened(), "d");
+    g.outcomes.send(true).unwrap();
+    g.wait_position("d");
+}
+
+#[test]
+fn resume_while_still_opening_waits_for_the_same_open() {
+    let g = Gated::new();
+    g.play(&["a", "b"]);
+    assert_eq!(g.next_opened(), "a");
+    g.player.send(PlayerCommand::Pause);
+    g.wait_paused();
+    g.player.send(PlayerCommand::TogglePause);
+    wait_for(&g.events, |e| {
+        matches!(
+            e,
+            PlayerEvent::StateChanged(duckify_player::PlayerState::Loading { .. })
+        )
+    });
+    // Neuspeh posle nastavka ide na sledeću pesmu, kao i bez pauze.
+    g.outcomes.send(false).unwrap();
+    assert_eq!(g.next_opened(), "b");
+    g.outcomes.send(true).unwrap();
+    g.wait_position("b");
+}
+
+#[test]
+fn resume_after_a_failed_open_tries_again() {
+    let g = Gated::new();
+    g.play(&["a"]);
+    assert_eq!(g.next_opened(), "a");
+    g.player.send(PlayerCommand::Pause);
+    g.wait_paused();
+    g.outcomes.send(false).unwrap();
+    wait_for(&g.events, |e| matches!(e, PlayerEvent::TrackFailed { .. }));
+    g.player.send(PlayerCommand::Resume);
+    assert_eq!(g.next_opened(), "a");
+    g.outcomes.send(true).unwrap();
+    g.wait_position("a");
+}
+
+#[test]
+fn failure_of_the_fading_track_does_not_stop_the_new_one() {
+    use duckify_domain::ports::{PcmStream, TrackSource};
+    use duckify_domain::testing::SineStream;
+    use duckify_domain::SourceError;
+    use duckify_mixer::{EqualPower, FadePolicy};
+
+    /// Puca u poslednjoj polovini sekunde, dakle usred prelaza.
+    struct Breaking {
+        inner: SineStream,
+        left: usize,
+    }
+    impl PcmStream for Breaking {
+        fn read(&mut self, out: &mut [f32]) -> Result<usize, SourceError> {
+            let n = out.len().min(self.left);
+            if n == 0 {
+                return Err(SourceError::Decode("broken".into()));
+            }
+            self.left -= n;
+            self.inner.read(&mut out[..n])
+        }
+        fn seek(&mut self, pos: Duration) -> Result<(), SourceError> {
+            self.inner.seek(pos)
+        }
+        fn format(&self) -> AudioFormat {
+            self.inner.format()
+        }
+        fn duration(&self) -> Option<Duration> {
+            self.inner.duration()
+        }
+    }
+    struct Source;
+    impl TrackSource for Source {
+        fn open(&self, id: &TrackId) -> Result<Box<dyn PcmStream>, SourceError> {
+            let inner = SineStream::new(AudioFormat::CD, 440.0, Duration::from_secs(2));
+            Ok(if id.as_str() == "a" {
+                Box::new(Breaking {
+                    inner,
+                    left: AudioFormat::CD.samples_for(Duration::from_millis(1500)),
+                })
+            } else {
+                Box::new(inner)
+            })
+        }
+    }
+
+    let sink = SharedSink::new(AudioFormat::CD.samples_for(Duration::from_millis(300)));
+    sink.start_device();
+    let mut cfg = PlayerConfig {
+        fade: FadePolicy::new(Duration::from_secs(1), Arc::new(EqualPower)),
+        ..Default::default()
+    };
+    cfg.mixer.preload_ahead = Duration::from_millis(1800);
+    let (p, rx) = Player::spawn(Source, sink, cfg).unwrap();
+    p.send(PlayerCommand::PlayTracks {
+        tracks: items(&["a", "b"]),
+        start: 0,
+        context: PlayContext::None,
+    });
+    let seen = wait_for(&rx, |e| matches!(e, PlayerEvent::EndOfQueue));
+    assert!(!seen
+        .iter()
+        .any(|e| matches!(e, PlayerEvent::TrackFailed { .. })));
+}

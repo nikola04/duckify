@@ -15,6 +15,7 @@ use crate::state::{transition, Effect, Input, PlaybackError, PlayerState};
 use duckify_domain::ports::{AudioSink, PcmStream, SinkEvent, TrackSource};
 use duckify_domain::{AudioFormat, SourceError, TrackId};
 use duckify_mixer::{FadeContext, FadePolicy, Mixer, MixerConfig, MixerEvent};
+use std::collections::VecDeque;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::Arc;
 use std::thread::JoinHandle;
@@ -114,7 +115,8 @@ impl Player {
         std::thread::Builder::new()
             .name("duckify-loader".into())
             .spawn(move || {
-                while let Ok(req) = load_rx.recv() {
+                let mut waiting = VecDeque::new();
+                while let Some(req) = next_request(&load_rx, &mut waiting) {
                     let _span = tracing::debug_span!("open", track = %req.track).entered();
                     let result = source.open(&req.track);
                     let msg = Msg::Loaded {
@@ -169,6 +171,27 @@ impl Drop for Player {
     }
 }
 
+/// Sledeći zahtev koji još ima smisla otvoriti; `None` kad plejera više nema.
+/// Dok se jedna pesma otvara, korisnik može da preskoči još nekoliko: otvaranje
+/// svake redom bi odložilo onu koju je stvarno izabrao.
+fn next_request(rx: &Receiver<LoadReq>, waiting: &mut VecDeque<LoadReq>) -> Option<LoadReq> {
+    if waiting.is_empty() {
+        waiting.push_back(rx.recv().ok()?);
+    }
+    waiting.extend(rx.try_iter());
+    if let Some(last_play) = waiting.iter().rposition(|r| r.purpose == Purpose::Play) {
+        waiting.drain(..last_play);
+    }
+    if let Some(last_preload) = waiting.iter().rposition(|r| r.purpose == Purpose::Preload) {
+        let mut i = 0;
+        waiting.retain(|r| {
+            i += 1;
+            r.purpose == Purpose::Play || i > last_preload
+        });
+    }
+    waiting.pop_front()
+}
+
 struct Engine<O: AudioSink> {
     sink: O,
     mixer: Mixer,
@@ -179,6 +202,8 @@ struct Engine<O: AudioSink> {
     events: Sender<PlayerEvent>,
     loader: Sender<LoadReq>,
     play_gen: u64,
+    /// Izabrana pesma se još otvara.
+    opening: bool,
     preload_gen: u64,
     /// Pesma koja se upravo otvara za traku B.
     preload_pending: Option<QueueItem>,
@@ -214,6 +239,7 @@ impl<O: AudioSink> Engine<O> {
             events,
             loader,
             play_gen: 0,
+            opening: false,
             preload_gen: 0,
             preload_pending: None,
             preload_wanted: false,
@@ -281,6 +307,7 @@ impl<O: AudioSink> Engine<O> {
                 result,
             } => {
                 if generation == self.play_gen {
+                    self.opening = false;
                     self.loaded_for_play(track, result);
                 }
             }
@@ -313,9 +340,9 @@ impl<O: AudioSink> Engine<O> {
                 self.emit_queue();
             }
             PlayerCommand::Pause => self.dispatch(Input::Pause),
-            PlayerCommand::Resume => self.dispatch(Input::Resume),
+            PlayerCommand::Resume => self.resume(),
             PlayerCommand::TogglePause => match self.state {
-                PlayerState::Paused { .. } => self.dispatch(Input::Resume),
+                PlayerState::Paused { .. } => self.resume(),
                 _ => self.dispatch(Input::Pause),
             },
             PlayerCommand::Stop => self.dispatch(Input::Stop),
@@ -402,6 +429,18 @@ impl<O: AudioSink> Engine<O> {
                     self.queue_changed();
                 }
             }
+        }
+    }
+
+    /// Pauzirana pesma možda još nije otvorena, ili otvaranje nije uspelo dok je
+    /// bila pauzirana; bez toka bi "nastavi" bilo večita tišina.
+    fn resume(&mut self) {
+        match &self.state {
+            PlayerState::Paused { .. } if self.opening => self.dispatch(Input::ResumeLoading),
+            PlayerState::Paused { track, .. } if self.mixer.current().is_none() => {
+                self.jump_to(track.clone());
+            }
+            _ => self.dispatch(Input::Resume),
         }
     }
 
@@ -559,6 +598,7 @@ impl<O: AudioSink> Engine<O> {
         match effect {
             Effect::Open(track) => {
                 self.play_gen += 1;
+                self.opening = true;
                 let _ = self.loader.send(LoadReq {
                     generation: self.play_gen,
                     purpose: Purpose::Play,
@@ -570,6 +610,7 @@ impl<O: AudioSink> Engine<O> {
             Effect::StopOutput => {
                 self.reset_preload();
                 self.play_gen += 1;
+                self.opening = false;
                 self.mixer.stop();
                 self.sink.clear();
             }
@@ -619,16 +660,20 @@ impl<O: AudioSink> Engine<O> {
             if !self.state.is_rendering() || self.sink.free_space() < self.buf.len() {
                 break;
             }
-            let info = self.mixer.render(&mut self.buf);
-            if let Some((track, error)) = info.source_error {
-                let playback_error = PlaybackError::Source(error);
-                tracing::warn!(%track, error = %playback_error, "stream decoding failed");
-                self.emit(PlayerEvent::TrackFailed {
-                    track,
-                    error: playback_error.clone(),
-                });
-                self.dispatch(Input::StreamFailed(playback_error));
-                break;
+            let mut info = self.mixer.render(&mut self.buf);
+            if let Some((track, error)) = info.source_error.take() {
+                if self.mixer.current() == Some(&track) {
+                    let playback_error = PlaybackError::Source(error);
+                    tracing::warn!(%track, error = %playback_error, "stream decoding failed");
+                    self.emit(PlayerEvent::TrackFailed {
+                        track,
+                        error: playback_error.clone(),
+                    });
+                    self.dispatch(Input::StreamFailed(playback_error));
+                    break;
+                }
+                // Pesma koja se upravo stišava ne sme da zaustavi novu.
+                tracing::warn!(%track, %error, "fading track failed to decode");
             }
             let written = self.sink.write(&self.buf[..info.written]);
             if written < info.written {
