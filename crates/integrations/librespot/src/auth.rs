@@ -1,8 +1,9 @@
 //! `AuthProvider` nad librespot sesijom i OAuth tokenima.
 
+use crate::events::Events;
 use crate::session::SessionManager;
 use crate::token::{to_access_token, TokenManager};
-use duckify_domain::ports::{AccessToken, AuthProvider, AuthState};
+use duckify_domain::ports::{AccessToken, AuthObserver, AuthProvider, AuthState};
 use duckify_domain::{AuthError, UserId, UserProfile};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -19,6 +20,19 @@ pub struct LibrespotAuth {
     /// Whether the Web API uses `web_tokens` (false after a 403 from the own app).
     use_web: AtomicBool,
     state: Mutex<AuthState>,
+    events: Arc<Events>,
+}
+
+/// Undoes a login that did not finish: failed, or cancelled by dropping its future.
+struct Unfinished<'a>(Option<&'a LibrespotAuth>);
+
+impl Drop for Unfinished<'_> {
+    fn drop(&mut self) {
+        if let Some(auth) = self.0 {
+            auth.sessions.shutdown();
+            auth.set(AuthState::LoggedOut);
+        }
+    }
 }
 
 impl LibrespotAuth {
@@ -26,6 +40,7 @@ impl LibrespotAuth {
         sessions: Arc<SessionManager>,
         tokens: Arc<TokenManager>,
         web_tokens: Option<Arc<TokenManager>>,
+        events: Arc<Events>,
     ) -> Self {
         Self {
             sessions,
@@ -33,6 +48,7 @@ impl LibrespotAuth {
             web_tokens,
             use_web: AtomicBool::new(false),
             state: Mutex::new(AuthState::LoggedOut),
+            events,
         }
     }
 
@@ -92,6 +108,25 @@ impl LibrespotAuth {
         }
     }
 
+    /// This account can't be used: without this, "try again" would silently take the
+    /// same saved login instead of letting the user pick another account.
+    async fn forget_rejected(&self) {
+        if let Err(e) = self.forget().await {
+            tracing::warn!(error = %e, "rejected login not removed");
+        }
+    }
+
+    /// Forgets both logins, so the next one asks in the browser. Tries both even if
+    /// one fails.
+    async fn forget(&self) -> Result<(), AuthError> {
+        self.use_web.store(false, Ordering::SeqCst);
+        let web = match &self.web_tokens {
+            Some(web) => web.clear().await,
+            None => Ok(()),
+        };
+        self.tokens.clear().await.and(web)
+    }
+
     fn set(&self, s: AuthState) {
         if let Ok(mut g) = self.state.lock() {
             *g = s;
@@ -107,11 +142,28 @@ impl AuthProvider for LibrespotAuth {
             .unwrap_or(AuthState::LoggedOut)
     }
 
+    fn observe(&self, observer: AuthObserver) {
+        self.events.set(observer);
+    }
+
+    fn reopen_browser(&self) {
+        self.events.reopen.notify_waiters();
+    }
+
     async fn login(&self) -> Result<UserProfile, AuthError> {
         self.set(AuthState::LoggingIn);
+        let mut unfinished = Unfinished(Some(self));
         let result = async {
             let token = self.tokens.obtain().await?;
-            self.sessions.start(&token).await?;
+            if let Err(e) = self.sessions.start(&token).await {
+                if matches!(
+                    e,
+                    AuthError::InvalidCredentials | AuthError::PremiumRequired
+                ) {
+                    self.forget_rejected().await;
+                }
+                return Err(e);
+            }
             // "premium" pokriva i Student/Family/Duo. Ako podatak ne stigne na vreme,
             // ne odbijamo prijavu: puštanje će samo javiti grešku ako nalog nije Premium.
             let premium = match self.sessions.account_type(Duration::from_secs(3)).await {
@@ -121,6 +173,7 @@ impl AuthProvider for LibrespotAuth {
                 }
                 Some(t) => {
                     tracing::warn!(account_type = %t, "account is not Premium");
+                    self.forget_rejected().await;
                     return Err(AuthError::PremiumRequired);
                 }
                 None => {
@@ -145,12 +198,9 @@ impl AuthProvider for LibrespotAuth {
             })
         }
         .await;
-        match &result {
-            Ok(p) => self.set(AuthState::LoggedIn(p.clone())),
-            Err(_) => {
-                self.sessions.shutdown();
-                self.set(AuthState::LoggedOut);
-            }
+        if let Ok(p) = &result {
+            unfinished.0 = None;
+            self.set(AuthState::LoggedIn(p.clone()));
         }
         result
     }
@@ -158,11 +208,7 @@ impl AuthProvider for LibrespotAuth {
     async fn logout(&self) -> Result<(), AuthError> {
         self.sessions.shutdown();
         self.set(AuthState::LoggedOut);
-        self.use_web.store(false, Ordering::SeqCst);
-        if let Some(web) = &self.web_tokens {
-            web.clear().await?;
-        }
-        self.tokens.clear().await
+        self.forget().await
     }
 
     async fn access_token(&self) -> Result<AccessToken, AuthError> {

@@ -372,7 +372,11 @@ pub fn build(
     let catalog = Cached::new(RateLimited::new(Retrying::new(WebApiCatalog::new(
         auth.clone(),
     )?)));
-    let mut builder = App::builder(source, output, Arc::new(catalog), auth).player_config(player);
+    let catalog = Arc::new(catalog);
+    let account_cache = catalog.clone();
+    let mut builder = App::builder(source, output, catalog, auth)
+        .player_config(player)
+        .on_sign_out(Arc::new(move || account_cache.clear()));
     // Keš na disku: liste za trenutni prikaz i sesija plejera (bez tajni).
     if let Some(p) = &paths {
         match RedbStore::open(p.cache_file()) {

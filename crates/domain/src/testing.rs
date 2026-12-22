@@ -549,6 +549,8 @@ impl SavedTracks for FakeCatalog {
 pub struct FakeAuth {
     pub fail: Option<AuthError>,
     pub state: std::sync::Mutex<Option<UserProfile>>,
+    /// `logout` fails with this until it is taken out.
+    pub logout_fail: std::sync::Mutex<Option<AuthError>>,
 }
 
 impl AuthProvider for FakeAuth {
@@ -574,7 +576,10 @@ impl AuthProvider for FakeAuth {
 
     async fn logout(&self) -> Result<(), AuthError> {
         *self.state.lock().expect("lock") = None;
-        Ok(())
+        match self.logout_fail.lock().expect("lock").clone() {
+            Some(e) => Err(e),
+            None => Ok(()),
+        }
     }
 
     async fn access_token(&self) -> Result<AccessToken, AuthError> {

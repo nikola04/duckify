@@ -245,6 +245,9 @@ pub struct PlayerService<T: TrackReader> {
     restore: Option<SavedSession>,
     /// Posle nastavka sačuvane pesme: skok na sačuvanu poziciju kad krene.
     pending_seek: Option<(TrackId, Duration)>,
+    /// Logged out, and the player has not confirmed the empty queue yet. Events it
+    /// sent before that still carry the old track.
+    signing_out: bool,
 }
 
 impl<T: TrackReader> PlayerService<T> {
@@ -301,6 +304,7 @@ impl<T: TrackReader + 'static> PlayerService<T> {
             stopped: false,
             restore,
             pending_seek: None,
+            signing_out: false,
         })
     }
 
@@ -466,6 +470,32 @@ impl<T: TrackReader + 'static> PlayerService<T> {
         self.save_session_soon();
     }
 
+    /// Stops playback and empties the queue; volume, shuffle and repeat stay.
+    fn sign_out(&mut self) {
+        self.restore = None;
+        self.pending_seek = None;
+        self.player.send(PlayerCommand::ClearQueue);
+        // An empty context stops playback and clears what comes next.
+        self.player.send(PlayerCommand::PlayTracks {
+            tracks: Vec::new(),
+            start: 0,
+            context: PlayContext::None,
+        });
+        self.signing_out = true;
+        self.forget_track();
+    }
+
+    /// Removes the track and the queue from the saved session.
+    fn forget_track(&mut self) {
+        let s = &mut self.session.session;
+        s.track = None;
+        s.meta = None;
+        s.position_ms = 0;
+        s.queue.clear();
+        s.set_context(&PlayContext::None);
+        self.save_session();
+    }
+
     pub async fn run(mut self) {
         self.restore_session();
         loop {
@@ -490,6 +520,7 @@ impl<T: TrackReader + 'static> PlayerService<T> {
                 () = wait_until(self.save_at) => self.save_session(),
                 a = self.actions.recv() => match a {
                     Ok(Action::TracksKnown(ts)) => self.learn(ts),
+                    Ok(Action::SignedOut) => self.sign_out(),
                     Ok(Action::ListPage { page: Ok(p), .. }) => self.learn(p.items),
                     Ok(Action::ListOpened { cached: Some(c), .. }) => self.learn(c.tracks.iter().cloned()),
                     Ok(Action::SearchFinished { result: Ok(r), .. }) => self.learn(r.tracks.items),
@@ -526,7 +557,15 @@ impl<T: TrackReader + 'static> PlayerService<T> {
                 .collect(),
             _ => Vec::new(),
         };
+        let emptied = self.signing_out
+            && matches!(&e, PlayerEvent::QueueChanged(q)
+                if q.current.is_none() && q.up_next.is_empty() && q.next_in_context.is_empty());
         self.bus.publish(Action::Player(e));
+        if emptied {
+            self.signing_out = false;
+            self.forget_track();
+            self.bus.publish(Action::PlaybackCleared);
+        }
         self.fetch_missing(wanted);
     }
 

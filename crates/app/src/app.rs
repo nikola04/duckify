@@ -3,7 +3,9 @@
 use crate::bus::EventBus;
 use crate::error::AppError;
 use crate::handle::AppHandle;
-use crate::services::{LibraryService, ListCache, PlayerService, SearchService, SessionService};
+use crate::services::{
+    LibraryService, ListCache, PlayerService, SearchService, SessionService, SignOutHook,
+};
 use crate::store::spawn_store;
 use duckify_domain::ports::{
     AlbumReader, ArtistReader, AudioCapture, AudioSink, AuthProvider, CatalogSearch,
@@ -52,6 +54,7 @@ pub struct AppBuilder<S, O, C, A> {
     search_debounce: Duration,
     store: Option<Arc<dyn KeyValueStore>>,
     remote: Option<Remote>,
+    on_sign_out: Option<SignOutHook>,
 }
 
 /// Another program that plays instead of the `TrackSource`.
@@ -101,6 +104,12 @@ where
         self
     }
 
+    /// Runs after a logout, for account data kept outside the app (Web API cache).
+    pub fn on_sign_out(mut self, f: SignOutHook) -> Self {
+        self.on_sign_out = Some(f);
+        self
+    }
+
     /// Pokreće plejer i servise. Mora se zvati unutar tokio runtime-a.
     pub fn build(self) -> Result<App, AppError> {
         tokio::runtime::Handle::try_current().map_err(|_| AppError::NoRuntime)?;
@@ -147,7 +156,9 @@ where
                 .own_device(own_device)
                 .run(),
             ),
-            tokio::spawn(SessionService::new(session_rx, self.auth, bus.clone()).run()),
+            tokio::spawn(
+                SessionService::new(session_rx, self.auth, bus.clone(), self.on_sign_out).run(),
+            ),
         ];
 
         let handle = AppHandle {
@@ -190,6 +201,7 @@ impl App {
             search_debounce: Duration::from_millis(450),
             store: None,
             remote: None,
+            on_sign_out: None,
         }
     }
 

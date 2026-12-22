@@ -1,11 +1,11 @@
 //! `ShellVm`: GPUI Entity koji drži poslednji `AppState` i UI stanje (ruta, panel reda,
 //! omiljene, šema). Jedan most task sluša `watch::Receiver<AppState>` i javlja promene.
 
-use crate::vm::{History, LibraryLayout, Route};
-use duckify_app::{AppHandle, AppState, PlayContext, QueueLocation};
-use duckify_domain::{PlaylistId, Track, TrackId};
+use crate::vm::{AuthAction, AuthDialog, AuthDialogVm, History, LibraryLayout, Route};
+use duckify_app::{AppHandle, AppState, PlayContext, QueueLocation, SessionStatus};
+use duckify_domain::{AuthError, PlaylistId, Track, TrackId};
 use duckify_theme::{AccentPalette, Appearance, Theme};
-use gpui::{Context, Pixels, Point, Task};
+use gpui::{ClipboardItem, Context, Pixels, Point, Task};
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
@@ -47,6 +47,12 @@ pub struct ShellVm {
     volume_anim: (f32, Instant),
     /// List to start playing as soon as its tracks arrive (play button on a home card).
     play_when_loaded: Option<Route>,
+    /// Open login or logout dialog.
+    auth_dialog: Option<AuthDialog>,
+    /// The login link was just copied (its button says so).
+    link_copied: bool,
+    /// This login sent the user to the browser, so its end brings the window back.
+    from_browser: bool,
     _bridge: Task<()>,
 }
 
@@ -166,6 +172,7 @@ impl ShellVm {
             }
         });
         app.load_playlists();
+        let auth_dialog = AuthDialog::for_status(&state.session);
         let layout_path = cx
             .try_global::<crate::Hooks>()
             .and_then(|h| h.library_layout.clone());
@@ -195,6 +202,9 @@ impl ShellVm {
             palette_menu_open: false,
             devices: None,
             play_when_loaded: None,
+            auth_dialog,
+            link_copied: false,
+            from_browser: auth_dialog == Some(AuthDialog::Browser),
             _bridge: bridge,
         };
         // Kao i svako sledeće stanje: i zatečene poruke moraju da se sklone.
@@ -214,9 +224,61 @@ impl ShellVm {
             })
             .detach();
         }
+        if self.state.session != state.session {
+            self.session_changed(&state.session, cx);
+        }
         self.state = state;
         self.ensure_lyrics(cx);
         self.try_pending_play();
+    }
+
+    // --- login and logout ---
+
+    fn session_changed(&mut self, s: &SessionStatus, cx: &mut Context<Self>) {
+        self.auth_dialog = AuthDialog::for_status(s);
+        self.link_copied = false;
+        match s {
+            SessionStatus::LoggingIn(Some(_)) => self.from_browser = true,
+            // Between the browser and the end of the login.
+            SessionStatus::LoggingIn(None) => {}
+            s => {
+                let back = match s {
+                    SessionStatus::LoggedIn(_) => true,
+                    // Nobody is at the browser any more: do not steal the focus.
+                    SessionStatus::Failed(e) => *e != AuthError::TimedOut,
+                    _ => false,
+                };
+                if std::mem::take(&mut self.from_browser) && back {
+                    cx.activate(true);
+                }
+            }
+        }
+    }
+
+    pub fn auth_dialog(&self) -> Option<AuthDialogVm> {
+        AuthDialogVm::from_state(self.auth_dialog?, &self.state, self.link_copied)
+    }
+
+    pub fn ask_logout(&mut self, cx: &mut Context<Self>) {
+        self.auth_dialog = Some(AuthDialog::ConfirmLogout);
+        cx.notify();
+    }
+
+    /// A button of the login or logout dialog.
+    pub fn auth_action(&mut self, action: AuthAction, cx: &mut Context<Self>) {
+        match action {
+            // These change the session, and that changes the dialog.
+            AuthAction::Login => self.app.login(),
+            AuthAction::CancelLogin => self.app.cancel_login(),
+            AuthAction::ReopenBrowser => self.app.reopen_browser(),
+            AuthAction::Logout => self.app.logout(),
+            AuthAction::CopyLink(url) => {
+                cx.write_to_clipboard(ClipboardItem::new_string(url));
+                self.link_copied = true;
+            }
+            AuthAction::Close => self.auth_dialog = None,
+        }
+        cx.notify();
     }
 
     /// Opens a list and plays it from the first playable track once it loads.

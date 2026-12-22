@@ -9,4 +9,4 @@ pub mod session_service;
 pub use library_service::{LibraryRequest, LibraryService, ListCache};
 pub use player_service::PlayerService;
 pub use search_service::SearchService;
-pub use session_service::{SessionRequest, SessionService};
+pub use session_service::{SessionRequest, SessionService, SignOutHook};

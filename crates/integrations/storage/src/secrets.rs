@@ -29,6 +29,8 @@ pub struct KeyringSecretStore {
     service: String,
     /// `None` dok se unos ne pročita.
     cache: Mutex<Option<HashMap<String, String>>>,
+    /// One change at a time, so two writers do not undo each other.
+    changing: Mutex<()>,
 }
 
 impl Default for KeyringSecretStore {
@@ -47,6 +49,7 @@ impl KeyringSecretStore {
         Self {
             service: service.into(),
             cache: Mutex::new(None),
+            changing: Mutex::new(()),
         }
     }
 
@@ -70,9 +73,12 @@ impl KeyringSecretStore {
             .map_err(|e| StorageError::Io(e.to_string()))?;
         if guard.is_none() {
             let map = match self.entry(BLOB_ACCOUNT)?.get_password() {
-                Ok(json) => {
-                    serde_json::from_str(&json).map_err(|e| StorageError::Corrupt(e.to_string()))?
-                }
+                // Unreadable content can never be used again; start over, or every
+                // later save and logout would fail too.
+                Ok(json) => serde_json::from_str(&json).unwrap_or_else(|e| {
+                    tracing::warn!(error = %e, "keyring item is damaged, starting empty");
+                    HashMap::new()
+                }),
                 Err(keyring::Error::NoEntry) => HashMap::new(),
                 Err(e) => return Err(map_keyring_err(e)),
             };
@@ -87,6 +93,24 @@ impl KeyringSecretStore {
         }
         let map = guard.get_or_insert_with(HashMap::new);
         Ok(f(map))
+    }
+
+    /// Changes the secrets: keyring first, then memory. A failed write leaves the
+    /// memory as it was, so trying again really writes again.
+    fn change(
+        &self,
+        f: impl FnOnce(&mut HashMap<String, String>) -> bool,
+    ) -> Result<(), StorageError> {
+        let _one = self
+            .changing
+            .lock()
+            .map_err(|e| StorageError::Io(e.to_string()))?;
+        let mut next = self.with_cache(|m| m.clone())?;
+        if !f(&mut next) {
+            return Ok(());
+        }
+        self.write(&next)?;
+        self.with_cache(|m| *m = next)
     }
 
     fn write(&self, map: &HashMap<String, String>) -> Result<(), StorageError> {
@@ -114,26 +138,11 @@ impl SecretStore for KeyringSecretStore {
     }
 
     fn set(&self, key: &str, secret: &str) -> Result<(), StorageError> {
-        let changed = self.with_cache(|m| {
-            if m.get(key).map(String::as_str) == Some(secret) {
-                None
-            } else {
-                m.insert(key.to_string(), secret.to_string());
-                Some(m.clone())
-            }
-        })?;
-        match changed {
-            Some(map) => self.write(&map),
-            None => Ok(()),
-        }
+        self.change(|m| m.insert(key.to_string(), secret.to_string()).as_deref() != Some(secret))
     }
 
     fn delete(&self, key: &str) -> Result<(), StorageError> {
-        let changed = self.with_cache(|m| m.remove(key).map(|_| m.clone()))?;
-        match changed {
-            Some(map) => self.write(&map),
-            None => Ok(()),
-        }
+        self.change(|m| m.remove(key).is_some())
     }
 }
 

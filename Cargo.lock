@@ -1514,11 +1514,14 @@ name = "duckify-librespot"
 version = "0.2.2"
 dependencies = [
  "duckify-domain",
+ "duckify-i18n",
  "librespot-audio",
  "librespot-core",
  "librespot-metadata",
  "librespot-oauth",
  "librespot-playback",
+ "oauth2",
+ "open",
  "reqwest 0.13.5",
  "serde_json",
  "symphonia",
