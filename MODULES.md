@@ -1,54 +1,54 @@
-# Duckify: moduli i pravila rada
+# Duckify: modules and working rules
 
-Arhitektura je opisana u `Arhitektura.md` (radno ime tamo je "Tonal"; ovde je **Duckify**,
-crate-ovi su `duckify-*`). Ovaj fajl kaže ko šta radi i kako se radi paralelno.
+The architecture is described in `ARCHITECTURE.md` (the working name there is "Tonal"; here it is **Duckify**,
+and the crates are `duckify-*`). This file says who does what and how to work in parallel.
 
-## Moduli
+## Modules
 
-| Crate | Putanja | Zavisi od | Faza |
+| Crate | Path | Depends on | Phase |
 |---|---|---|---|
-| `duckify-domain` | `crates/domain` | ništa | 1 (gotovo) |
-| `duckify-mixer` | `crates/engine/mixer` | domain | 1 (gotovo) |
-| `duckify-audio-out` | `crates/engine/audio-out` | domain | 1 (gotovo) |
-| `duckify-player` | `crates/engine/player` | domain, mixer | 1 (gotovo) |
-| `duckify-librespot` | `crates/integrations/librespot` | domain | 2 (gotovo) |
-| `duckify-soloist` | `crates/integrations/soloist` | domain | opciono, bira se u podešavanjima |
-| `duckify-app` | `crates/app` | domain, player | 3 (gotovo) |
-| `duckify-webapi` | `crates/integrations/webapi` | domain | 4 (gotovo) |
-| `duckify-storage` | `crates/integrations/storage` | domain | 6 (gotovo) |
-| `duckify-images` | `crates/integrations/images` | — | omoti: preuzimanje sa CDN-a + keš na disku (gotovo) |
-| `duckify-media-keys` | `crates/integrations/media-keys` | domain | 6 (gotovo) |
-| `duckify-theme/components/views` | `crates/ui/*` | app, domain, gpui | 5 (gotovo) |
-| `duckify` (bin) | `bin/duckify` | sve | svaka |
+| `duckify-domain` | `crates/domain` | nothing | 1 (done) |
+| `duckify-mixer` | `crates/engine/mixer` | domain | 1 (done) |
+| `duckify-audio-out` | `crates/engine/audio-out` | domain | 1 (done) |
+| `duckify-player` | `crates/engine/player` | domain, mixer | 1 (done) |
+| `duckify-librespot` | `crates/integrations/librespot` | domain | 2 (done) |
+| `duckify-soloist` | `crates/integrations/soloist` | domain | optional, selected in settings |
+| `duckify-app` | `crates/app` | domain, player | 3 (done) |
+| `duckify-webapi` | `crates/integrations/webapi` | domain | 4 (done) |
+| `duckify-storage` | `crates/integrations/storage` | domain | 6 (done) |
+| `duckify-images` | `crates/integrations/images` | — | cover art: CDN download + disk cache (done) |
+| `duckify-media-keys` | `crates/integrations/media-keys` | domain | 6 (done) |
+| `duckify-theme/components/views` | `crates/ui/*` | app, domain, gpui | 5 (done) |
+| `duckify` (bin) | `bin/duckify` | everything | every phase |
 
-Odstupanje od dokumenta: `engine/player` sme da zavisi od `engine/mixer` (oba su engine).
-Izlaz plejer vidi samo kroz `domain::ports::AudioSink`.
+Deviation from the document: `engine/player` may depend on `engine/mixer` (both are engine).
+The player sees the output only through `domain::ports::AudioSink`.
 
-## Ugovori
+## Contracts
 
-- Svi portovi su u `crates/domain/src/ports/`. **Ne menjaju se bez dogovora** (javi u niti
-  koja vodi projekat). Ako ti treba nešto novo, dodaj ga u svoj crate.
-- Javni API `mixer` i `audio-out` crate-a je već zapisan (tela su `todo!()`). Potpisi
-  javnih funkcija ostaju isti; interne module dodaj slobodno.
-- Lažni adapteri za testove: `duckify-domain` sa feature-om `fakes`
+- All ports live in `crates/domain/src/ports/`. **They do not change without agreement** (raise it in the thread
+  that leads the project). If you need something new, add it to your own crate.
+- The public API of the `mixer` and `audio-out` crates is already written down (the bodies are `todo!()`). The signatures
+  of public functions stay the same; add internal modules freely.
+- Fake adapters for tests: `duckify-domain` with the `fakes` feature
   (`FakeTrackSource`, `SineStream`, `FakeSink`, `track_source_contract`).
-  U `[dev-dependencies]`: `duckify-domain = { workspace = true, features = ["fakes"] }`.
+  In `[dev-dependencies]`: `duckify-domain = { workspace = true, features = ["fakes"] }`.
 
-## Pravila za paralelan rad
+## Rules for parallel work
 
-1. Svaka nit menja **samo svoj crate folder**. Root `Cargo.toml`, `Cargo.lock`, `domain`
-   i tuđi crate-ovi se ne diraju.
-2. Nova spoljna zavisnost ide u `Cargo.toml` tvog crate-a sa verzijom (npr. `rspotify = "0.15"`),
-   ne u workspace.
-3. Pre predaje: `cargo fmt`, `cargo clippy -p <crate> --all-targets -- -D warnings`,
-   `cargo test -p <crate>`. Sve mora da prolazi.
-4. `//!` na vrhu crate-a: odgovornost + šta NE radi. Greške preko `thiserror`. Bez `unwrap`
-   van testova. Komentari i poruke na srpskom.
-5. Real-time audio nit: bez alokacija, lockova i I/O-a.
+1. Each thread changes **only its own crate folder**. The root `Cargo.toml`, `Cargo.lock`, `domain`
+   and other people's crates are off limits.
+2. A new external dependency goes into your crate's `Cargo.toml` with a version (e.g. `rspotify = "0.15"`),
+   not into the workspace.
+3. Before handing over: `cargo fmt`, `cargo clippy -p <crate> --all-targets -- -D warnings`,
+   `cargo test -p <crate>`. Everything must pass.
+4. `//!` at the top of the crate: its responsibility + what it does NOT do. Errors via `thiserror`. No `unwrap`
+   outside tests. Comments and messages in Serbian.
+5. Real-time audio thread: no allocations, locks or I/O.
 
 ## Build
 
-- Rust stable novije verzije (GPUI 0.3 traži noviji rustc od 1.97): `rustup update stable`.
-- macOS: Xcode nije potreban; GPUI je sa `runtime_shaders`, pa se Metal šejderi kompajliraju pri pokretanju.
-- Pokretanje: `cargo run -p duckify` (prozor), `-- --cli` (terminal), `-- --demo` (bez Spotify-a).
-- macOS Keychain: `cargo run` potpisuje program sertifikatom „Duckify Dev“ (`scripts/dev-sign-run.sh`), pa Keychain ne pita za lozinku posle svakog builda. Sertifikat se pravi jednom u Keychain Access (Certificate Assistant → Create a Certificate, Self Signed Root, Code Signing).
+- A recent stable Rust (GPUI 0.3 needs a rustc newer than 1.97): `rustup update stable`.
+- macOS: Xcode is not required; GPUI is used with `runtime_shaders`, so Metal shaders are compiled at startup.
+- Running: `cargo run -p duckify` (window), `-- --cli` (terminal), `-- --demo` (without Spotify).
+- macOS Keychain: `cargo run` signs the program with the "Duckify Dev" certificate (`scripts/dev-sign-run.sh`), so Keychain does not ask for the password after every build. The certificate is created once in Keychain Access (Certificate Assistant → Create a Certificate, Self Signed Root, Code Signing).

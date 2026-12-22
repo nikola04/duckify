@@ -256,7 +256,7 @@ async fn cached_respects_capacity() {
     assert_eq!(http.count(), 4, "najstariji je izbačen");
 }
 
-/// Ceo lanac iz Arhitektura.md radi i daje iste portove.
+/// Ceo lanac iz ARCHITECTURE.md radi i daje iste portove.
 #[tokio::test(start_paused = true)]
 async fn full_stack_composes() {
     let http = album_route(FakeHttp::default(), too_many(1));
