@@ -367,6 +367,10 @@ impl duckify_domain::ports::OutputSelector for DeviceSwitch {
             .clone()
     }
 
+    fn system_default(&self) -> Option<String> {
+        CpalBackend.default_device()
+    }
+
     fn selected(&self) -> Option<String> {
         self.selected
             .lock()

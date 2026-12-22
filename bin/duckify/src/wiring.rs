@@ -218,6 +218,10 @@ impl OutputSelector for SavedOutput {
         self.0.current()
     }
 
+    fn system_default(&self) -> Option<String> {
+        self.0.system_default()
+    }
+
     fn selected(&self) -> Option<String> {
         self.0.selected()
     }

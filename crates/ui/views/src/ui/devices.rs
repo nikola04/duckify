@@ -153,13 +153,12 @@ pub fn render(menu: &DevicesMenu, shell: &Entity<ShellVm>, t: &Theme) -> impl In
             vec![note(duckify_i18n::t("devices.no_local"), t)]
         }
         DevicesTab::Local => {
-            let default_detail = menu.current.clone().filter(|_| menu.selected.is_none());
             let mut rows = vec![{
                 let pick = shell.clone();
                 device_row(
                     "dev-default".into(),
                     duckify_i18n::t("devices.system_default"),
-                    default_detail,
+                    menu.default_detail(),
                     menu.selected.is_none(),
                     menu.selected.is_none(),
                     false,
