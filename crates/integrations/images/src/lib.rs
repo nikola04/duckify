@@ -12,10 +12,10 @@
 //! NE radi: ne menja veličinu slika (Spotify već nudi 64/300/640 px, bira se
 //! najmanja dovoljna).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, Semaphore};
 
@@ -25,6 +25,9 @@ const MAX_PARALLEL: usize = 6;
 pub const MAX_IDLE: Duration = Duration::from_secs(45 * 24 * 3600);
 /// Upper bound for the cover folder; the least recently used go first.
 pub const MAX_BYTES: u64 = 400 * 1024 * 1024;
+const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(30);
+/// Omot koji nije preuzet (npr. bez mreže) traži se ponovo tek posle ovoliko.
+const RETRY_AFTER: Duration = Duration::from_secs(60);
 
 pub struct CoverStore {
     dir: PathBuf,
@@ -33,8 +36,8 @@ pub struct CoverStore {
     limit: Arc<Semaphore>,
     /// URL → putanja za slike za koje znamo da su na disku.
     known: Mutex<HashMap<String, PathBuf>>,
-    /// URL-ovi koji se preuzimaju ili nisu uspeli (ne pokušava se ponovo u ovoj sesiji).
-    started: Mutex<HashSet<String>>,
+    /// URL-ovi koji se preuzimaju (`None`) ili kad su poslednji put propali.
+    started: Mutex<HashMap<String, Option<Instant>>>,
     ready: mpsc::UnboundedSender<()>,
 }
 
@@ -68,8 +71,10 @@ impl CoverStore {
         if let Some(p) = self.known.lock().ok()?.get(url) {
             return Some(p.clone());
         }
-        if self.started.lock().ok()?.contains(url) {
-            return None;
+        match self.started.lock().ok()?.get(url) {
+            Some(None) => return None,
+            Some(Some(failed)) if failed.elapsed() < RETRY_AFTER => return None,
+            _ => {}
         }
         let path = self.dir.join(file_name(url)?);
         if path.is_file() {
@@ -82,7 +87,7 @@ impl CoverStore {
             self.rt.spawn_blocking(move || touch(&p));
             return Some(path);
         }
-        self.started.lock().ok()?.insert(url.to_string());
+        self.started.lock().ok()?.insert(url.to_string(), None);
         let (this, url) = (self.clone(), url.to_string());
         self.rt.spawn(async move {
             let Ok(_permit) = this.limit.clone().acquire_owned().await else {
@@ -95,7 +100,12 @@ impl CoverStore {
                     }
                     let _ = this.ready.send(());
                 }
-                Err(e) => tracing::debug!(%url, error = %e, "cover not downloaded"),
+                Err(e) => {
+                    tracing::debug!(%url, error = %e, "cover not downloaded");
+                    if let Ok(mut s) = this.started.lock() {
+                        s.insert(url, Some(Instant::now()));
+                    }
+                }
             }
         });
         None
@@ -122,13 +132,11 @@ impl CoverStore {
 
     async fn download(&self, url: &str, path: &Path) -> Result<(), String> {
         tracing::debug!(target: "api", "GET {url}");
-        self.fetch(url, path).await
-    }
-
-    async fn fetch(&self, url: &str, path: &Path) -> Result<(), String> {
         let bytes = self
             .client
             .get(url)
+            // Veza koja stane inače bi zauvek držala jedno od `MAX_PARALLEL` mesta.
+            .timeout(DOWNLOAD_TIMEOUT)
             .send()
             .await
             .and_then(reqwest::Response::error_for_status)
@@ -232,6 +240,32 @@ mod tests {
         let (store, _rx) = CoverStore::new(dir.path(), Handle::current());
         let p = store.local("https://i.scdn.co/image/abc123");
         assert_eq!(p, Some(dir.path().join("abc123.jpg")));
+    }
+
+    #[tokio::test]
+    async fn failed_cover_is_tried_again_only_after_a_while() {
+        let dir = tempfile::tempdir().unwrap();
+        let (store, _rx) = CoverStore::new(dir.path(), Handle::current());
+        let url = "http://127.0.0.1:1/abc";
+        let state = || store.started.lock().unwrap().get(url).copied();
+        assert_eq!(store.local(url), None);
+        while state() == Some(None) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let failed = state().flatten().expect("neuspeh je zapamćen");
+        store.local(url);
+        assert_eq!(state(), Some(Some(failed)), "prerano ponovljeno");
+
+        let Some(long_ago) = failed.checked_sub(RETRY_AFTER) else {
+            return;
+        };
+        store
+            .started
+            .lock()
+            .unwrap()
+            .insert(url.into(), Some(long_ago));
+        store.local(url);
+        assert_eq!(state(), Some(None), "nije ponovljeno");
     }
 
     #[test]

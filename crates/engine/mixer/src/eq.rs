@@ -114,6 +114,18 @@ impl Coeffs {
             a2: (1.0 - alpha / a) / a0,
         }
     }
+
+    /// How much the filter amplifies `freq` (linear).
+    fn response(&self, freq: f32, rate: f32) -> f64 {
+        let w = std::f64::consts::TAU * f64::from(freq / rate).min(0.49);
+        let magnitude = |c0: f32, c1: f32, c2: f32| {
+            let (c0, c1, c2) = (f64::from(c0), f64::from(c1), f64::from(c2));
+            let re = c0 + c1 * w.cos() + c2 * (2.0 * w).cos();
+            let im = c1 * w.sin() + c2 * (2.0 * w).sin();
+            re.hypot(im)
+        };
+        magnitude(self.b0, self.b1, self.b2) / magnitude(1.0, self.a1, self.a2)
+    }
 }
 
 #[derive(Clone, Copy, Default)]
@@ -170,10 +182,27 @@ impl Equalizer {
                 self.state[i] = [State::default(); MAX_CHANNELS];
             }
         }
-        // Headroom: boosting bands would clip, so lower everything by the top boost.
-        let top = gains.iter().copied().fold(0f32, f32::max);
-        self.preamp = 10f32.powf(-top / 20.0);
+        // Headroom: boosting would clip, so lower everything by the largest boost.
+        self.preamp = (1.0 / self.peak()) as f32;
         self.active = any;
+    }
+
+    /// Largest amplification of all active bands together (at least 1). Neighbouring
+    /// bands overlap, so this is more than the highest slider.
+    fn peak(&self) -> f64 {
+        let between = EQ_BANDS.windows(2).map(|w| (w[0] * w[1]).sqrt());
+        EQ_BANDS
+            .iter()
+            .copied()
+            .chain(between)
+            .map(|freq| {
+                self.bands
+                    .iter()
+                    .filter(|(on, _)| *on)
+                    .map(|(_, k)| k.response(freq, self.rate))
+                    .product::<f64>()
+            })
+            .fold(1.0, f64::max)
     }
 
     /// Filters interleaved samples in place.
@@ -260,5 +289,28 @@ mod tests {
         eq.process(&mut x);
         let peak = x[44_100..].iter().fold(0f32, |m, v| m.max(v.abs()));
         assert!(peak <= 1.0, "peak {peak}");
+    }
+
+    #[test]
+    fn neighbouring_boosts_do_not_clip() {
+        // Loud music, "bass" preset and the extreme setting: the boosts add up.
+        for gains in [
+            [6.0, 5.0, 4.0, 2.0, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0],
+            [EQ_MAX_DB; 10],
+        ] {
+            for freq in [32.0, 45.0, 64.0, 90.0, 125.0, 700.0, 1000.0] {
+                let c = EqControl::default();
+                c.set_enabled(true);
+                c.set_gains(gains);
+                let mut eq = Equalizer::new(c, 44_100, 1);
+                let mut x: Vec<f32> = sine(freq, 44_100.0, 44_100)
+                    .into_iter()
+                    .map(|v| v * 4.0)
+                    .collect();
+                eq.process(&mut x);
+                let peak = x[22_050..].iter().fold(0f32, |m, v| m.max(v.abs()));
+                assert!(peak <= 1.01, "{freq} Hz: peak {peak}");
+            }
+        }
     }
 }

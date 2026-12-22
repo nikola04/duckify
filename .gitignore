@@ -2,3 +2,4 @@
 .duckify-sync*
 .sync-*
 *.log
+.DS_Store

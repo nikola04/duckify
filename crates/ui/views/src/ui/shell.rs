@@ -18,6 +18,7 @@ use gpui::{
 };
 use std::collections::HashSet;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 actions!(
@@ -80,36 +81,62 @@ pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([KeyBinding::new("alt-f4", Quit, None)]);
 }
 
+/// Ista deljena kolekcija (poredi se adresa, ne sadržaj). Stanje pravi novu samo
+/// kad se nešto stvarno promeni.
+#[derive(Clone)]
+struct Shared<T>(Arc<T>);
+
+impl<T> PartialEq for Shared<T> {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
 /// Šta određuje izgled otvorene liste. Pozicija pesme se menja 4 puta u sekundi,
 /// a lista od 500+ redova ne sme da se pravi iznova svaki put.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq)]
 struct ListKey {
     route: Route,
-    len: usize,
+    lang: duckify_i18n::Lang,
+    tracks: Option<Shared<Vec<Track>>>,
+    liked: Shared<HashSet<TrackId>>,
     total: u32,
     complete: bool,
     error: bool,
-    title: Option<String>,
-    playlists: usize,
-    current: Option<TrackId>,
-    liked: usize,
     refreshing: bool,
+    title: Option<String>,
+    /// Ime i omot plejliste iz biblioteke.
+    playlist: Option<(String, Option<String>)>,
+    current: Option<TrackId>,
 }
 
 impl ListKey {
-    fn new(s: &AppState, route: &Route, liked: &HashSet<TrackId>) -> Self {
+    fn new(s: &AppState, route: &Route) -> Self {
         let open = s.library.open.as_ref();
+        let playlist = match route {
+            Route::Playlist(id) => s
+                .library
+                .playlists
+                .loaded()
+                .and_then(|all| all.iter().find(|p| p.id == *id))
+                .map(|p| {
+                    let cover = crate::vm::image_url(&p.images, crate::vm::COVER_LARGE);
+                    (p.name.clone(), cover)
+                }),
+            _ => None,
+        };
         Self {
             route: route.clone(),
-            len: open.map_or(0, |l| l.tracks.len()),
+            lang: duckify_i18n::lang(),
+            tracks: open.map(|l| Shared(l.tracks.clone())),
+            liked: Shared(s.library.liked.clone()),
             total: open.map_or(0, |l| l.total),
             complete: open.is_some_and(|l| l.complete),
             error: open.is_some_and(|l| l.error.is_some()),
-            title: open.and_then(|l| l.title.clone()),
-            playlists: s.library.playlists.loaded().map_or(0, |p| p.len()),
-            current: s.playback.track.clone(),
-            liked: liked.len(),
             refreshing: open.is_some_and(|l| l.refreshing),
+            title: open.and_then(|l| l.title.clone()),
+            playlist,
+            current: s.playback.track.clone(),
         }
     }
 }
@@ -118,7 +145,6 @@ impl ListKey {
 struct ListCache {
     key: ListKey,
     vm: Rc<TrackListVm>,
-    tracks: Rc<Vec<Track>>,
 }
 
 pub struct Shell {
@@ -193,20 +219,17 @@ impl Shell {
         state: &AppState,
         route: &Route,
         liked: &HashSet<TrackId>,
-    ) -> Option<(Rc<TrackListVm>, Rc<Vec<Track>>)> {
-        let key = ListKey::new(state, route, liked);
+    ) -> Option<Rc<TrackListVm>> {
+        let key = ListKey::new(state, route);
         if let Some(c) = self.list_cache.as_ref().filter(|c| c.key == key) {
-            return Some((c.vm.clone(), c.tracks.clone()));
+            return Some(c.vm.clone());
         }
-        let mut vm = TrackListVm::from_state(state, route, liked)?;
-        let tracks = Rc::new(std::mem::take(&mut vm.tracks));
-        let vm = Rc::new(vm);
+        let vm = Rc::new(TrackListVm::from_state(state, route, liked)?);
         self.list_cache = Some(ListCache {
             key,
             vm: vm.clone(),
-            tracks: tracks.clone(),
         });
-        Some((vm, tracks))
+        Some(vm)
     }
 
     /// Usklađuje broj stavki virtuelne liste; nova ruta kreće od vrha, a
@@ -434,7 +457,11 @@ impl Render for Shell {
                             .map_or_else(|| tr.id.to_string(), |a| a.id.to_string()),
                         cover_url: crate::vm::track_cover(tr, crate::vm::COVER_LARGE),
                         playing: now.playing,
-                        album: tr.album.as_ref().map(|a| a.id.clone()),
+                        album: tr
+                            .album
+                            .as_ref()
+                            .map(|a| a.id.clone())
+                            .filter(|id| !id.as_str().is_empty()),
                     },
                     None => home::Hero::Saved,
                 };
@@ -459,9 +486,10 @@ impl Render for Shell {
                 let lang_open = self.vm.read(cx).lang_menu_open();
                 let palette_open = self.vm.read(cx).palette_menu_open();
                 let eq_screen_open = route == Route::SettingsEqualizer;
-                let cache_dir = cx
+                let cache = cx
                     .try_global::<crate::Hooks>()
-                    .and_then(|h| h.cache_dir.clone());
+                    .and_then(|h| h.cache_dir.clone())
+                    .map(|dir| (dir, vm.cache_bytes()));
                 let eq = cx
                     .try_global::<crate::Hooks>()
                     .and_then(|h| h.equalizer.clone())
@@ -479,7 +507,7 @@ impl Render for Shell {
                     lang_open,
                     palette_open,
                     eq_screen_open,
-                    cache_dir,
+                    cache,
                     eq,
                 )
             }
@@ -577,19 +605,13 @@ impl Render for Shell {
         let main_scroll = match (lyrics_view, list) {
             (Some(view), _) => view,
             // Lista pesama ima svoj (virtuelni) skrol.
-            (None, Some((list_vm, tracks))) => {
+            (None, Some(list_vm)) => {
                 self.sync_list_state(&route, track_list::item_count(&list_vm), m.row_height);
                 div()
                     .flex_1()
                     .min_w(Pixels::ZERO)
                     .h_full()
-                    .child(track_list::render(
-                        list_vm,
-                        tracks,
-                        &self.list_state,
-                        &self.vm,
-                        &t,
-                    ))
+                    .child(track_list::render(list_vm, &self.list_state, &self.vm, &t))
                     .into_any_element()
             }
             (None, None) => div()

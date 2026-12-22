@@ -171,6 +171,7 @@ pub fn run(app: AppHandle, mut hooks: Hooks) {
     });
 }
 
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 fn show_or_open_main_window(app: AppHandle, cx: &mut App) {
     if let Some(window) = cx.windows().into_iter().next() {
         if window

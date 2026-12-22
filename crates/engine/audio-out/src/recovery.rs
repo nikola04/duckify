@@ -152,8 +152,13 @@ impl Control {
                     );
                     // The configured choice can differ from the actual stream
                     // after a failed open fell back to the system default.
-                    if device != self.preferred || device.as_ref() != self.current.as_ref() {
-                        self.preferred = device;
+                    let wanted = match &device {
+                        Some(name) => Some(name.clone()),
+                        None => self.backend.default_device(),
+                    };
+                    let already = !self.broken && wanted.is_some() && wanted == self.current;
+                    self.preferred = device;
+                    if !already {
                         let _ = self.reopen(true);
                     }
                 }

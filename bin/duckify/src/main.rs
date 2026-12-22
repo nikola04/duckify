@@ -69,11 +69,19 @@ fn main() -> anyhow::Result<()> {
         hooks.activation_requests = Some(activation_requests);
         let media_handle = handle.clone();
         let runtime = rt.handle().clone();
+        // Prozor se zatvara i ponovo otvara iz tray-a: tasteri prelaze na novi, a
+        // stara veza se gasi da se svaki pritisak ne bi izvršio više puta.
+        let media =
+            std::sync::Arc::new(tokio::sync::Mutex::new(None::<tokio::task::JoinHandle<()>>));
         hooks.window_handle_ready = Some(std::sync::Arc::new(move |hwnd| {
-            let media_handle = media_handle.clone();
+            let (media_handle, media) = (media_handle.clone(), media.clone());
             runtime.spawn(async move {
-                let _media = media::spawn(media_handle, Some(hwnd));
-                std::future::pending::<()>().await;
+                let mut current = media.lock().await;
+                if let Some(old) = current.take() {
+                    old.abort();
+                    let _ = old.await;
+                }
+                *current = Some(media::spawn(media_handle, Some(hwnd)));
             });
         }));
         duckify_views::run(handle, hooks);

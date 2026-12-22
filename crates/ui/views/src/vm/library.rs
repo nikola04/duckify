@@ -48,7 +48,11 @@ impl LibraryLayout {
             .map_or(Ok(()), std::fs::create_dir_all)
             .and_then(|()| {
                 let bytes = serde_json::to_vec_pretty(self).map_err(std::io::Error::other)?;
-                std::fs::write(path, bytes)
+                // Prvo pored, pa preimenovanje: prekid usred upisa ne sme da obriše
+                // korisnikove foldere.
+                let tmp = path.with_extension("tmp");
+                std::fs::write(&tmp, bytes)?;
+                std::fs::rename(&tmp, path)
             });
         if let Err(e) = r {
             tracing::warn!(error = %e, "library layout not saved");

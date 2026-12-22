@@ -38,6 +38,7 @@ pub struct ShellVm {
     /// Pending write of equalizer settings (replaced on every change).
     eq_save: Option<Task<()>>,
     eq_transition_id: u64,
+    cache_bytes: Option<u64>,
     /// Mouse is over the collapsed volume in the bottom bar (the slider shows).
     volume_hover: bool,
     /// The volume slider is being dragged (it stays open until the button is let go).
@@ -129,6 +130,25 @@ const NOTICE_TTL: std::time::Duration = std::time::Duration::from_secs(6);
 /// Short confirmations leave sooner.
 const TOAST_TTL: std::time::Duration = std::time::Duration::from_millis(2500);
 
+/// Bytes of all files in a folder and its subfolders.
+fn dir_size(path: &std::path::Path) -> u64 {
+    let Ok(entries) = std::fs::read_dir(path) else {
+        return 0;
+    };
+
+    entries
+        .filter_map(Result::ok)
+        .map(|entry| {
+            let path = entry.path();
+            match entry.file_type() {
+                Ok(kind) if kind.is_file() => entry.metadata().map_or(0, |meta| meta.len()),
+                Ok(kind) if kind.is_dir() => dir_size(&path),
+                _ => 0,
+            }
+        })
+        .sum()
+}
+
 impl ShellVm {
     pub fn new(app: AppHandle, cx: &mut Context<Self>) -> Self {
         let mut rx = app.subscribe();
@@ -153,7 +173,7 @@ impl ShellVm {
             .as_deref()
             .map(LibraryLayout::load)
             .unwrap_or_default();
-        Self {
+        let mut vm = Self {
             layout,
             layout_path,
             renaming: None,
@@ -162,11 +182,12 @@ impl ShellVm {
             lyrics_full: false,
             eq_save: None,
             eq_transition_id: 0,
+            cache_bytes: None,
             volume_hover: false,
             volume_drag: false,
             volume_anim: (0.0, Instant::now()),
             app,
-            state,
+            state: AppState::default(),
             history: History::default(),
             queue_open: true,
             side_panel_stack: Vec::new(),
@@ -175,7 +196,10 @@ impl ShellVm {
             devices: None,
             play_when_loaded: None,
             _bridge: bridge,
-        }
+        };
+        // Kao i svako sledeće stanje: i zatečene poruke moraju da se sklone.
+        vm.apply(state, cx);
+        vm
     }
 
     fn apply(&mut self, state: AppState, cx: &mut Context<Self>) {
@@ -225,9 +249,7 @@ impl ShellVm {
             return;
         }
         self.play_when_loaded = None;
-        if let Some(i) = open.tracks.iter().position(|t| t.playable) {
-            self.app.play(&open.tracks, i, context);
-        }
+        self.play_from_start(&open.tracks, context);
     }
 
     // --- čitanje ---
@@ -261,7 +283,8 @@ impl ShellVm {
 
     pub fn navigate(&mut self, route: Route, cx: &mut Context<Self>) {
         if self.history.push(route) {
-            self.enter_current();
+            self.enter_current(cx);
+            self.retry_lyrics();
             self.ensure_lyrics(cx);
             cx.notify();
         }
@@ -383,9 +406,19 @@ impl ShellVm {
         self.lyrics_full = full;
         if full {
             self.menu = None;
+            self.retry_lyrics();
         }
         self.ensure_lyrics(cx);
         cx.notify();
+    }
+
+    /// A failed lookup is tried again when the lyrics are opened again.
+    fn retry_lyrics(&mut self) {
+        if let Some(id) = &self.state.playback.track {
+            if matches!(self.lyrics.get(id), Some(LyricsState::Failed(_))) {
+                self.lyrics.remove(id);
+            }
+        }
     }
 
     /// Starts fetching the playing song's lyrics when they are shown.
@@ -436,20 +469,20 @@ impl ShellVm {
 
     pub fn back(&mut self, cx: &mut Context<Self>) {
         if self.history.back() {
-            self.enter_current();
+            self.enter_current(cx);
             cx.notify();
         }
     }
 
     pub fn forward(&mut self, cx: &mut Context<Self>) {
         if self.history.forward() {
-            self.enter_current();
+            self.enter_current(cx);
             cx.notify();
         }
     }
 
     /// Učitava podatke za ekran na koji smo upravo stigli.
-    fn enter_current(&self) {
+    fn enter_current(&mut self, cx: &mut Context<Self>) {
         match self.history.current() {
             Route::Saved => self.app.open_saved_tracks(),
             Route::Playlist(id) => self.app.open_playlist(id.clone()),
@@ -459,8 +492,35 @@ impl ShellVm {
                     self.app.load_playlists();
                 }
             }
-            Route::Search | Route::Settings | Route::SettingsEqualizer | Route::Lyrics => {}
+            Route::Settings => self.measure_cache(cx),
+            Route::Search | Route::SettingsEqualizer | Route::Lyrics => {}
         }
+    }
+
+    /// Size of the cache folder for Settings; `None` until it is measured.
+    pub fn cache_bytes(&self) -> Option<u64> {
+        self.cache_bytes
+    }
+
+    /// Thousands of files may have to be read: done in the background.
+    fn measure_cache(&mut self, cx: &mut Context<Self>) {
+        let Some(dir) = cx
+            .try_global::<crate::Hooks>()
+            .and_then(|h| h.cache_dir.clone())
+        else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let size = cx
+                .background_executor()
+                .spawn(async move { dir_size(&dir) });
+            let bytes = size.await;
+            let _ = this.update(cx, |vm, cx| {
+                vm.cache_bytes = Some(bytes);
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Toggle the queue, remembering an open devices panel underneath it.
@@ -496,6 +556,13 @@ impl ShellVm {
         }
     }
 
+    /// Plays a list from its first playable track.
+    pub fn play_from_start(&self, tracks: &[Track], context: PlayContext) {
+        if let Some(i) = tracks.iter().position(|t| t.playable) {
+            self.app.play(tracks, i, context);
+        }
+    }
+
     pub fn toggle_like(&mut self, id: TrackId, cx: &mut Context<Self>) {
         // Prikaz menja servis (odmah, pa vraća ako server odbije); ovde samo šaljemo.
         if self.liked().contains(&id) {
@@ -506,7 +573,6 @@ impl ShellVm {
         cx.notify();
     }
 
-    /// Menja jezik UI-ja odmah i pamti izbor (ako je sastavljač dao gde).
     /// Clears cached lists and covers (via the app's hook); covers reload when shown.
     pub fn clear_cache(&mut self, cx: &mut Context<Self>) {
         self.app.clear_list_cache();
@@ -518,6 +584,7 @@ impl ShellVm {
                 tracing::warn!(error = %e, "cache not cleared");
             }
         }
+        self.measure_cache(cx);
         cx.refresh_windows();
     }
 
@@ -795,6 +862,7 @@ impl ShellVm {
         }
     }
 
+    /// Menja jezik UI-ja odmah i pamti izbor (ako je sastavljač dao gde).
     pub fn set_language(&mut self, lang: duckify_i18n::Lang, cx: &mut Context<Self>) {
         self.lang_menu_open = false;
         duckify_i18n::set_lang(lang);

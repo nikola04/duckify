@@ -44,7 +44,9 @@ impl Args {
                         .next()
                         .context("--crossfade expects a number of seconds")?
                         .parse()?;
-                    out.crossfade = Some(Duration::from_secs_f64(secs));
+                    let fade = Duration::try_from_secs_f64(secs)
+                        .context("--crossfade expects zero or more seconds")?;
+                    out.crossfade = Some(fade);
                 }
                 "-h" | "--help" => {
                     println!("duckify [--cli] [--demo] [--no-audio] [--crossfade SECONDS] [-v]");

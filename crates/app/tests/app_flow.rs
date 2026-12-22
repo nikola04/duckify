@@ -173,6 +173,69 @@ async fn player_session_survives_restart_without_autoplay() {
     .await;
 }
 
+/// Pusti listu do prve pesme, pa ugasi aplikaciju.
+async fn play_playlist_and_quit(store: &Arc<MemKv>) {
+    let app = app_with_store(store.clone());
+    let h = app.handle();
+    h.open_playlist("p1".into());
+    let s = until(&h, |s| s.library.open.as_ref().is_some_and(|l| l.complete)).await;
+    let tracks = s.library.open.unwrap().tracks;
+    h.play(&tracks, 0, PlayContext::Playlist("p1".into()));
+    until(&h, |s| s.playback.status == PlaybackStatus::Playing).await;
+    h.pause();
+    until(&h, |s| s.playback.status == PlaybackStatus::Paused).await;
+    drop(app);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn next_after_restart_continues_the_saved_queue() {
+    let store = Arc::new(MemKv::default());
+    play_playlist_and_quit(&store).await;
+    let app = app_with_store(store);
+    let h = app.handle();
+    until(&h, |s| s.playback.track == Some(TrackId::new("t1"))).await;
+    h.next();
+    until(&h, |s| {
+        s.playback.status == PlaybackStatus::Playing && s.playback.track == Some(TrackId::new("t3"))
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn adding_to_queue_after_restart_keeps_the_saved_track() {
+    let store = Arc::new(MemKv::default());
+    play_playlist_and_quit(&store).await;
+    let app = app_with_store(store);
+    let h = app.handle();
+    until(&h, |s| s.playback.track == Some(TrackId::new("t1"))).await;
+    h.enqueue(&[fake_track("t3", "Nešto treće", "ar1", "al2")]);
+    until(&h, |s| !s.queue.up_next.is_empty()).await;
+    h.toggle_pause();
+    until(&h, |s| {
+        s.playback.status == PlaybackStatus::Playing && s.playback.track == Some(TrackId::new("t1"))
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn play_works_again_after_the_queue_ends() {
+    let app = app();
+    let h = app.handle();
+    let playing = |s: &AppState| s.playback.status == PlaybackStatus::Playing;
+    h.play(
+        &[fake_track("t1", "Prva pesma", "ar1", "al1")],
+        0,
+        PlayContext::None,
+    );
+    until(&h, playing).await;
+    h.next();
+    until(&h, |s| s.playback.status == PlaybackStatus::Idle).await;
+    h.toggle_pause();
+    let s = until(&h, playing).await;
+    assert_eq!(s.playback.track, Some(TrackId::new("t1")));
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn reopened_list_shows_cached_version_at_once() {
     let store = Arc::new(MemKv::default());

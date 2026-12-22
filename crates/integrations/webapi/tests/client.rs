@@ -79,6 +79,16 @@ async fn search_without_kinds_or_query_does_not_hit_network() {
 }
 
 #[tokio::test]
+async fn an_impossible_track_id_does_not_fail_the_others() {
+    let http = FakeHttp::default().route(Method::Get, "tracks", ok(fixture("several_tracks.json")));
+    let api = catalog(&http);
+    let ids = ["a", "spotify:local:Artist:Album:Song:200", "b"].map(TrackId::new);
+
+    assert!(TrackReader::tracks(&api, &ids).await.is_ok());
+    assert_eq!(query_of(&http.requests()[0])["ids"], "a,b");
+}
+
+#[tokio::test]
 async fn several_tracks_are_chunked_and_nulls_dropped() {
     let http = FakeHttp::default().route(Method::Get, "tracks", ok(fixture("several_tracks.json")));
     let api = catalog(&http);

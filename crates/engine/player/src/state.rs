@@ -67,6 +67,8 @@ pub enum Input {
     StreamFailed(PlaybackError),
     Pause,
     Resume,
+    /// Nastavak dok se pesma još otvara: nazad na čekanje, bez novog otvaranja.
+    ResumeLoading,
     Stop,
     Seek(Duration),
     /// Nova pozicija (od izlaza, što korisnik stvarno čuje).
@@ -137,6 +139,7 @@ pub fn transition(s: PlayerState, input: Input) -> (PlayerState, Vec<Effect>) {
         (S::Paused { track, pos }, I::Resume) => {
             (S::Playing { track, pos }, vec![Effect::ResumeOutput])
         }
+        (S::Paused { track, .. }, I::ResumeLoading) => (S::Loading { track }, vec![]),
 
         (S::Playing { track, .. }, I::Seek(pos)) => {
             (S::Playing { track, pos }, vec![Effect::SeekOutput(pos)])

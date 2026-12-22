@@ -130,7 +130,7 @@ pub fn render(
     lang_menu_open: bool,
     palette_menu_open: bool,
     eq_screen_open: bool,
-    cache_dir: Option<std::path::PathBuf>,
+    cache: Option<(std::path::PathBuf, Option<u64>)>,
     eq: Option<super::equalizer::EqView>,
 ) -> gpui::AnyElement {
     let (c, m) = (t.colors, t.metrics.clone());
@@ -355,20 +355,21 @@ pub fn render(
                 .justify_end()
                 .gap(m.space_3)
                 .child(
-                    muted(cache_dir.as_ref().map_or_else(
+                    muted(cache.as_ref().map_or_else(
                         || t_("settings.cache_unavailable"),
-                        |d| d.display().to_string(),
+                        |(dir, _)| dir.display().to_string(),
                     ))
                     .text_size(m.text_xs)
                     .min_w(gpui::Pixels::ZERO)
                     .truncate(),
                 )
-                .child(muted(cache_dir.as_ref().map_or_else(
+                .child(muted(cache.as_ref().map_or_else(
                     || t_("settings.cache_unavailable"),
-                    |dir| format_size(cache_size(dir)),
+                    // Still being measured.
+                    |(_, bytes)| bytes.map_or_else(|| "…".into(), format_size),
                 ))),
         ))
-        .when_some(cache_dir, |d, dir| {
+        .when_some(cache, |d, (dir, _)| {
             let open_dir = dir.clone();
             let s5 = shell.clone();
             d.child(
@@ -407,24 +408,6 @@ pub fn render(
                 .map(|(k, v)| row(t, &v, muted(k.to_string()))),
         )
         .into_any_element()
-}
-
-fn cache_size(path: &std::path::Path) -> u64 {
-    let Ok(entries) = std::fs::read_dir(path) else {
-        return 0;
-    };
-
-    entries
-        .filter_map(Result::ok)
-        .map(|entry| {
-            let path = entry.path();
-            match entry.file_type() {
-                Ok(kind) if kind.is_file() => entry.metadata().map_or(0, |meta| meta.len()),
-                Ok(kind) if kind.is_dir() => cache_size(&path),
-                _ => 0,
-            }
-        })
-        .sum()
 }
 
 fn format_size(bytes: u64) -> String {
