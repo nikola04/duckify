@@ -132,7 +132,7 @@ fn command(app: &AppHandle, line: &str) -> Result<(), String> {
         "stop" => app.stop(),
         "seek" => {
             let s: f64 = rest.parse().map_err(|_| "seek <seconds>")?;
-            app.seek(Duration::from_secs_f64(s.max(0.0)));
+            app.seek(Duration::try_from_secs_f64(s).map_err(|_| "seek <seconds>")?);
         }
         "vol" | "volume" => {
             let v: f32 = rest.parse().map_err(|_| "vol <0-100>")?;

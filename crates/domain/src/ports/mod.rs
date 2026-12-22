@@ -10,6 +10,7 @@ pub mod catalog;
 pub mod library;
 pub mod output;
 pub mod playback;
+pub mod remote;
 pub mod storage;
 pub mod system;
 
@@ -18,5 +19,6 @@ pub use catalog::*;
 pub use library::*;
 pub use output::*;
 pub use playback::*;
+pub use remote::*;
 pub use storage::*;
 pub use system::*;

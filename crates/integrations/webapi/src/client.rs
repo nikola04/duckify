@@ -188,14 +188,13 @@ impl<A: AuthProvider, H: HttpTransport> CatalogSearch for WebApiCatalog<A, H> {
 
 impl<A: AuthProvider, H: HttpTransport> TrackReader for WebApiCatalog<A, H> {
     async fn tracks(&self, ids: &[TrackId]) -> Result<Vec<Track>, CatalogError> {
+        // ID koji Spotify ne može da ima (lokalni fajl) isto je što i nepostojeća
+        // pesma: ne sme da obori upit za ostale.
+        let ids: Vec<&str> = ids.iter().filter_map(|id| seg(id.as_str()).ok()).collect();
         let mut out = Vec::with_capacity(ids.len());
         for chunk in ids.chunks(SEVERAL_TRACKS_MAX) {
-            let list = chunk
-                .iter()
-                .map(|id| seg(id.as_str()))
-                .collect::<Result<Vec<_>, _>>()?
-                .join(",");
-            let body = self.get("tracks", &[("ids", list), market()]).await?;
+            let query = [("ids", chunk.join(",")), market()];
+            let body = self.get("tracks", &query).await?;
             out.extend(mapping::several_tracks(&body)?);
         }
         Ok(out)

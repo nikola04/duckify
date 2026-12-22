@@ -80,7 +80,7 @@ impl RedbStore {
 impl KeyValueStore for RedbStore {
     fn get(&self, key: &str) -> Result<Option<Vec<u8>>, StorageError> {
         let now = self.now_ms();
-        let expired = {
+        {
             let tx = self.db.begin_read().map_err(db_err)?;
             let table = tx.open_table(TABLE).map_err(db_err)?;
             let Some(guard) = table.get(key).map_err(db_err)? else {
@@ -95,11 +95,8 @@ impl KeyValueStore for RedbStore {
             if !is_expired(raw, now) {
                 return Ok(Some(raw[HEADER..].to_vec()));
             }
-            true
-        };
-        if expired {
-            self.delete(key)?;
         }
+        self.delete(key)?;
         Ok(None)
     }
 

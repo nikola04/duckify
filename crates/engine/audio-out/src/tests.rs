@@ -295,6 +295,24 @@ fn izabrani_uredjaj_se_vraca_kad_se_ponovo_pojavi() {
 }
 
 #[test]
+fn izbor_uredjaja_otvara_samo_kad_se_nesto_menja() {
+    use duckify_domain::ports::OutputSelector;
+    let (mut out, dev, _watcher) = open(&[("A", CD), ("B", CD)]);
+    let switch = out.device_switch();
+    switch.select(None);
+    switch.select(Some("A".into()));
+    switch.select(Some("B".into()));
+    let changed = wait_event(&mut out, |e| matches!(e, SinkEvent::DeviceChanged { .. }));
+    assert_eq!(
+        changed,
+        Some(SinkEvent::DeviceChanged {
+            name: Some("B".into())
+        })
+    );
+    assert_eq!(dev.opens(), 2);
+}
+
+#[test]
 fn drop_zatvara_stream() {
     let (out, dev, _) = open(&[("A", CD)]);
     assert!(dev.active().is_some());

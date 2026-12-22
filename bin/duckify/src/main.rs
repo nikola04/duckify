@@ -51,7 +51,7 @@ fn main() -> anyhow::Result<()> {
         duckify_i18n::set_lang(lang);
     }
     let eq = wiring::eq_control(&cfg);
-    let (app, outputs) = wiring::build(&args, cfg, paths, &eq)?;
+    let (app, outputs, engine) = wiring::build(&args, cfg, paths, &eq)?;
     let handle = app.handle();
 
     if args.cli {
@@ -62,18 +62,33 @@ fn main() -> anyhow::Result<()> {
     // Medijski tasteri na macOS-u stižu tek kad GPUI pokrene run loop, pa ih
     // kačimo malo posle starta prozora.
     handle.login();
-    let hooks = wiring::ui_hooks(&args, rt.handle().clone(), outputs, eq, accent_palette);
+    let hooks = wiring::ui_hooks(
+        &args,
+        rt.handle().clone(),
+        outputs,
+        eq,
+        accent_palette,
+        engine,
+    );
     #[cfg(target_os = "windows")]
     {
         let mut hooks = hooks;
         hooks.activation_requests = Some(activation_requests);
         let media_handle = handle.clone();
         let runtime = rt.handle().clone();
+        // Prozor se zatvara i ponovo otvara iz tray-a: tasteri prelaze na novi, a
+        // stara veza se gasi da se svaki pritisak ne bi izvršio više puta.
+        let media =
+            std::sync::Arc::new(tokio::sync::Mutex::new(None::<tokio::task::JoinHandle<()>>));
         hooks.window_handle_ready = Some(std::sync::Arc::new(move |hwnd| {
-            let media_handle = media_handle.clone();
+            let (media_handle, media) = (media_handle.clone(), media.clone());
             runtime.spawn(async move {
-                let _media = media::spawn(media_handle, Some(hwnd));
-                std::future::pending::<()>().await;
+                let mut current = media.lock().await;
+                if let Some(old) = current.take() {
+                    old.abort();
+                    let _ = old.await;
+                }
+                *current = Some(media::spawn(media_handle, Some(hwnd)));
             });
         }));
         duckify_views::run(handle, hooks);

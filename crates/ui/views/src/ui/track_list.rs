@@ -11,6 +11,7 @@ use duckify_domain::Track;
 use duckify_theme::Theme;
 use gpui::{div, list, prelude::*, px, AnyElement, Div, Entity, FontWeight, ListState, Pixels};
 use std::rc::Rc;
+use std::sync::Arc;
 
 /// Zaglavlje kolona (#, Naslov, Album, Trajanje).
 fn column_header(t: &Theme) -> Div {
@@ -62,7 +63,7 @@ fn track_row(
     id_prefix: &'static str,
     i: usize,
     row: &TrackRowData,
-    tracks: &Rc<Vec<Track>>,
+    tracks: &Arc<Vec<Track>>,
     context: &PlayContext,
     shell: &Entity<ShellVm>,
 ) -> TrackRow {
@@ -98,7 +99,7 @@ fn track_row(
 pub fn rows(
     id_prefix: &'static str,
     rows: &[TrackRowData],
-    tracks: Rc<Vec<Track>>,
+    tracks: &Arc<Vec<Track>>,
     context: PlayContext,
     shell: &Entity<ShellVm>,
     t: &Theme,
@@ -110,17 +111,17 @@ pub fn rows(
         .children(
             rows.iter()
                 .enumerate()
-                .map(|(i, row)| track_row(id_prefix, i, row, &tracks, &context, shell)),
+                .map(|(i, row)| track_row(id_prefix, i, row, tracks, &context, shell)),
         )
         .into_any_element()
 }
 
 /// Gornji deo ekrana: veliki omot, naslov, Pusti / Nasumično.
-fn hero(vm: &TrackListVm, tracks: &Rc<Vec<Track>>, shell: &Entity<ShellVm>, t: &Theme) -> Div {
+fn hero(vm: &TrackListVm, shell: &Entity<ShellVm>, t: &Theme) -> Div {
     let (c, m) = (t.colors, t.metrics.clone());
 
     let (s_play, s_shuffle) = (shell.clone(), shell.clone());
-    let (tr1, tr2) = (tracks.clone(), tracks.clone());
+    let (tr1, tr2) = (vm.tracks.clone(), vm.tracks.clone());
     let (ctx1, ctx2) = (vm.context.clone(), vm.context.clone());
     let playlist = match &vm.context {
         PlayContext::Playlist(p) => Some(p.clone()),
@@ -224,7 +225,9 @@ fn hero(vm: &TrackListVm, tracks: &Rc<Vec<Track>>, shell: &Entity<ShellVm>, t: &
                             PillButton::new("list-play", duckify_i18n::t("list.play"))
                                 .icon(IconName::Play)
                                 .style(PillStyle::Primary)
-                                .on_click(move |_, cx| s_play.read(cx).play(&tr1, 0, ctx1.clone())),
+                                .on_click(move |_, cx| {
+                                    s_play.read(cx).play_from_start(&tr1, ctx1.clone())
+                                }),
                         )
                         .child(
                             PillButton::new("list-shuffle", duckify_i18n::t("list.shuffle"))
@@ -232,7 +235,7 @@ fn hero(vm: &TrackListVm, tracks: &Rc<Vec<Track>>, shell: &Entity<ShellVm>, t: &
                                 .on_click(move |_, cx| {
                                     let s = s_shuffle.read(cx);
                                     s.app().set_shuffle(true);
-                                    s.play(&tr2, 0, ctx2.clone());
+                                    s.play_from_start(&tr2, ctx2.clone());
                                 }),
                         )
                         .when_some(playlist, |d, id| {
@@ -269,7 +272,6 @@ pub fn item_count(vm: &TrackListVm) -> usize {
 /// naslov, kolone), ostale su redovi. Stanje (`ListState`) drži Shell.
 pub fn render(
     vm: Rc<TrackListVm>,
-    tracks: Rc<Vec<Track>>,
     state: &ListState,
     shell: &Entity<ShellVm>,
     t: &Theme,
@@ -296,7 +298,7 @@ pub fn render(
             // Blok (ne flex) kao i omotač reda: deca se rastežu do pune širine.
             return div()
                 .w_full()
-                .child(hero(&vm, &tracks, &shell, &t).w_full())
+                .child(hero(&vm, &shell, &t).w_full())
                 .child(
                     // Top of the rounded card that holds the rows.
                     div().w_full().px(m.space_6).pt(m.space_4).child(
@@ -335,7 +337,14 @@ pub fn render(
                             .px(m.space_4)
                             .bg(t.colors.card)
                             .when(last, |d| d.rounded_b(m.radius_xl).pb(m.space_4))
-                            .child(track_row("track", row, data, &tracks, &vm.context, &shell)),
+                            .child(track_row(
+                                "track",
+                                row,
+                                data,
+                                &vm.tracks,
+                                &vm.context,
+                                &shell,
+                            )),
                     )
                     .into_any_element()
             }

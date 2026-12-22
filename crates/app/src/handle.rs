@@ -192,6 +192,11 @@ impl AppHandle {
         self.lib(LibraryRequest::LoadMore(source));
     }
 
+    /// Shows a message to the user.
+    pub fn notice(&self, message: String) {
+        self.bus.publish(crate::store::Action::Notice(message));
+    }
+
     /// Reads the account's Spotify Connect devices.
     pub fn load_devices(&self) {
         self.lib(LibraryRequest::LoadDevices);

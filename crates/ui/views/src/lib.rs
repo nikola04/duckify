@@ -48,6 +48,10 @@ pub struct Hooks {
     pub clear_cache: Option<std::sync::Arc<dyn Fn() -> Result<(), String> + Send + Sync>>,
     /// Equalizer in Settings (absent = no audio output to shape).
     pub equalizer: Option<std::sync::Arc<dyn EqualizerHook>>,
+    /// Choice of the player and its setup (absent = no choice on this computer).
+    pub engine: Option<std::sync::Arc<dyn EngineHook>>,
+    /// The state behind `engine` changed; the window is then redrawn.
+    pub engine_changed: Option<mpsc::UnboundedReceiver<()>>,
     /// Looks up lyrics (LRCLIB) on the app's runtime; the answer comes on the receiver.
     pub lyrics: Option<LyricsLookup>,
     /// Where library folders are kept (`library.json`); without it they last one run.
@@ -78,6 +82,31 @@ pub trait EqualizerHook: Send + Sync {
     fn save(&self);
 }
 
+/// Spotify's own player (Soloist) as an alternative to the built-in one.
+pub trait EngineHook: Send + Sync {
+    /// The saved choice; used from the next start.
+    fn selected(&self) -> bool;
+    fn select(&self, soloist: bool);
+    /// State of Soloist in this run; `None` = this run uses the built-in player.
+    fn status(&self) -> Option<EngineStatus>;
+    /// Whether the equalizer and the output picker work with Soloist here.
+    fn captures_audio(&self) -> bool;
+    /// `false` = this is not an API key.
+    fn set_key(&self, key: &str) -> bool;
+    fn retry(&self);
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum EngineStatus {
+    NeedsKey,
+    Downloading,
+    Starting,
+    /// Has to be picked once in a Spotify app, under this name.
+    Pairing(String),
+    Ready,
+    Failed(String),
+}
+
 /// Starts a lyrics lookup; `Ok(None)` = no lyrics known for the song.
 pub type LyricsLookup = std::sync::Arc<
     dyn Fn(
@@ -102,6 +131,7 @@ const WINDOW_MIN: (f32, f32) = (880., 560.);
 /// podešavanja, keš na disku).
 pub fn run(app: AppHandle, mut hooks: Hooks) {
     let covers = hooks.covers.take();
+    let engine_changed = hooks.engine_changed.take();
     #[cfg(target_os = "windows")]
     let activation_requests = hooks.activation_requests.take();
     let application = gpui_platform::application().with_assets(IconAssets);
@@ -130,6 +160,14 @@ pub fn run(app: AppHandle, mut hooks: Hooks) {
                         .timer(std::time::Duration::from_millis(100))
                         .await;
                     while ready.try_recv().is_ok() {}
+                    cx.update(|cx| cx.refresh_windows());
+                }
+            })
+            .detach();
+        }
+        if let Some(mut changed) = engine_changed {
+            cx.spawn(async move |cx| {
+                while changed.recv().await.is_some() {
                     cx.update(|cx| cx.refresh_windows());
                 }
             })
@@ -171,6 +209,7 @@ pub fn run(app: AppHandle, mut hooks: Hooks) {
     });
 }
 
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 fn show_or_open_main_window(app: AppHandle, cx: &mut App) {
     if let Some(window) = cx.windows().into_iter().next() {
         if window

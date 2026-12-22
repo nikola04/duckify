@@ -6,6 +6,7 @@ use duckify_components::{format_duration, format_total, TrackRowData};
 use duckify_domain::{Track, TrackId};
 use duckify_i18n::t;
 use std::collections::HashSet;
+use std::sync::Arc;
 use std::time::Duration;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -17,7 +18,7 @@ pub struct TrackListVm {
     pub cover_seed: String,
     pub cover_url: Option<String>,
     pub rows: Vec<TrackRowData>,
-    pub tracks: Vec<Track>,
+    pub tracks: Arc<Vec<Track>>,
     pub context: PlayContext,
     pub loading: bool,
     pub error: Option<String>,
@@ -111,7 +112,7 @@ impl TrackListVm {
                 cover_seed: seed,
                 cover_url: None,
                 rows: Vec::new(),
-                tracks: Vec::new(),
+                tracks: Arc::default(),
                 context,
                 loading: true,
                 error: None,
@@ -180,10 +181,10 @@ mod tests {
         s.library.open = Some(TrackList {
             source: ListSource::Playlist(PlaylistId::new("p1")),
             title: Some("Noćna vožnja".into()),
-            tracks: vec![
+            tracks: Arc::new(vec![
                 fake_track("t1", "Prva", "A", "al1"),
                 fake_track("t2", "Druga", "B", "al1"),
-            ],
+            ]),
             total: 2,
             complete: true,
             error: None,

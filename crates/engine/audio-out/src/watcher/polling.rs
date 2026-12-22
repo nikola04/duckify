@@ -39,8 +39,10 @@ impl PollingWatcher {
         Self::new(Duration::from_millis(250), || {
             let host = cpal::default_host();
             let default = host.default_output_device().and_then(|d| d.name().ok());
+            // Dovoljna su imena: `output_devices()` bi svaki put pitao svaki uređaj
+            // za podržane formate.
             let all = host
-                .output_devices()
+                .devices()
                 .map(|ds| ds.filter_map(|d| d.name().ok()).collect())
                 .unwrap_or_default();
             (default, all)

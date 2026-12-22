@@ -4,12 +4,13 @@ use duckify_app::{
     App, AppHandle, AppState, ListSource, PlayContext, PlaybackStatus, SessionStatus,
 };
 use duckify_domain::ports::{
-    AccessToken, AuthEvent, AuthObserver, AuthProvider, AuthState, BrowserPrompt,
+    AccessToken, AuthEvent, AuthObserver, AuthProvider, AuthState, BrowserPrompt, RemoteCommand,
+    RemoteEvent, RemotePlayer,
 };
 use duckify_domain::testing::{
     fake_playlist, fake_track, FakeAuth, FakeCatalog, FakeSink, FakeTrackSource,
 };
-use duckify_domain::{AudioFormat, AuthError, TrackId, UserProfile};
+use duckify_domain::{AudioFormat, AuthError, SourceError, TrackId, UserProfile};
 use std::sync::atomic::Ordering::SeqCst;
 use std::sync::Arc;
 use std::time::Duration;
@@ -177,6 +178,69 @@ async fn player_session_survives_restart_without_autoplay() {
     .await;
 }
 
+/// Pusti listu do prve pesme, pa ugasi aplikaciju.
+async fn play_playlist_and_quit(store: &Arc<MemKv>) {
+    let app = app_with_store(store.clone());
+    let h = app.handle();
+    h.open_playlist("p1".into());
+    let s = until(&h, |s| s.library.open.as_ref().is_some_and(|l| l.complete)).await;
+    let tracks = s.library.open.unwrap().tracks;
+    h.play(&tracks, 0, PlayContext::Playlist("p1".into()));
+    until(&h, |s| s.playback.status == PlaybackStatus::Playing).await;
+    h.pause();
+    until(&h, |s| s.playback.status == PlaybackStatus::Paused).await;
+    drop(app);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn next_after_restart_continues_the_saved_queue() {
+    let store = Arc::new(MemKv::default());
+    play_playlist_and_quit(&store).await;
+    let app = app_with_store(store);
+    let h = app.handle();
+    until(&h, |s| s.playback.track == Some(TrackId::new("t1"))).await;
+    h.next();
+    until(&h, |s| {
+        s.playback.status == PlaybackStatus::Playing && s.playback.track == Some(TrackId::new("t3"))
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn adding_to_queue_after_restart_keeps_the_saved_track() {
+    let store = Arc::new(MemKv::default());
+    play_playlist_and_quit(&store).await;
+    let app = app_with_store(store);
+    let h = app.handle();
+    until(&h, |s| s.playback.track == Some(TrackId::new("t1"))).await;
+    h.enqueue(&[fake_track("t3", "Nešto treće", "ar1", "al2")]);
+    until(&h, |s| !s.queue.up_next.is_empty()).await;
+    h.toggle_pause();
+    until(&h, |s| {
+        s.playback.status == PlaybackStatus::Playing && s.playback.track == Some(TrackId::new("t1"))
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn play_works_again_after_the_queue_ends() {
+    let app = app();
+    let h = app.handle();
+    let playing = |s: &AppState| s.playback.status == PlaybackStatus::Playing;
+    h.play(
+        &[fake_track("t1", "Prva pesma", "ar1", "al1")],
+        0,
+        PlayContext::None,
+    );
+    until(&h, playing).await;
+    h.next();
+    until(&h, |s| s.playback.status == PlaybackStatus::Idle).await;
+    h.toggle_pause();
+    let s = until(&h, playing).await;
+    assert_eq!(s.playback.track, Some(TrackId::new("t1")));
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn reopened_list_shows_cached_version_at_once() {
     let store = Arc::new(MemKv::default());
@@ -240,6 +304,101 @@ async fn connect_devices_are_loaded_on_request() {
         unreachable!()
     };
     assert_eq!(d[0].name, "Phone");
+}
+
+struct IdleRemote(std::sync::mpsc::Sender<RemoteCommand>);
+
+impl RemotePlayer for IdleRemote {
+    fn send(&mut self, command: RemoteCommand) -> Result<(), SourceError> {
+        let _ = self.0.send(command);
+        Ok(())
+    }
+    fn poll(&mut self) -> Vec<RemoteEvent> {
+        Vec::new()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn remote_player_gets_the_tracks_and_is_not_listed_as_a_device() {
+    let (tx, sent) = std::sync::mpsc::channel();
+    let app = App::builder(
+        FakeTrackSource::new(),
+        FakeSink::new(AudioFormat::CD),
+        catalog(),
+        Arc::new(FakeAuth::default()),
+    )
+    // The fake account's only device has this name.
+    .remote_player(Box::new(IdleRemote(tx)), None, "Phone")
+    .build()
+    .unwrap();
+    let h = app.handle();
+    h.load_devices();
+    let s = until(&h, |s| s.library.connect.loaded().is_some()).await;
+    assert!(s.library.connect.loaded().unwrap().is_empty());
+
+    h.play_ids(vec![TrackId::new("t1")], 0);
+    let wanted = RemoteCommand::Play(TrackId::new("t1"));
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while sent.try_recv().ok().as_ref() != Some(&wanted) {
+        assert!(std::time::Instant::now() < deadline);
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
+/// Starts every track it is asked for.
+struct ObedientRemote {
+    sent: std::sync::mpsc::Sender<RemoteCommand>,
+    events: Vec<RemoteEvent>,
+}
+
+impl RemotePlayer for ObedientRemote {
+    fn send(&mut self, command: RemoteCommand) -> Result<(), SourceError> {
+        if let RemoteCommand::Play(id) = &command {
+            self.events.push(RemoteEvent::Track {
+                id: id.clone(),
+                duration: Some(Duration::from_secs(60)),
+            });
+        }
+        let _ = self.sent.send(command);
+        Ok(())
+    }
+    fn poll(&mut self) -> Vec<RemoteEvent> {
+        std::mem::take(&mut self.events)
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn logout_stops_the_remote_player_and_clears_the_queue() {
+    let (tx, sent) = std::sync::mpsc::channel();
+    let remote = ObedientRemote {
+        sent: tx,
+        events: Vec::new(),
+    };
+    let app = App::builder(
+        FakeTrackSource::new(),
+        FakeSink::new(AudioFormat::CD),
+        catalog(),
+        Arc::new(FakeAuth::default()),
+    )
+    .remote_player(Box::new(remote), None, "Duckify")
+    .build()
+    .unwrap();
+    let h = app.handle();
+    h.login();
+    until(&h, |s| matches!(s.session, SessionStatus::LoggedIn(_))).await;
+    h.play_ids(vec![TrackId::new("t1"), TrackId::new("t2")], 0);
+    until(&h, |s| s.playback.status == PlaybackStatus::Playing).await;
+    while sent.try_recv().is_ok() {}
+
+    h.logout();
+    let s = until(&h, |s| {
+        s.session == SessionStatus::LoggedOut
+            && s.playback.track.is_none()
+            && s.queue.current.is_none()
+    })
+    .await;
+    assert!(s.queue.next_in_context.is_empty());
+    assert!(sent.try_iter().any(|c| c == RemoteCommand::Pause));
 }
 
 /// Login that waits in the "browser" until it is let go.

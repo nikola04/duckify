@@ -11,11 +11,11 @@ use duckify_librespot::LibrespotConfig;
 use duckify_mixer::{EqControl, EqualPower, FadePolicy, Linear};
 use duckify_player::PlayerConfig;
 use duckify_storage::{
-    AccentPalette as ConfigAccentPalette, AppPaths, Config, ConfigStore, CrossfadeCurve,
+    AccentPalette as ConfigAccentPalette, AppPaths, Backend, Config, ConfigStore, CrossfadeCurve,
     KeyringSecretStore, RedbStore,
 };
 use duckify_webapi::{Cached, RateLimited, Retrying, WebApiCatalog};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 #[derive(Clone, Debug, Default)]
@@ -44,7 +44,9 @@ impl Args {
                         .next()
                         .context("--crossfade expects a number of seconds")?
                         .parse()?;
-                    out.crossfade = Some(Duration::from_secs_f64(secs));
+                    let fade = Duration::try_from_secs_f64(secs)
+                        .context("--crossfade expects zero or more seconds")?;
+                    out.crossfade = Some(fade);
                 }
                 "-h" | "--help" => {
                     println!("duckify [--cli] [--demo] [--no-audio] [--crossfade SECONDS] [-v]");
@@ -102,6 +104,91 @@ fn demo_catalog() -> FakeCatalog {
 
 /// Output device switch, if there is a real output.
 pub type Outputs = Option<Arc<dyn OutputSelector>>;
+
+/// Settings' view of the player choice.
+pub struct Engine {
+    selected: Mutex<Backend>,
+    /// Only when this run plays through Soloist.
+    soloist: Option<duckify_soloist::SoloistControl>,
+    captures: bool,
+}
+
+impl duckify_views::EngineHook for Engine {
+    fn selected(&self) -> bool {
+        *self.selected.lock().unwrap_or_else(|p| p.into_inner()) == Backend::Soloist
+    }
+
+    fn select(&self, soloist: bool) {
+        let backend = if soloist {
+            Backend::Soloist
+        } else {
+            Backend::Librespot
+        };
+        *self.selected.lock().unwrap_or_else(|p| p.into_inner()) = backend;
+        let r = ConfigStore::system().and_then(|s| s.update(|c| c.backend = backend));
+        if let Err(e) = r {
+            tracing::warn!(error = %e, "player choice not saved");
+        }
+    }
+
+    fn status(&self) -> Option<duckify_views::EngineStatus> {
+        use duckify_soloist::Status as S;
+        use duckify_views::EngineStatus as E;
+        Some(match self.soloist.as_ref()?.status() {
+            S::NeedsKey => E::NeedsKey,
+            S::Downloading => E::Downloading,
+            S::Starting => E::Starting,
+            S::Pairing => E::Pairing(duckify_soloist::DEVICE_NAME.into()),
+            S::Ready => E::Ready,
+            S::Failed(e) => E::Failed(e),
+        })
+    }
+
+    fn captures_audio(&self) -> bool {
+        self.captures
+    }
+
+    fn set_key(&self, key: &str) -> bool {
+        let key = key.trim();
+        if let Some(s) = self
+            .soloist
+            .as_ref()
+            .filter(|_| duckify_soloist::valid_key(key))
+        {
+            s.set_key(key.to_owned());
+            return true;
+        }
+        false
+    }
+
+    fn retry(&self) {
+        if let Some(s) = &self.soloist {
+            s.retry();
+        }
+    }
+}
+
+/// Starts Soloist if it is the chosen player and this computer has a build of it.
+fn start_soloist(
+    args: &Args,
+    cfg: &Config,
+    paths: Option<&AppPaths>,
+) -> anyhow::Result<Option<duckify_soloist::Soloist>> {
+    if args.demo || cfg.backend != Backend::Soloist {
+        return Ok(None);
+    }
+    let Some(paths) = paths.filter(|_| duckify_soloist::supported()) else {
+        tracing::warn!("Soloist is not available here, using the built-in player");
+        return Ok(None);
+    };
+    let config = duckify_soloist::SoloistConfig {
+        dir: paths.config_dir.join("soloist"),
+        cache_dir: paths.cache_dir.join("soloist"),
+    };
+    let soloist = duckify_soloist::start(config, tokio::runtime::Handle::current())
+        .context("cannot start Soloist")?;
+    Ok(Some(soloist))
+}
 
 /// Izlaz zvuka po argumentima (Factory).
 fn make_output(args: &Args, cfg: &Config) -> anyhow::Result<(Box<dyn AudioSink>, Outputs)> {
@@ -227,14 +314,32 @@ pub fn load_config() -> (Config, Option<AppPaths>) {
     (cfg, paths)
 }
 
-/// The app, plus the output device switch (none with `--no-audio`).
+/// The app, plus the output device switch (none with `--no-audio`, or when the player
+/// uses its own output) and the player choice.
 pub fn build(
     args: &Args,
     cfg: Config,
     paths: Option<AppPaths>,
     eq: &EqControl,
-) -> anyhow::Result<(App, Outputs)> {
-    let (output, outputs) = make_output(args, &cfg)?;
+) -> anyhow::Result<(App, Outputs, Engine)> {
+    let soloist = start_soloist(args, &cfg, paths.as_ref())?;
+    let engine = Engine {
+        selected: Mutex::new(cfg.backend),
+        captures: soloist
+            .as_ref()
+            .map_or_else(duckify_soloist::can_capture, |s| s.capture.is_some()),
+        soloist: soloist.as_ref().map(|s| s.control.clone()),
+    };
+    let own_output = soloist.as_ref().is_some_and(|s| s.capture.is_none());
+    let (output, outputs): (Box<dyn AudioSink>, Outputs) = if own_output {
+        let format = AudioFormat::CD;
+        (
+            Box::new(NullSink::new(format, Duration::from_millis(200))),
+            None,
+        )
+    } else {
+        make_output(args, &cfg)?
+    };
     let player = player_config(args, &cfg, eq);
     if args.demo {
         let app = App::builder(
@@ -245,7 +350,7 @@ pub fn build(
         )
         .player_config(player)
         .build()?;
-        return Ok((app, outputs));
+        return Ok((app, outputs, engine));
     }
 
     // Refresh token ide u sistemski keyring, nikad u fajl.
@@ -279,8 +384,12 @@ pub fn build(
             Err(e) => tracing::warn!(error = %e, "disk cache unavailable"),
         }
     }
+    if let Some(s) = soloist {
+        builder =
+            builder.remote_player(Box::new(s.player), s.capture, duckify_soloist::DEVICE_NAME);
+    }
     let app = builder.build()?;
-    Ok((app, outputs))
+    Ok((app, outputs, engine))
 }
 
 /// Links from the UI to the rest of the app: covers, saving the language, cache folder.
@@ -290,9 +399,20 @@ pub fn ui_hooks(
     outputs: Outputs,
     eq: EqControl,
     accent_palette: duckify_theme::AccentPalette,
+    engine: Engine,
 ) -> duckify_views::Hooks {
+    // Without capture the audio never passes through Duckify.
+    let shaped = !args.no_audio && (engine.soloist.is_none() || engine.captures);
+    let (changed_tx, engine_changed) = tokio::sync::mpsc::unbounded_channel();
+    if let Some(s) = &engine.soloist {
+        s.on_change(move || {
+            let _ = changed_tx.send(());
+        });
+    }
+    let engine: Option<Arc<dyn duckify_views::EngineHook>> =
+        (!args.demo && duckify_soloist::supported()).then(|| Arc::new(engine) as _);
     let equalizer: Option<Arc<dyn duckify_views::EqualizerHook>> =
-        (!args.no_audio).then(|| Arc::new(EqHook(eq)) as _);
+        shaped.then(|| Arc::new(EqHook(eq)) as _);
     let save_language: Arc<dyn Fn(duckify_i18n::Lang) + Send + Sync> = Arc::new(|lang| {
         let r = ConfigStore::system()
             .and_then(|s| s.update(|c| c.ui.language = Some(lang.code().to_string())));
@@ -326,6 +446,8 @@ pub fn ui_hooks(
         cache_dir: AppPaths::system().ok().map(|p| p.cache_dir),
         lyrics,
         equalizer,
+        engine,
+        engine_changed: Some(engine_changed),
         library_layout: (!args.demo)
             .then(|| {
                 AppPaths::system()

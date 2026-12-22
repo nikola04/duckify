@@ -83,7 +83,7 @@ mod tests {
     fn resolves_metadata_and_limits() {
         let mut s = AppState::default();
         let t = fake_track("t1", "Prva", "A", "al1");
-        s.tracks.insert(t.id.clone(), t);
+        std::sync::Arc::make_mut(&mut s.tracks).insert(t.id.clone(), t);
         s.queue.current = Some(TrackId::new("t1"));
         s.queue.up_next = vec![TrackId::new("x")];
         s.queue.next_in_context = (0..50).map(|i| TrackId::new(format!("c{i}"))).collect();

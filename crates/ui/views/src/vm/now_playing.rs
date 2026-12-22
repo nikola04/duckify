@@ -113,7 +113,7 @@ mod tests {
         let mut s = AppState::default();
         let mut t = fake_track("t1", "Prva", "Izvođač", "al1");
         t.duration = Duration::from_secs(200);
-        s.tracks.insert(t.id.clone(), t.clone());
+        std::sync::Arc::make_mut(&mut s.tracks).insert(t.id.clone(), t.clone());
         s.playback.track = Some(t.id.clone());
         s.playback.status = PlaybackStatus::Playing;
         s.playback.position = Duration::from_secs(50);

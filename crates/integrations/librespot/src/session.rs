@@ -130,7 +130,7 @@ impl SessionManager {
         }
         if let Some(left) = self.backoff.lock().ok().and_then(|b| b.wait_left()) {
             return Err(SourceError::Network(format!(
-                "ponovno povezivanje za {} s",
+                "reconnecting in {} s",
                 left.as_secs() + 1
             )));
         }

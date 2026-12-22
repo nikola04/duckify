@@ -16,6 +16,7 @@ duckify-mixer.workspace = true
 duckify-audio-out.workspace = true
 duckify-app.workspace = true
 duckify-librespot.workspace = true
+duckify-soloist.workspace = true
 duckify-webapi.workspace = true
 duckify-storage.workspace = true
 duckify-images.workspace = true

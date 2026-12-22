@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Cross-builds the Windows app from macOS with MinGW-w64.
-# Output: target/x86_64-pc-windows-gnu/debug/duckly-app.exe
+# Output: target/x86_64-pc-windows-gnu/debug/duckify.exe
 #
 # Debug profile on purpose: GPUI precompiles its Windows shaders with fxc.exe only when
 # the build runs ON Windows in release. Built from a Mac, the shaders are compiled when
@@ -27,18 +27,6 @@ rustup target add "$TARGET"
 echo "==> build"
 cargo build --target "$TARGET"
 
-# The built-in player: an unpacked libmpv build for Windows (decision 013), e.g. from
-# `scripts/fetch-libmpv.sh x86_64-pc-windows-gnu <folder>`, goes next to the exe.
-if [ -n "${LIBMPV_DIR:-}" ]; then
-  cp "$LIBMPV_DIR"/*.dll "target/$TARGET/debug/"
-  echo "==> libmpv copied next to the exe"
-fi
-
 echo
 echo "==> done: target/$TARGET/debug/duckify.exe"
-if [ -n "${LIBMPV_DIR:-}" ]; then
-  echo "    copy the exe and the DLLs next to it to a Windows machine."
-else
-  echo "    copy it to a Windows machine and run it. For the built-in player, put"
-  echo "    libmpv-2.dll (and its DLLs) next to it, or set LIBMPV_DIR when building."
-fi
+echo "    copy it to a Windows machine and run it."

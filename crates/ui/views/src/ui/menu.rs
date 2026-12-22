@@ -358,7 +358,13 @@ fn entries(kind: &MenuKind, shell: &Entity<ShellVm>, cx: &App) -> Vec<Entry> {
                     .danger(),
                 ));
             }
-            if let Some(album) = tr.album.as_ref().map(|a| a.id.clone()) {
+            // Local files name an album that Spotify has no page for (empty ID).
+            if let Some(album) = tr
+                .album
+                .as_ref()
+                .map(|a| a.id.clone())
+                .filter(|id| !id.as_str().is_empty())
+            {
                 out.push(Entry::Separator);
                 let s = s.clone();
                 out.push(Entry::Item(

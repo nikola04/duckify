@@ -7,6 +7,7 @@ use crate::command::{PlayContext, QueueItem, QueueLocation};
 use crate::event::QueueSnapshot;
 use crate::policy::repeat::RepeatMode;
 use crate::policy::shuffle::ShuffleStrategy;
+use duckify_domain::TrackId;
 use std::collections::VecDeque;
 use std::sync::Arc;
 
@@ -93,6 +94,8 @@ impl Queue {
         context: PlayContext,
     ) -> Option<&QueueItem> {
         self.push_current_to_history();
+        // Pozicije u istoriji važe samo za stari kontekst.
+        self.detach_history();
         self.context = context;
         self.items = items;
         if self.items.is_empty() {
@@ -146,12 +149,31 @@ impl Queue {
         }
     }
 
+    /// Skips ahead to `target`; the tracks in between go to history. `None` (and no
+    /// change) if it is not among the upcoming ones.
+    pub fn advance_to(&mut self, target: &TrackId) -> Option<&QueueItem> {
+        let snapshot = self.snapshot();
+        let steps = snapshot
+            .up_next
+            .iter()
+            .chain(snapshot.next_in_context.iter())
+            .position(|id| id == target)?;
+        for _ in 0..=steps {
+            if self.advance(true)?.id == *target {
+                break;
+            }
+        }
+        self.current()
+    }
+
     /// Vraća se na prethodnu pesmu iz istorije.
     pub fn previous(&mut self) -> Option<&QueueItem> {
         let prev = self.history.pop()?;
         if let Some(cur) = self.current.take() {
-            if cur.origin == Origin::Manual {
-                self.up_next.push_front(cur.item);
+            match cur.origin {
+                Origin::Manual => self.up_next.push_front(cur.item),
+                // Da "Next" posle ovoga vrati baš na pesmu sa koje smo se vratili.
+                Origin::Context(pos) => self.cursor = pos.checked_sub(1),
             }
         }
         if let Origin::Context(pos) = prev.origin {
@@ -191,12 +213,7 @@ impl Queue {
                 self.up_next.remove(index).is_some()
             }
             QueueLocation::Context { index, track_id } => {
-                let start = match (self.cursor, self.current.is_some()) {
-                    (Some(cursor), _) => cursor + 1,
-                    (None, false) => 0,
-                    (None, true) => return false,
-                };
-                let Some(position) = start.checked_add(index) else {
+                let Some(position) = self.upcoming_start().checked_add(index) else {
                     return false;
                 };
                 let Some(item_index) = self.order.get(position).copied() else {
@@ -211,6 +228,17 @@ impl Queue {
                 for index in &mut self.order {
                     if *index > item_index {
                         *index -= 1;
+                    }
+                }
+                use std::cmp::Ordering;
+                // Uz "ponovi sve" istorija može da sadrži pozicije iza trenutne.
+                for entry in &mut self.history {
+                    if let Origin::Context(p) = &mut entry.origin {
+                        match (*p).cmp(&position) {
+                            Ordering::Less => {}
+                            Ordering::Equal => entry.origin = Origin::Manual,
+                            Ordering::Greater => *p -= 1,
+                        }
                     }
                 }
                 true
@@ -245,44 +273,43 @@ impl Queue {
             *p = new_pos.unwrap_or(0);
         }
         // Stare pozicije u istoriji više ne važe za novi redosled.
-        for e in &mut self.history {
-            if let Origin::Context(_) = e.origin {
-                e.origin = Origin::Manual;
-            }
-        }
+        self.detach_history();
     }
 
     pub fn snapshot(&self) -> QueueSnapshot {
-        let mut next_in_context = Vec::new();
-        let start = match self.cursor {
-            Some(c) => Some(c + 1),
-            None if self.current.is_none() => Some(0),
-            None => None,
-        };
-        if let Some(start) = start {
-            next_in_context.extend(
-                self.order
-                    .iter()
-                    .skip(start)
-                    .take(50)
-                    .map(|&i| self.items[i].id.clone()),
-            );
-        }
         QueueSnapshot {
             current: self.current().map(|i| i.id.clone()),
             up_next: self.up_next.iter().map(|i| i.id.clone()).collect(),
-            next_in_context,
+            next_in_context: self
+                .order
+                .iter()
+                .skip(self.upcoming_start())
+                .take(50)
+                .map(|&i| self.items[i].id.clone())
+                .collect(),
             history_len: self.history.len(),
         }
     }
 
     // --- interno ---
 
+    /// Pozicija u `order` prve pesme koja tek dolazi iz konteksta.
+    fn upcoming_start(&self) -> usize {
+        self.cursor.map_or(0, |c| c + 1)
+    }
+
+    /// Istorija ostaje, ali više ne pokazuje na pozicije u `order`.
+    fn detach_history(&mut self) {
+        for entry in &mut self.history {
+            entry.origin = Origin::Manual;
+        }
+    }
+
     fn next_context_pos(&self) -> Option<usize> {
         if self.order.is_empty() {
             return None;
         }
-        let next = self.cursor.map_or(0, |c| c + 1);
+        let next = self.upcoming_start();
         if next < self.order.len() {
             Some(next)
         } else if self.repeat == RepeatMode::All {
@@ -433,5 +460,56 @@ mod tests {
         let n: usize = cur.as_str()[1..].parse().unwrap();
         let expected = (n + 1 < 10).then(|| format!("t{}", n + 1));
         assert_eq!(id(q.peek_next()), expected);
+    }
+
+    #[test]
+    fn going_back_into_an_older_context_is_safe_and_returns() {
+        let mut q = q();
+        q.set_context(items(10), 8, PlayContext::None);
+        q.set_context(
+            vec![QueueItem::new("n0".into()), QueueItem::new("n1".into())],
+            0,
+            PlayContext::None,
+        );
+        assert_eq!(id(q.previous()), Some("t8".into()));
+        assert_eq!(
+            q.snapshot().next_in_context,
+            vec![TrackId::new("n0"), TrackId::new("n1")]
+        );
+        q.set_shuffle(true);
+        q.set_shuffle(false);
+        assert_eq!(id(q.advance(true)), Some("n0".into()));
+        assert_eq!(id(q.advance(true)), Some("n1".into()));
+    }
+
+    #[test]
+    fn next_after_previous_returns_to_the_same_track() {
+        let mut q = q();
+        q.set_context(items(3), 0, PlayContext::None);
+        q.enqueue(vec![QueueItem::new("m".into())]);
+        q.advance(true); // m
+        q.advance(true); // t1
+        assert_eq!(id(q.previous()), Some("m".into()));
+        assert_eq!(id(q.advance(true)), Some("t1".into()));
+    }
+
+    #[test]
+    fn removing_a_track_keeps_wrapped_history_valid() {
+        let mut q = q();
+        q.set_repeat(RepeatMode::All);
+        q.set_context(items(3), 1, PlayContext::None);
+        q.advance(true); // t2
+        q.advance(true); // t0
+        assert!(q.remove(QueueLocation::Context {
+            index: 0,
+            track_id: "t1".into(),
+        }));
+        assert_eq!(id(q.previous()), Some("t2".into()));
+        q.set_shuffle(true);
+        assert_eq!(id(q.current()), Some("t2".into()));
+        // t1 je uklonjen iz konteksta, ali ostaje u istoriji.
+        assert_eq!(id(q.previous()), Some("t1".into()));
+        assert_eq!(id(q.advance(true)), Some("t2".into()));
+        assert_eq!(id(q.advance(true)), Some("t0".into()));
     }
 }

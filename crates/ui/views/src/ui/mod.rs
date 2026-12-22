@@ -2,6 +2,7 @@
 
 pub mod auth;
 pub mod devices;
+pub mod engine;
 pub mod equalizer;
 pub mod home;
 pub mod lyrics;

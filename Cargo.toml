@@ -6,6 +6,7 @@ members = [
     "crates/engine/mixer",
     "crates/engine/audio-out",
     "crates/integrations/librespot",
+    "crates/integrations/soloist",
     "crates/integrations/webapi",
     "crates/integrations/media-keys",
     "crates/integrations/storage",
@@ -33,6 +34,7 @@ duckify-player = { path = "crates/engine/player" }
 duckify-mixer = { path = "crates/engine/mixer" }
 duckify-audio-out = { path = "crates/engine/audio-out" }
 duckify-librespot = { path = "crates/integrations/librespot" }
+duckify-soloist = { path = "crates/integrations/soloist" }
 duckify-webapi = { path = "crates/integrations/webapi" }
 duckify-media-keys = { path = "crates/integrations/media-keys" }
 duckify-storage = { path = "crates/integrations/storage" }
@@ -45,7 +47,7 @@ duckify-components = { path = "crates/ui/components" }
 duckify-views = { path = "crates/ui/views" }
 
 # Spoljne
-serde = { version = "1", features = ["derive"] }
+serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
 thiserror = "2"
 anyhow = "1"

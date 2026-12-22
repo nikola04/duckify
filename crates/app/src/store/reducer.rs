@@ -2,7 +2,10 @@
 
 use super::action::Action;
 use super::state::*;
+use duckify_domain::{Track, TrackId};
 use duckify_player::{PlayerEvent, PlayerState};
+use std::collections::HashSet;
+use std::sync::Arc;
 use std::time::Duration;
 
 /// Primenjuje akciju na stanje. Bez I/O-a i bez sporednih efekata.
@@ -68,7 +71,7 @@ pub fn reduce(state: &mut AppState, action: Action) {
         Action::TracksRemoved { source, tracks } => {
             if let Some(list) = state.library.open.as_mut().filter(|l| l.source == source) {
                 let before = list.tracks.len();
-                list.tracks.retain(|t| !tracks.contains(&t.id));
+                Arc::make_mut(&mut list.tracks).retain(|t| !tracks.contains(&t.id));
                 let gone = (before - list.tracks.len()) as u32;
                 list.total = list.total.saturating_sub(gone);
             }
@@ -89,18 +92,19 @@ pub fn reduce(state: &mut AppState, action: Action) {
             refresh,
         } => match cached {
             Some(c) => {
+                let complete = c.is_complete();
                 let mut list = TrackList::empty(source, title.or(c.title));
                 list.total = c.total;
                 list.tracks = c.tracks;
-                list.complete = list.tracks.len() as u32 >= list.total;
+                list.complete = complete;
                 list.refreshing = refresh;
                 if list.source == ListSource::Saved {
-                    let ids = list.tracks.iter().map(|t| t.id.clone());
-                    state.library.liked.extend(ids);
+                    let ids = list.tracks.iter().map(|t| (t.id.clone(), true));
+                    set_liked(&mut state.library.liked, ids);
                 }
                 let known = list.tracks.clone();
                 state.library.open = Some(list);
-                remember_tracks(state, known);
+                remember_tracks(state, known.iter().cloned());
             }
             None => state.library.open = Some(TrackList::empty(source, title)),
         },
@@ -122,15 +126,16 @@ pub fn reduce(state: &mut AppState, action: Action) {
                 Ok(page) => {
                     let last = page.next().is_none();
                     let new: Vec<_> = page.items;
+                    let tracks = Arc::make_mut(&mut list.tracks);
                     if list.refreshing || page.offset == 0 {
                         // Prva sveža stranica zamenjuje keširanu verziju; ostale
                         // stranice stižu na skrol.
-                        list.tracks.clear();
+                        tracks.clear();
                         list.refreshing = false;
                     }
+                    tracks.extend(new.iter().cloned());
                     list.total = page.total;
                     list.complete = last;
-                    list.tracks.extend(new.iter().cloned());
                     let fresh_saved = last && list.source == ListSource::Saved;
                     let saved_ids: Vec<_> = if fresh_saved {
                         list.tracks.iter().map(|t| t.id.clone()).collect()
@@ -141,9 +146,10 @@ pub fn reduce(state: &mut AppState, action: Action) {
                     };
                     if fresh_saved {
                         // Cela sveža lista omiljenih je merodavna.
-                        state.library.liked = saved_ids.into_iter().collect();
+                        state.library.liked = Arc::new(saved_ids.into_iter().collect());
                     } else {
-                        state.library.liked.extend(saved_ids);
+                        let ids = saved_ids.into_iter().map(|id| (id, true));
+                        set_liked(&mut state.library.liked, ids);
                     }
                     remember_tracks(state, new);
                 }
@@ -165,16 +171,8 @@ pub fn reduce(state: &mut AppState, action: Action) {
             state.playback.position = position;
             state.playback.status = PlaybackStatus::Paused;
         }
-        Action::LikedState(ids) => {
-            for (id, liked) in ids {
-                if liked {
-                    state.library.liked.insert(id);
-                } else {
-                    state.library.liked.remove(&id);
-                }
-            }
-        }
-        Action::LikedAll(ids) => state.library.liked = ids.into_iter().collect(),
+        Action::LikedState(ids) => set_liked(&mut state.library.liked, ids),
+        Action::LikedAll(ids) => state.library.liked = Arc::new(ids.into_iter().collect()),
         Action::TracksKnown(tracks) => remember_tracks(state, tracks),
         Action::Notice(text) => push_notice(state, text),
         Action::Toast(text) => {
@@ -247,9 +245,29 @@ fn reduce_player(state: &mut AppState, e: PlayerEvent) {
     }
 }
 
-fn remember_tracks(state: &mut AppState, tracks: impl IntoIterator<Item = duckify_domain::Track>) {
+/// Menja samo ono što je drugačije: bez stvarne promene UI zadržava isti skup.
+fn set_liked(
+    liked: &mut Arc<HashSet<TrackId>>,
+    changes: impl IntoIterator<Item = (TrackId, bool)>,
+) {
+    for (id, on) in changes {
+        if liked.contains(&id) == on {
+            continue;
+        }
+        let set = Arc::make_mut(liked);
+        if on {
+            set.insert(id);
+        } else {
+            set.remove(&id);
+        }
+    }
+}
+
+fn remember_tracks(state: &mut AppState, tracks: impl IntoIterator<Item = Track>) {
     for t in tracks {
-        state.tracks.insert(t.id.clone(), t);
+        if state.tracks.get(&t.id) != Some(&t) {
+            Arc::make_mut(&mut state.tracks).insert(t.id.clone(), t);
+        }
     }
 }
 
@@ -272,7 +290,7 @@ fn push_notice(state: &mut AppState, text: String) {
 mod tests {
     use super::*;
     use duckify_domain::testing::fake_track;
-    use duckify_domain::{CatalogError, Page, SearchResults, TrackId};
+    use duckify_domain::{CatalogError, Page, SearchResults};
 
     #[test]
     fn stale_search_results_are_dropped() {
@@ -356,8 +374,9 @@ mod tests {
                 cached: Some(CachedList {
                     title: Some("Omiljene".into()),
                     version: None,
-                    tracks: vec![fake_track("old", "a", "x", "y")],
+                    tracks: Arc::new(vec![fake_track("old", "a", "x", "y")]),
                     total: 1,
+                    scanned: 1,
                     fetched_at_ms: 0,
                 }),
                 refresh: true,

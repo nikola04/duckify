@@ -18,6 +18,8 @@
 	<string>0.2.2</string>
 	<key>CFBundleVersion</key>
 	<string>0.2.2</string>
+	<key>NSAudioCaptureUsageDescription</key>
+	<string>Duckify takes over the sound of Spotify Soloist, the player it runs, so the equalizer and the output device choice work. Nothing is recorded.</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 </dict>

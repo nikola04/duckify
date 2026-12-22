@@ -221,12 +221,12 @@ pub fn parse_lrc(src: &str) -> Vec<Line> {
 
 fn parse_stamp(s: &str) -> Option<Duration> {
     let (m, rest) = s.split_once(':')?;
-    let minutes: u64 = m.trim().parse().ok()?;
+    let minutes: u32 = m.trim().parse().ok()?;
     let seconds: f64 = rest.trim().replace(':', ".").parse().ok()?;
     if !(0.0..60.0).contains(&seconds) {
         return None;
     }
-    Some(Duration::from_secs(minutes * 60) + Duration::from_secs_f64(seconds))
+    Some(Duration::from_secs(u64::from(minutes) * 60) + Duration::from_secs_f64(seconds))
 }
 
 #[cfg(test)]
@@ -251,6 +251,11 @@ mod tests {
                 (60000, "Chorus")
             ]
         );
+    }
+
+    #[test]
+    fn absurd_time_stamps_are_skipped() {
+        assert!(parse_lrc("[18446744073709551615:00.00] x").is_empty());
     }
 
     #[test]

@@ -3,6 +3,7 @@
 use duckify_app::{AppHandle, PlaybackStatus};
 use duckify_domain::ports::{MediaControls, MediaKey, PlaybackStatus as OsStatus};
 use duckify_media_keys::{now_playing_info, system_or_noop, SouvlakiConfig};
+use std::time::{Duration, Instant};
 
 /// Kači tastere na `AppHandle` i prati stanje za OS prikaz. Task živi dok radi app.
 ///
@@ -33,10 +34,36 @@ fn on_key(app: &AppHandle, key: MediaKey) {
     }
 }
 
+/// Skok veći od ovoga između očekivane i stvarne pozicije je premotavanje.
+const POSITION_JUMP: Duration = Duration::from_secs(2);
+
+/// Poslednje što je OS dobio. OS sam pomera poziciju dok pesma svira, pa se status
+/// šalje samo kad se njegov prikaz razlikuje od stvarnog, a ne 4x u sekundi.
+struct Sent {
+    status: OsStatus,
+    at: Instant,
+}
+
+impl Sent {
+    fn is_current(&self, status: &OsStatus, now: Instant) -> bool {
+        let (expected, actual) = match (&self.status, status) {
+            (OsStatus::Playing { position: old }, OsStatus::Playing { position }) => {
+                (*old + now.duration_since(self.at), *position)
+            }
+            (OsStatus::Paused { position: old }, OsStatus::Paused { position }) => {
+                (*old, *position)
+            }
+            (OsStatus::Stopped, OsStatus::Stopped) => return true,
+            _ => return false,
+        };
+        expected.max(actual) - expected.min(actual) < POSITION_JUMP
+    }
+}
+
 async fn follow_state(app: AppHandle, mut controls: Box<dyn MediaControls>) {
     let mut rx = app.subscribe();
     let mut shown_track = None;
-    let mut shown_status = None;
+    let mut sent: Option<Sent> = None;
     while rx.changed().await.is_ok() {
         let (track, status) = {
             let s = rx.borrow_and_update();
@@ -56,15 +83,43 @@ async fn follow_state(app: AppHandle, mut controls: Box<dyn MediaControls>) {
                     tracing::debug!(error = %e, "now playing not set");
                 }
                 shown_track = Some(t.id.clone());
+                // Nova pesma, nova pozicija.
+                sent = None;
             }
         }
-        // Pozicija se šalje samo uz promenu statusa, ne 4x u sekundi.
-        let kind = std::mem::discriminant(&status);
-        if shown_status != Some(kind) {
+        let now = Instant::now();
+        if !sent.as_ref().is_some_and(|s| s.is_current(&status, now)) {
             if let Err(e) = controls.set_status(status) {
                 tracing::debug!(error = %e, "playback status not set");
             }
-            shown_status = Some(kind);
+            sent = Some(Sent { status, at: now });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn os_gets_a_new_position_only_after_a_jump() {
+        let secs = Duration::from_secs;
+        let at = Instant::now();
+        let playing = |s| OsStatus::Playing { position: secs(s) };
+        let sent = Sent {
+            status: playing(10),
+            at,
+        };
+        assert!(sent.is_current(&playing(15), at + secs(5)));
+        assert!(!sent.is_current(&playing(60), at + secs(5)));
+        assert!(!sent.is_current(&playing(0), at + secs(5)));
+        assert!(!sent.is_current(&OsStatus::Paused { position: secs(15) }, at + secs(5)));
+
+        let paused = Sent {
+            status: OsStatus::Paused { position: secs(10) },
+            at,
+        };
+        assert!(paused.is_current(&OsStatus::Paused { position: secs(10) }, at + secs(500)));
+        assert!(!paused.is_current(&OsStatus::Paused { position: secs(90) }, at + secs(1)));
     }
 }
