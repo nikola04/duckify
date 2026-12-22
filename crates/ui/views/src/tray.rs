@@ -13,7 +13,7 @@ use tray_icon::{
 #[cfg(target_os = "macos")]
 const TRAY_ICON_SIZE: u32 = 36;
 #[cfg(target_os = "windows")]
-const TRAY_ICON_SIZE: u32 = 16;
+const TRAY_ICON_SIZE: u32 = 32;
 
 const PREVIOUS: &str = "duckify.previous";
 const TOGGLE_PAUSE: &str = "duckify.toggle-pause";
@@ -121,20 +121,13 @@ fn icon_rgba() -> Vec<u8> {
     .into_raw()
 }
 
-/// Small generated music-note icon for the Windows notification area.
+/// Full-color app icon for the Windows notification area, readable on light and dark taskbars.
 #[cfg(target_os = "windows")]
 fn icon_rgba() -> Vec<u8> {
-    let mut rgba = vec![0; 16 * 16 * 4];
-    for y in 0..16 {
-        for x in 0..16 {
-            let note = (6..=11).contains(&x) && (2..=4).contains(&y)
-                || (10..=12).contains(&x) && (2..=11).contains(&y)
-                || (5..=10).contains(&x) && (10..=14).contains(&y) && x <= 9;
-            if note {
-                let offset = (y * 16 + x) * 4;
-                rgba[offset..offset + 4].copy_from_slice(&[74, 222, 128, 255]);
-            }
-        }
-    }
-    rgba
+    image::load_from_memory(include_bytes!(
+        "../../../../packaging/icons/duckify-tray-windows.png"
+    ))
+    .expect("embedded Windows tray icon should be a valid PNG")
+    .into_rgba8()
+    .into_raw()
 }
