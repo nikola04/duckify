@@ -13,7 +13,7 @@ use gpui::{
 };
 use std::rc::Rc;
 
-fn row(t: &Theme, label: &str, value: impl IntoElement) -> Div {
+pub(super) fn row(t: &Theme, label: &str, value: impl IntoElement) -> Div {
     let (c, m) = (t.colors, t.metrics.clone());
     div()
         .flex()
@@ -132,6 +132,7 @@ pub fn render(
     eq_screen_open: bool,
     cache_dir: Option<std::path::PathBuf>,
     eq: Option<super::equalizer::EqView>,
+    engine: Option<std::sync::Arc<dyn crate::EngineHook>>,
 ) -> gpui::AnyElement {
     let (c, m) = (t.colors, t.metrics.clone());
     let muted = |s: String| div().text_color(c.text_muted).child(s);
@@ -338,6 +339,9 @@ pub fn render(
                         open_eq.update(cx, |s, cx| s.navigate(Route::SettingsEqualizer, cx))
                     }),
             )
+        })
+        .when_some(engine, |d, engine| {
+            d.child(super::engine::render(&engine, shell, t))
         })
         .child(
             section_label(t, t_("settings.storage"))

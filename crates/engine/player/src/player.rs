@@ -11,8 +11,11 @@ use crate::command::{PlayerCommand, QueueItem};
 use crate::event::PlayerEvent;
 use crate::policy::shuffle::{BalancedShuffle, ShuffleStrategy};
 use crate::queue::Queue;
+use crate::remote::RemoteEngine;
 use crate::state::{transition, Effect, Input, PlaybackError, PlayerState};
-use duckify_domain::ports::{AudioSink, PcmStream, SinkEvent, TrackSource};
+use duckify_domain::ports::{
+    AudioCapture, AudioSink, PcmStream, RemotePlayer, SinkEvent, TrackSource,
+};
 use duckify_domain::{AudioFormat, SourceError, TrackId};
 use duckify_mixer::{FadeContext, FadePolicy, Mixer, MixerConfig, MixerEvent};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
@@ -21,11 +24,11 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 /// Posle ovoliko uzastopnih neuspešnih otvaranja plejer staje.
-const MAX_CONSECUTIVE_FAILURES: usize = 10;
+pub(crate) const MAX_CONSECUTIVE_FAILURES: usize = 10;
 /// UI thread must not wait indefinitely for a decoder or audio driver during exit.
 const SHUTDOWN_WAIT: Duration = Duration::from_millis(250);
 /// "Previous" vraća na početak pesme ako je prošlo više od ovoga.
-const RESTART_THRESHOLD: Duration = Duration::from_secs(3);
+pub(crate) const RESTART_THRESHOLD: Duration = Duration::from_secs(3);
 /// Najviše blokova po jednom krugu petlje, da komande ne čekaju.
 const MAX_CHUNKS_PER_PUMP: usize = 64;
 
@@ -53,12 +56,12 @@ impl Default for PlayerConfig {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Purpose {
+pub(crate) enum Purpose {
     Play,
     Preload,
 }
 
-enum Msg {
+pub(crate) enum Msg {
     Command(PlayerCommand),
     Loaded {
         generation: u64,
@@ -137,6 +140,37 @@ impl Player {
                 let _ = shutdown_tx.send(());
             })?;
 
+        Ok((
+            Self {
+                handle: PlayerHandle { tx },
+                engine: Some(engine),
+                shutdown_done,
+            },
+            ev_rx,
+        ))
+    }
+
+    /// Starts the player over a program that streams by itself. With `capture`, its
+    /// audio goes through the equalizer and `sink`.
+    pub fn spawn_remote<R, O>(
+        remote: R,
+        capture: Option<Box<dyn AudioCapture>>,
+        sink: O,
+        config: PlayerConfig,
+    ) -> std::io::Result<(Self, Receiver<PlayerEvent>)>
+    where
+        R: RemotePlayer + 'static,
+        O: AudioSink + 'static,
+    {
+        let (tx, rx) = mpsc::channel::<Msg>();
+        let (ev_tx, ev_rx) = mpsc::channel::<PlayerEvent>();
+        let (shutdown_tx, shutdown_done) = mpsc::sync_channel(1);
+        let engine = std::thread::Builder::new()
+            .name("duckify-player".into())
+            .spawn(move || {
+                RemoteEngine::new(remote, capture, sink, config, ev_tx).run(rx);
+                let _ = shutdown_tx.send(());
+            })?;
         Ok((
             Self {
                 handle: PlayerHandle { tx },
@@ -343,27 +377,12 @@ impl<O: AudioSink> Engine<O> {
             }
             PlayerCommand::Seek(pos) => self.dispatch(Input::Seek(pos)),
             PlayerCommand::SkipTo(target) => {
-                let snap = self.queue.snapshot();
-                let Some(steps) = snap
-                    .up_next
-                    .iter()
-                    .chain(snap.next_in_context.iter())
-                    .position(|id| *id == target)
-                else {
+                let Some(item) = self.queue.advance_to(&target).cloned() else {
                     tracing::warn!(%target, "track not in queue");
                     return;
                 };
                 self.failures = 0;
-                let mut reached = None;
-                for _ in 0..=steps {
-                    reached = self.queue.advance(true).cloned();
-                    if reached.as_ref().is_some_and(|i| i.id == target) {
-                        break;
-                    }
-                }
-                if let Some(item) = reached {
-                    self.jump_to(item.id);
-                }
+                self.jump_to(item.id);
                 self.emit_queue();
             }
             PlayerCommand::SetVolume(v) => {

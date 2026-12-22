@@ -6,8 +6,9 @@ use crate::handle::AppHandle;
 use crate::services::{LibraryService, ListCache, PlayerService, SearchService, SessionService};
 use crate::store::spawn_store;
 use duckify_domain::ports::{
-    AlbumReader, ArtistReader, AudioSink, AuthProvider, CatalogSearch, ConnectDevices,
-    KeyValueStore, PlaylistReader, PlaylistWriter, SavedTracks, TrackReader, TrackSource,
+    AlbumReader, ArtistReader, AudioCapture, AudioSink, AuthProvider, CatalogSearch,
+    ConnectDevices, KeyValueStore, PlaylistReader, PlaylistWriter, RemotePlayer, SavedTracks,
+    TrackReader, TrackSource,
 };
 use duckify_player::{Player, PlayerConfig};
 use std::sync::Arc;
@@ -50,6 +51,14 @@ pub struct AppBuilder<S, O, C, A> {
     player: PlayerConfig,
     search_debounce: Duration,
     store: Option<Arc<dyn KeyValueStore>>,
+    remote: Option<Remote>,
+}
+
+/// Another program that plays instead of the `TrackSource`.
+struct Remote {
+    player: Box<dyn RemotePlayer>,
+    capture: Option<Box<dyn AudioCapture>>,
+    device_name: String,
 }
 
 impl<S, O, C, A> AppBuilder<S, O, C, A>
@@ -75,13 +84,34 @@ where
         self
     }
 
+    /// Plays through another program; the source is then not used. `device_name` is
+    /// its name in Spotify Connect: it is this computer, so it is not listed as
+    /// another device.
+    pub fn remote_player(
+        mut self,
+        player: Box<dyn RemotePlayer>,
+        capture: Option<Box<dyn AudioCapture>>,
+        device_name: impl Into<String>,
+    ) -> Self {
+        self.remote = Some(Remote {
+            player,
+            capture,
+            device_name: device_name.into(),
+        });
+        self
+    }
+
     /// Pokreće plejer i servise. Mora se zvati unutar tokio runtime-a.
     pub fn build(self) -> Result<App, AppError> {
         tokio::runtime::Handle::try_current().map_err(|_| AppError::NoRuntime)?;
         let bus = EventBus::new();
         let (state, store_task) = spawn_store(&bus);
 
-        let (player, player_events) = Player::spawn(self.source, self.output, self.player)?;
+        let own_device = self.remote.as_ref().map(|r| r.device_name.clone());
+        let (player, player_events) = match self.remote {
+            Some(r) => Player::spawn_remote(r.player, r.capture, self.output, self.player)?,
+            None => Player::spawn(self.source, self.output, self.player)?,
+        };
         let (player_tx, player_rx) = mpsc::unbounded_channel();
         let (search_tx, search_rx) = mpsc::unbounded_channel();
         let (library_tx, library_rx) = mpsc::unbounded_channel();
@@ -114,6 +144,7 @@ where
                     bus.clone(),
                     ListCache::new(self.store.clone()),
                 )
+                .own_device(own_device)
                 .run(),
             ),
             tokio::spawn(SessionService::new(session_rx, self.auth, bus.clone()).run()),
@@ -158,6 +189,7 @@ impl App {
             player: PlayerConfig::default(),
             search_debounce: Duration::from_millis(450),
             store: None,
+            remote: None,
         }
     }
 

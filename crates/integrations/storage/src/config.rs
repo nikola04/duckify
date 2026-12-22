@@ -3,7 +3,7 @@
 //! Format (verzija 1):
 //! ```toml
 //! version = 1
-//! backend = "librespot"
+//! backend = "librespot"               # librespot | soloist
 //!
 //! [audio]
 //! buffer_ms = 200
@@ -32,6 +32,8 @@ pub const CONFIG_VERSION: u32 = 1;
 pub enum Backend {
     #[default]
     Librespot,
+    /// Spotify's own player as a separate process (`duckify-soloist`).
+    Soloist,
 }
 
 /// Oblik prelaza između pesama.

@@ -5,7 +5,9 @@ use crate::store::{Action, CachedList, ListSource, SessionStatus};
 use duckify_domain::ports::{
     AlbumReader, ConnectDevices, KeyValueStore, PlaylistReader, PlaylistWriter, SavedTracks,
 };
-use duckify_domain::{AlbumId, CatalogError, Page, PageReq, Playlist, PlaylistId, Track, TrackId};
+use duckify_domain::{
+    AlbumId, CatalogError, ConnectDevice, Page, PageReq, Playlist, PlaylistId, Track, TrackId,
+};
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
@@ -159,6 +161,15 @@ pub enum LibraryRequest {
     DeletePlaylist(PlaylistId),
 }
 
+async fn other_devices<C: ConnectDevices>(
+    catalog: &C,
+    own: Option<String>,
+) -> Result<Vec<ConnectDevice>, CatalogError> {
+    let mut devices = catalog.devices().await?;
+    devices.retain(|d| own.as_ref() != Some(&d.name));
+    Ok(devices)
+}
+
 pub struct LibraryService<C> {
     inbox: mpsc::UnboundedReceiver<LibraryRequest>,
     catalog: Arc<C>,
@@ -176,6 +187,7 @@ pub struct LibraryService<C> {
     /// When the playlist list last loaded (a repeat request soon after is dropped).
     playlists_at: Option<std::time::Instant>,
     playlist_names: HashMap<PlaylistId, String>,
+    own_device: Option<String>,
 }
 
 impl<C> LibraryService<C>
@@ -201,7 +213,14 @@ where
             cursor_gen: 0,
             playlists_at: None,
             playlist_names: HashMap::new(),
+            own_device: None,
         }
+    }
+
+    /// Connect name of the player on this computer; left out of the device list.
+    pub(crate) fn own_device(mut self, name: Option<String>) -> Self {
+        self.own_device = name;
+        self
     }
 
     pub async fn run(mut self) {
@@ -309,8 +328,9 @@ where
             LibraryRequest::LoadDevices => {
                 self.bus.publish(Action::ConnectLoading);
                 let (c, bus) = (self.catalog.clone(), self.bus.clone());
+                let own = self.own_device.clone();
                 tokio::spawn(async move {
-                    bus.publish(Action::ConnectLoaded(c.devices().await));
+                    bus.publish(Action::ConnectLoaded(other_devices(&*c, own).await));
                 });
             }
             LibraryRequest::PlayOn {
@@ -319,6 +339,7 @@ where
                 position,
             } => {
                 let (c, bus) = (self.catalog.clone(), self.bus.clone());
+                let own = self.own_device.clone();
                 tokio::spawn(async move {
                     let r = c.play_on(&device, track.as_ref(), position).await;
                     if let Err(e) = r {
@@ -331,7 +352,7 @@ where
                         )));
                     }
                     // Refresh which device is active.
-                    bus.publish(Action::ConnectLoaded(c.devices().await));
+                    bus.publish(Action::ConnectLoaded(other_devices(&*c, own).await));
                 });
             }
             LibraryRequest::Save(ids) => self.set_liked(ids, true).await,
