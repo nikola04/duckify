@@ -3,10 +3,11 @@
 use duckify_app::{
     App, AppHandle, AppState, ListSource, PlayContext, PlaybackStatus, SessionStatus,
 };
+use duckify_domain::ports::{RemoteCommand, RemoteEvent, RemotePlayer};
 use duckify_domain::testing::{
     fake_playlist, fake_track, FakeAuth, FakeCatalog, FakeSink, FakeTrackSource,
 };
-use duckify_domain::{AudioFormat, TrackId};
+use duckify_domain::{AudioFormat, SourceError, TrackId};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -299,4 +300,43 @@ async fn connect_devices_are_loaded_on_request() {
         unreachable!()
     };
     assert_eq!(d[0].name, "Phone");
+}
+
+struct IdleRemote(std::sync::mpsc::Sender<RemoteCommand>);
+
+impl RemotePlayer for IdleRemote {
+    fn send(&mut self, command: RemoteCommand) -> Result<(), SourceError> {
+        let _ = self.0.send(command);
+        Ok(())
+    }
+    fn poll(&mut self) -> Vec<RemoteEvent> {
+        Vec::new()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn remote_player_gets_the_tracks_and_is_not_listed_as_a_device() {
+    let (tx, sent) = std::sync::mpsc::channel();
+    let app = App::builder(
+        FakeTrackSource::new(),
+        FakeSink::new(AudioFormat::CD),
+        catalog(),
+        Arc::new(FakeAuth::default()),
+    )
+    // The fake account's only device has this name.
+    .remote_player(Box::new(IdleRemote(tx)), None, "Phone")
+    .build()
+    .unwrap();
+    let h = app.handle();
+    h.load_devices();
+    let s = until(&h, |s| s.library.connect.loaded().is_some()).await;
+    assert!(s.library.connect.loaded().unwrap().is_empty());
+
+    h.play_ids(vec![TrackId::new("t1")], 0);
+    let wanted = RemoteCommand::Play(TrackId::new("t1"));
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while sent.try_recv().ok().as_ref() != Some(&wanted) {
+        assert!(std::time::Instant::now() < deadline);
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
 }

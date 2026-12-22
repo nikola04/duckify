@@ -7,6 +7,7 @@ use crate::command::{PlayContext, QueueItem, QueueLocation};
 use crate::event::QueueSnapshot;
 use crate::policy::repeat::RepeatMode;
 use crate::policy::shuffle::ShuffleStrategy;
+use duckify_domain::TrackId;
 use std::collections::VecDeque;
 use std::sync::Arc;
 
@@ -146,6 +147,23 @@ impl Queue {
                 None
             }
         }
+    }
+
+    /// Skips ahead to `target`; the tracks in between go to history. `None` (and no
+    /// change) if it is not among the upcoming ones.
+    pub fn advance_to(&mut self, target: &TrackId) -> Option<&QueueItem> {
+        let snapshot = self.snapshot();
+        let steps = snapshot
+            .up_next
+            .iter()
+            .chain(snapshot.next_in_context.iter())
+            .position(|id| id == target)?;
+        for _ in 0..=steps {
+            if self.advance(true)?.id == *target {
+                break;
+            }
+        }
+        self.current()
     }
 
     /// Vraća se na prethodnu pesmu iz istorije.

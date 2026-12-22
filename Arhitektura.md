@@ -332,7 +332,12 @@ let catalog = Cached::new(
 
 ### 5.5 `integrations/soloist` (opciono)
 
-Iza feature flaga `soloist`. Pokreće `soloist` proces i upravlja njim preko lokalnog WebSocket-a. Implementira kontrolu puštanja, ali ne `PcmStream` (Soloist ne daje sirov zvuk). Rezerva za slučaj da librespot duže ne radi.
+Drugi plejer, za slučaj da Spotify odbija ključeve za zvuk koje traži librespot. Bira se u podešavanjima (`backend = "soloist"`), podrazumevani ostaje librespot.
+
+- **Proces:** Duckify preuzima zvanični `soloist` sa Spotify servera (ne sme da se isporučuje uz aplikaciju), pokreće ga i upravlja njim preko lokalnog WebSocket-a. Build važi 90 dana, pa se obnavlja posle 30. Proces ne sme da nadživi Duckify.
+- **Ključ i uparivanje:** svaki korisnik pravi svoj API ključ (Premium) i jednom izabere uređaj „Duckify“ u Spotify aplikaciji. Ključ čuva sam Soloist u svom folderu.
+- **Portovi:** `RemotePlayer` (komande i događaji) i `AudioCapture` (zvuk preuzet od sistema). `duckify-player` ih vozi preko `RemoteEngine`: red, nasumično i ponavljanje ostaju naši, Soloist dobija jednu po jednu pesmu.
+- **Zvuk:** Soloist ne daje PCM. Na macOS-u 14.2+ njegov izlaz preuzima Core Audio process tap, pa ekvilajzer i izbor izlaza rade kao i sa librespot-om. Na ostalim sistemima Soloist pušta na svoj izlaz, bez ekvilajzera i izbora izlaza. Crossfade ne radi, jer pesme ne idu kroz naš mixer.
 
 ---
 

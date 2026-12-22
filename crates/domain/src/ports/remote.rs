@@ -1,0 +1,98 @@
+//! Playback done by another program (e.g. Spotify Soloist) that Duckify controls.
+//!
+//! Such a player decodes and streams by itself, so it is not a `TrackSource`: it
+//! only takes commands and reports what it is doing. What it plays may be routed
+//! back through Duckify by an [`AudioCapture`].
+
+use crate::{AudioFormat, SourceError, TrackId};
+use std::time::Duration;
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum RemoteCommand {
+    /// Start this track now.
+    Play(TrackId),
+    Pause,
+    Resume,
+    Seek(Duration),
+    /// 0.0 ..= 1.0
+    SetVolume(f32),
+    /// Play this track after the current one, without a gap.
+    Enqueue(TrackId),
+    /// Go to the track that `Enqueue` added.
+    SkipNext,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RemoteStatus {
+    Idle,
+    Playing,
+    Paused,
+    Buffering,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum RemoteEvent {
+    /// Connected and signed in; commands work from now on.
+    Ready,
+    /// The track loaded in the player; may repeat for the same track.
+    Track {
+        id: TrackId,
+        duration: Option<Duration>,
+    },
+    Status(RemoteStatus),
+    /// Position at the moment the event is read.
+    Position(Duration),
+    Volume(f32),
+    Enqueued,
+    EnqueueFailed,
+    PlayFailed(SourceError),
+    /// Playback moved to another device of the account.
+    Inactive,
+    /// The player stopped or lost its connection; `Ready` follows if it recovers.
+    Lost(SourceError),
+}
+
+/// Commands are asynchronous: the outcome comes from `poll`.
+pub trait RemotePlayer: Send {
+    /// `Err` when the player cannot take the command at all (not signed in, stopped).
+    fn send(&mut self, command: RemoteCommand) -> Result<(), SourceError>;
+
+    /// Events since the last call. Never blocks.
+    fn poll(&mut self) -> Vec<RemoteEvent>;
+}
+
+impl<T: RemotePlayer + ?Sized> RemotePlayer for Box<T> {
+    fn send(&mut self, command: RemoteCommand) -> Result<(), SourceError> {
+        (**self).send(command)
+    }
+    fn poll(&mut self) -> Vec<RemoteEvent> {
+        (**self).poll()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CaptureState {
+    /// The player is heard through its own output.
+    Direct,
+    /// The player's own output is silent; its audio has to be read and played.
+    Routed,
+    /// Capture broke while routed. The player stays silent until `release`, so its
+    /// volume can be set back first.
+    Failed,
+}
+
+/// Audio of a [`RemotePlayer`], taken over from the operating system.
+pub trait AudioCapture: Send {
+    fn state(&self) -> CaptureState;
+
+    /// Appends the audio that arrived, converted to `format`. `fill` (0.0 ..= 1.0)
+    /// is how full the output buffer is; the implementation keeps it near the
+    /// middle, since the two devices do not share a clock.
+    fn read(&mut self, format: AudioFormat, fill: f32, out: &mut Vec<f32>);
+
+    /// Throws away audio that arrived but was not read.
+    fn discard(&mut self);
+
+    /// After `Failed`: gives the player its own output back.
+    fn release(&mut self);
+}

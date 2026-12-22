@@ -500,6 +500,9 @@ impl Render for Shell {
                         gains: e.gains(),
                         max_db: e.max_db(),
                     });
+                let engine = cx
+                    .try_global::<crate::Hooks>()
+                    .and_then(|h| h.engine.clone());
                 settings::render(
                     &SettingsVm::from_state(state, t.appearance, t.accent_palette),
                     &self.vm,
@@ -509,6 +512,7 @@ impl Render for Shell {
                     eq_screen_open,
                     cache,
                     eq,
+                    engine,
                 )
             }
             Route::Saved | Route::Playlist(_) | Route::Album(_) | Route::Lyrics => {

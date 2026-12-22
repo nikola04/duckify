@@ -1,0 +1,371 @@
+//! The player over a fake remote player: queue, hand-over, capture, failures.
+
+use duckify_domain::ports::{
+    AudioCapture, AudioSink, CaptureState, RemoteCommand, RemoteEvent, RemotePlayer, SinkEvent,
+};
+use duckify_domain::testing::FakeSink;
+use duckify_domain::{AudioFormat, SourceError, TrackId};
+use duckify_player::{
+    PlayContext, Player, PlayerCommand, PlayerConfig, PlayerEvent, PlayerState, QueueItem,
+    RepeatMode,
+};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+struct FakeRemote {
+    sent: Sender<RemoteCommand>,
+    events: Receiver<RemoteEvent>,
+    refuse: Arc<Mutex<Option<SourceError>>>,
+}
+
+impl RemotePlayer for FakeRemote {
+    fn send(&mut self, command: RemoteCommand) -> Result<(), SourceError> {
+        if let Some(e) = self.refuse.lock().unwrap().clone() {
+            return Err(e);
+        }
+        let _ = self.sent.send(command);
+        Ok(())
+    }
+    fn poll(&mut self) -> Vec<RemoteEvent> {
+        self.events.try_iter().collect()
+    }
+}
+
+#[derive(Clone)]
+struct FakeCapture {
+    state: Arc<Mutex<CaptureState>>,
+    released: Arc<Mutex<bool>>,
+}
+
+impl AudioCapture for FakeCapture {
+    fn state(&self) -> CaptureState {
+        *self.state.lock().unwrap()
+    }
+    fn read(&mut self, _: AudioFormat, _: f32, out: &mut Vec<f32>) {
+        out.extend([0.5; 128]);
+    }
+    fn discard(&mut self) {}
+    fn release(&mut self) {
+        *self.released.lock().unwrap() = true;
+        *self.state.lock().unwrap() = CaptureState::Direct;
+    }
+}
+
+#[derive(Clone)]
+struct SharedSink(Arc<Mutex<FakeSink>>);
+
+impl AudioSink for SharedSink {
+    fn input_format(&self) -> AudioFormat {
+        self.0.lock().unwrap().input_format()
+    }
+    fn write(&mut self, samples: &[f32]) -> usize {
+        self.0.lock().unwrap().write(samples)
+    }
+    fn free_space(&self) -> usize {
+        self.0.lock().unwrap().free_space()
+    }
+    fn buffered(&self) -> usize {
+        self.0.lock().unwrap().buffered()
+    }
+    fn clear(&mut self) {
+        self.0.lock().unwrap().clear()
+    }
+    fn set_volume(&mut self, volume: f32) {
+        self.0.lock().unwrap().set_volume(volume)
+    }
+    fn set_volume_immediately(&mut self, volume: f32) {
+        self.0.lock().unwrap().set_volume_immediately(volume)
+    }
+    fn set_paused(&mut self, paused: bool) {
+        self.0.lock().unwrap().set_paused(paused)
+    }
+    fn drain_events(&mut self) -> Vec<SinkEvent> {
+        self.0.lock().unwrap().drain_events()
+    }
+}
+
+struct Rig {
+    player: Player,
+    events: Receiver<PlayerEvent>,
+    commands: Receiver<RemoteCommand>,
+    remote: Sender<RemoteEvent>,
+    refuse: Arc<Mutex<Option<SourceError>>>,
+    capture: FakeCapture,
+    sink: SharedSink,
+}
+
+fn id(s: &str) -> TrackId {
+    TrackId::new(s)
+}
+
+fn rig() -> Rig {
+    let (sent, commands) = mpsc::channel();
+    let (remote, events) = mpsc::channel();
+    let refuse = Arc::new(Mutex::new(None));
+    let capture = FakeCapture {
+        state: Arc::new(Mutex::new(CaptureState::Direct)),
+        released: Arc::default(),
+    };
+    let mut sink = FakeSink::new(AudioFormat::CD);
+    sink.capacity = Some(AudioFormat::CD.samples_for(Duration::from_millis(200)));
+    let sink = SharedSink(Arc::new(Mutex::new(sink)));
+    let (player, player_events) = Player::spawn_remote(
+        FakeRemote {
+            sent,
+            events,
+            refuse: refuse.clone(),
+        },
+        Some(Box::new(capture.clone())),
+        sink.clone(),
+        PlayerConfig::default(),
+    )
+    .unwrap();
+    Rig {
+        player,
+        events: player_events,
+        commands,
+        remote,
+        refuse,
+        capture,
+        sink,
+    }
+}
+
+impl Rig {
+    fn play(&self, ids: &[&str]) {
+        self.player.send(PlayerCommand::PlayTracks {
+            tracks: ids.iter().map(|i| QueueItem::new(id(i))).collect(),
+            start: 0,
+            context: PlayContext::None,
+        });
+    }
+
+    fn expect(&self, wanted: RemoteCommand) {
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let mut seen = Vec::new();
+        while Instant::now() < deadline {
+            if let Ok(c) = self.commands.recv_timeout(Duration::from_millis(50)) {
+                if c == wanted {
+                    return;
+                }
+                seen.push(c);
+            }
+        }
+        panic!("{wanted:?} not sent; sent {seen:?}");
+    }
+
+    fn wait(&self, mut pred: impl FnMut(&PlayerEvent) -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let mut seen = Vec::new();
+        while Instant::now() < deadline {
+            if let Ok(e) = self.events.recv_timeout(Duration::from_millis(50)) {
+                if pred(&e) {
+                    return;
+                }
+                seen.push(e);
+            }
+        }
+        panic!("event did not come; seen {seen:?}");
+    }
+
+    fn changed_to(&self, t: &str) {
+        self.wait(|e| matches!(e, PlayerEvent::TrackChanged { track, .. } if *track == id(t)));
+    }
+
+    fn report(&self, events: impl IntoIterator<Item = RemoteEvent>) {
+        for e in events {
+            self.remote.send(e).unwrap();
+        }
+    }
+
+    fn track(&self, t: &str) {
+        self.report([RemoteEvent::Track {
+            id: id(t),
+            duration: Some(Duration::from_secs(100)),
+        }]);
+    }
+
+    fn start(&self, t: &str) {
+        self.expect(RemoteCommand::Play(id(t)));
+        self.track(t);
+        self.changed_to(t);
+    }
+
+    fn near_end(&self) {
+        self.report([RemoteEvent::Position(Duration::from_secs(96))]);
+    }
+
+    fn silent(&self) {
+        std::thread::sleep(Duration::from_millis(100));
+        let extra: Vec<_> = self.commands.try_iter().collect();
+        assert!(extra.is_empty(), "unexpected {extra:?}");
+    }
+}
+
+#[test]
+fn next_track_is_handed_over_and_follows_without_a_new_play() {
+    let r = rig();
+    r.play(&["a", "b", "c"]);
+    r.start("a");
+    r.near_end();
+    r.expect(RemoteCommand::Enqueue(id("b")));
+    r.report([RemoteEvent::Enqueued]);
+    r.track("b");
+    r.changed_to("b");
+    r.silent();
+}
+
+#[test]
+fn queue_changed_after_hand_over_still_plays_the_right_track() {
+    let r = rig();
+    r.play(&["a", "b"]);
+    r.start("a");
+    r.near_end();
+    r.expect(RemoteCommand::Enqueue(id("b")));
+    r.report([RemoteEvent::Enqueued]);
+    r.player
+        .send(PlayerCommand::PlayNext(vec![QueueItem::new(id("x"))]));
+    std::thread::sleep(Duration::from_millis(50));
+    r.track("b");
+    r.start("x");
+}
+
+#[test]
+fn skipping_to_the_handed_over_track_uses_it_up() {
+    let r = rig();
+    r.play(&["a", "b"]);
+    r.start("a");
+    r.near_end();
+    r.expect(RemoteCommand::Enqueue(id("b")));
+    r.report([RemoteEvent::Enqueued]);
+    std::thread::sleep(Duration::from_millis(50));
+    r.player.send(PlayerCommand::Next);
+    r.expect(RemoteCommand::SkipNext);
+    r.track("b");
+    r.changed_to("b");
+}
+
+#[test]
+fn end_of_queue_stops_the_players_own_suggestions() {
+    let r = rig();
+    r.play(&["a"]);
+    r.start("a");
+    r.near_end();
+    r.track("suggested");
+    r.expect(RemoteCommand::Pause);
+    r.wait(|e| matches!(e, PlayerEvent::EndOfQueue));
+}
+
+#[test]
+fn repeat_one_restarts_the_same_track() {
+    let r = rig();
+    r.player.send(PlayerCommand::SetRepeat(RepeatMode::One));
+    r.play(&["a", "b"]);
+    r.start("a");
+    r.near_end();
+    r.expect(RemoteCommand::Enqueue(id("a")));
+    r.report([
+        RemoteEvent::Enqueued,
+        RemoteEvent::Position(Duration::from_millis(200)),
+    ]);
+    r.changed_to("a");
+    r.silent();
+}
+
+#[test]
+fn late_start_of_a_skipped_track_is_ignored_and_substitutes_count() {
+    let r = rig();
+    r.play(&["a", "b", "c"]);
+    r.start("a");
+    r.player.send(PlayerCommand::Next);
+    r.expect(RemoteCommand::Play(id("b")));
+    r.player.send(PlayerCommand::Next);
+    r.expect(RemoteCommand::Play(id("c")));
+    // "b" starts late, then Spotify plays "c" under another ID.
+    r.track("b");
+    r.track("c-relinked");
+    r.wait(|e| {
+        assert!(!matches!(e, PlayerEvent::TrackChanged { track, .. } if *track == id("b")));
+        matches!(e, PlayerEvent::TrackChanged { track, .. } if *track == id("c"))
+    });
+}
+
+#[test]
+fn pause_while_loading_stays_paused() {
+    let r = rig();
+    r.play(&["a"]);
+    r.expect(RemoteCommand::Play(id("a")));
+    r.player.send(PlayerCommand::Pause);
+    r.expect(RemoteCommand::Pause);
+    r.track("a");
+    r.expect(RemoteCommand::Pause);
+    r.wait(|e| matches!(e, PlayerEvent::StateChanged(PlayerState::Paused { .. })));
+}
+
+#[test]
+fn unavailable_player_keeps_the_track_for_the_next_try() {
+    let r = rig();
+    *r.refuse.lock().unwrap() = Some(SourceError::NotAuthenticated);
+    r.play(&["a", "b"]);
+    r.wait(|e| matches!(e, PlayerEvent::TrackFailed { .. }));
+    r.wait(|e| {
+        matches!(e, PlayerEvent::StateChanged(PlayerState::Paused { track, .. }) if *track == id("a"))
+    });
+    *r.refuse.lock().unwrap() = None;
+    r.player.send(PlayerCommand::Resume);
+    r.start("a");
+}
+
+#[test]
+fn playback_moved_away_resumes_here_at_the_same_position() {
+    let r = rig();
+    r.play(&["a"]);
+    r.start("a");
+    r.report([
+        RemoteEvent::Position(Duration::from_secs(40)),
+        RemoteEvent::Inactive,
+    ]);
+    r.wait(|e| matches!(e, PlayerEvent::StateChanged(PlayerState::Paused { .. })));
+    r.player.send(PlayerCommand::Resume);
+    r.expect(RemoteCommand::Play(id("a")));
+    r.track("a");
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        assert!(Instant::now() < deadline, "no seek");
+        if let Ok(RemoteCommand::Seek(p)) = r.commands.recv_timeout(Duration::from_millis(50)) {
+            assert_eq!(p.as_secs(), 40);
+            break;
+        }
+    }
+}
+
+#[test]
+fn captured_audio_reaches_the_output_and_owns_the_volume() {
+    let r = rig();
+    r.player.send(PlayerCommand::SetVolume(0.3));
+    r.expect(RemoteCommand::SetVolume(0.3));
+    r.play(&["a"]);
+    r.start("a");
+    *r.capture.state.lock().unwrap() = CaptureState::Routed;
+    r.expect(RemoteCommand::SetVolume(1.0));
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while !r.sink.0.lock().unwrap().written.contains(&(0.5 * 0.3)) {
+        assert!(Instant::now() < deadline, "no audio");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    // Volume is now ours: the player is not told.
+    r.player.send(PlayerCommand::SetVolume(0.6));
+    r.silent();
+
+    // Capture breaks: the player is turned down before it is heard directly.
+    *r.capture.state.lock().unwrap() = CaptureState::Failed;
+    r.expect(RemoteCommand::SetVolume(0.6));
+    assert!(!*r.capture.released.lock().unwrap());
+    r.report([RemoteEvent::Volume(0.6)]);
+    let deadline = Instant::now() + Duration::from_secs(1);
+    while !*r.capture.released.lock().unwrap() {
+        assert!(Instant::now() < deadline, "not released");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
