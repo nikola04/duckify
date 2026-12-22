@@ -7,7 +7,6 @@ use crate::command::{PlayContext, QueueItem, QueueLocation};
 use crate::event::QueueSnapshot;
 use crate::policy::repeat::RepeatMode;
 use crate::policy::shuffle::ShuffleStrategy;
-use std::cmp::Ordering;
 use std::collections::VecDeque;
 use std::sync::Arc;
 
@@ -213,6 +212,7 @@ impl Queue {
                         *index -= 1;
                     }
                 }
+                use std::cmp::Ordering;
                 // Uz "ponovi sve" istorija može da sadrži pozicije iza trenutne.
                 for entry in &mut self.history {
                     if let Origin::Context(p) = &mut entry.origin {

@@ -237,14 +237,14 @@ pub struct PlayerService<T: TrackReader> {
     /// App actions: tracks other parts already loaded (lists, search) are reused.
     actions: tokio::sync::broadcast::Receiver<Action>,
     session: SessionStore,
+    /// Promena sesije čeka upis.
+    save_at: Option<tokio::time::Instant>,
+    /// Plejer je stao (kraj reda ili greška), a pesma je i dalje prikazana.
+    stopped: bool,
     /// Sačuvana pesma koja čeka prvi „Pusti“ (ne pušta se sama pri pokretanju).
     restore: Option<SavedSession>,
     /// Posle nastavka sačuvane pesme: skok na sačuvanu poziciju kad krene.
     pending_seek: Option<(TrackId, Duration)>,
-    /// Plejer je stao (kraj reda ili greška), a pesma je i dalje prikazana.
-    stopped: bool,
-    /// Promena sesije čeka upis.
-    save_at: Option<tokio::time::Instant>,
 }
 
 impl<T: TrackReader> PlayerService<T> {
@@ -297,10 +297,10 @@ impl<T: TrackReader + 'static> PlayerService<T> {
             metas: HashMap::new(),
             actions,
             session,
+            save_at: None,
+            stopped: false,
             restore,
             pending_seek: None,
-            stopped: false,
-            save_at: None,
         })
     }
 
