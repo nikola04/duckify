@@ -225,6 +225,11 @@ fn reduce_player(state: &mut AppState, e: PlayerEvent) {
             pb.duration = duration;
             pb.quality = quality;
         }
+        PlayerEvent::QualityChanged { track, quality } => {
+            if pb.track.as_ref() == Some(&track) {
+                pb.quality = quality;
+            }
+        }
         PlayerEvent::Position { track, position } => {
             if pb.track.as_ref() == Some(&track) {
                 pb.position = position;
@@ -298,7 +303,7 @@ fn push_notice(state: &mut AppState, text: String) {
 mod tests {
     use super::*;
     use duckify_domain::testing::fake_track;
-    use duckify_domain::{CatalogError, Page, SearchResults};
+    use duckify_domain::{AudioQuality, CatalogError, Page, SearchResults};
 
     #[test]
     fn stale_search_results_are_dropped() {
@@ -456,7 +461,7 @@ mod tests {
             Action::Player(PlayerEvent::TrackChanged {
                 track: t.clone(),
                 duration: Some(Duration::from_secs(10)),
-                quality: Some("Ogg Vorbis · 320 kbps".into()),
+                quality: Some(AudioQuality::Format("Ogg Vorbis · 320 kbps".into())),
             }),
         );
         reduce(

@@ -4,7 +4,7 @@ use duckify_domain::ports::{
     AudioCapture, AudioSink, CaptureState, RemoteCommand, RemoteEvent, RemotePlayer, SinkEvent,
 };
 use duckify_domain::testing::FakeSink;
-use duckify_domain::{AudioFormat, SourceError, TrackId};
+use duckify_domain::{AudioFormat, AudioQuality, SourceError, TrackId};
 use duckify_player::{
     PlayContext, Player, PlayerCommand, PlayerConfig, PlayerEvent, PlayerState, QueueItem,
     RepeatMode,
@@ -368,4 +368,32 @@ fn captured_audio_reaches_the_output_and_owns_the_volume() {
         assert!(Instant::now() < deadline, "not released");
         std::thread::sleep(Duration::from_millis(5));
     }
+}
+
+#[test]
+fn quality_follows_the_track_that_plays() {
+    let lossless = |bits| {
+        Some(AudioQuality::Lossless {
+            bit_depth: Some(bits),
+        })
+    };
+    let r = rig();
+    r.play(&["a", "b"]);
+    r.start("a");
+    r.report([RemoteEvent::Quality(lossless(24))]);
+    r.wait(|e| {
+        matches!(e, PlayerEvent::QualityChanged { track, quality }
+            if *track == id("a") && *quality == lossless(24))
+    });
+    // The next track does not inherit it.
+    r.player.send(PlayerCommand::Next);
+    r.expect(RemoteCommand::Play(id("b")));
+    r.track("b");
+    r.wait(|e| {
+        matches!(e, PlayerEvent::TrackChanged { track, quality: None, .. } if *track == id("b"))
+    });
+    r.report([RemoteEvent::Quality(lossless(16))]);
+    r.wait(
+        |e| matches!(e, PlayerEvent::QualityChanged { quality, .. } if *quality == lossless(16)),
+    );
 }

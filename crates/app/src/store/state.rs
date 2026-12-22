@@ -2,7 +2,8 @@
 
 use duckify_domain::ports::BrowserPrompt;
 use duckify_domain::{
-    AlbumId, AuthError, Playlist, PlaylistId, SearchResults, Track, TrackId, UserId, UserProfile,
+    AlbumId, AudioQuality, AuthError, Playlist, PlaylistId, SearchResults, Track, TrackId, UserId,
+    UserProfile,
 };
 use duckify_player::{QueueSnapshot, RepeatMode};
 use std::collections::{HashMap, HashSet};
@@ -83,7 +84,7 @@ pub struct PlaybackState {
     pub repeat: RepeatMode,
     pub device: Option<String>,
     /// Kvalitet trenutne pesme (format i protok), ako je poznat.
-    pub quality: Option<String>,
+    pub quality: Option<AudioQuality>,
 }
 
 impl Default for PlaybackState {

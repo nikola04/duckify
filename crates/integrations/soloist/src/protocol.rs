@@ -2,7 +2,7 @@
 //! <https://developer.spotify.com/documentation/soloist/reference/websocket-api>
 
 use duckify_domain::ports::{RemoteCommand, RemoteEvent, RemoteStatus};
-use duckify_domain::{SourceError, TrackId};
+use duckify_domain::{AudioQuality, QualityTier, SourceError, TrackId};
 use serde_json::{json, Value};
 use std::collections::VecDeque;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -78,6 +78,7 @@ impl Protocol {
                 // Without being active these describe another device.
                 if self.here() {
                     track(&message["item"], out);
+                    quality(&message["audio_quality"], out);
                     position(&message["position"], out);
                     status(message, out);
                 }
@@ -148,6 +149,25 @@ fn track(item: &Value, out: &mut Vec<RemoteEvent>) {
                 .map(Duration::from_millis),
         });
     }
+}
+
+/// Sent by Soloist 2.1 and later: the tier, and for lossless also the bit depth.
+fn quality(q: &Value, out: &mut Vec<RemoteEvent>) {
+    let Some(tier) = q["tier"].as_str() else {
+        return;
+    };
+    out.push(RemoteEvent::Quality(match tier {
+        "low" => Some(AudioQuality::Tier(QualityTier::Low)),
+        "normal" => Some(AudioQuality::Tier(QualityTier::Normal)),
+        "high" => Some(AudioQuality::Tier(QualityTier::High)),
+        "very_high" => Some(AudioQuality::Tier(QualityTier::VeryHigh)),
+        "lossless" => Some(AudioQuality::Lossless {
+            bit_depth: q["source_bit_depth"]
+                .as_u64()
+                .and_then(|b| u8::try_from(b).ok()),
+        }),
+        _ => None,
+    }));
 }
 
 fn status(message: &Value, out: &mut Vec<RemoteEvent>) {
@@ -232,6 +252,29 @@ mod tests {
                 RemoteEvent::Volume(0.4),
             ]
         );
+    }
+
+    #[test]
+    fn quality_is_what_soloist_reports() {
+        let mut p = Protocol::default();
+        let mut of = |quality: Value| {
+            let m = json!({"type":"playback_state","is_active":true,"audio_quality":quality});
+            decode(&mut p, m)
+        };
+        assert_eq!(
+            of(json!({"tier":"very_high","source_bit_depth":null})),
+            [RemoteEvent::Quality(Some(AudioQuality::Tier(
+                QualityTier::VeryHigh
+            )))]
+        );
+        assert_eq!(
+            of(json!({"tier":"lossless","source_bit_depth":24})),
+            [RemoteEvent::Quality(Some(AudioQuality::Lossless {
+                bit_depth: Some(24)
+            }))]
+        );
+        assert_eq!(of(json!({"tier":"unknown"})), [RemoteEvent::Quality(None)]);
+        assert!(of(Value::Null).is_empty());
     }
 
     #[test]

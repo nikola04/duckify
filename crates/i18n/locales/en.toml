@@ -101,6 +101,12 @@ up_next = "Next up"
 nothing_playing = "Nothing playing"
 play = "Play"
 pause = "Pause"
+quality_low = "Low quality"
+quality_normal = "Normal quality"
+quality_high = "High quality"
+quality_very_high = "Very high quality"
+quality_lossless = "Lossless"
+quality_lossless_bits = "Lossless · {bits}-bit"
 
 [settings]
 title = "Settings"

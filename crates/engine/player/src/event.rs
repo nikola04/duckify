@@ -2,7 +2,7 @@
 
 use crate::policy::repeat::RepeatMode;
 use crate::state::{PlaybackError, PlayerState};
-use duckify_domain::TrackId;
+use duckify_domain::{AudioQuality, TrackId};
 use std::time::Duration;
 
 /// Pogled na red za UI.
@@ -24,7 +24,12 @@ pub enum PlayerEvent {
         track: TrackId,
         duration: Option<Duration>,
         /// Kvalitet izvora, ako ga izvor zna.
-        quality: Option<String>,
+        quality: Option<AudioQuality>,
+    },
+    /// Learned, or changed, while the track plays.
+    QualityChanged {
+        track: TrackId,
+        quality: Option<AudioQuality>,
     },
     /// Periodično (oko 4 puta u sekundi) dok se pušta.
     Position {

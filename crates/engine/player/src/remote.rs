@@ -14,7 +14,7 @@ use duckify_domain::ports::{
     AudioCapture, AudioSink, CaptureState, RemoteCommand, RemoteEvent, RemotePlayer, RemoteStatus,
     SinkEvent,
 };
-use duckify_domain::{SourceError, TrackId};
+use duckify_domain::{AudioQuality, SourceError, TrackId};
 use duckify_mixer::Equalizer;
 use std::collections::VecDeque;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
@@ -78,6 +78,8 @@ pub(crate) struct RemoteEngine<R: RemotePlayer, O: AudioSink> {
     duration: Option<Duration>,
     /// Last track the player reported, ours or not.
     loaded: Option<(TrackId, Option<Duration>)>,
+    /// Quality of `loaded`.
+    quality: Option<AudioQuality>,
     anchor: Anchor,
     /// What we put in the player's own queue, and whether it was accepted.
     ahead: VecDeque<(TrackId, bool)>,
@@ -126,6 +128,7 @@ impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
             heard: None,
             duration: None,
             loaded: None,
+            quality: None,
             anchor: Anchor {
                 position: Duration::ZERO,
                 at: now,
@@ -437,6 +440,7 @@ impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
             RemoteEvent::Status(status) => self.on_status(status),
             RemoteEvent::Position(position) => self.on_position(position),
             RemoteEvent::Volume(v) => self.on_volume(v),
+            RemoteEvent::Quality(quality) => self.on_quality(quality),
             RemoteEvent::Enqueued => {
                 if let Some(item) = self.ahead.iter_mut().find(|(_, ok)| !ok) {
                     item.1 = true;
@@ -494,6 +498,9 @@ impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
     }
 
     fn on_track(&mut self, id: TrackId, duration: Option<Duration>) {
+        if self.loaded.as_ref().map(|(loaded, _)| loaded) != Some(&id) {
+            self.quality = None;
+        }
         self.loaded = Some((id.clone(), duration));
         if let Some(pending) = &self.pending {
             let ours = id == pending.track
@@ -559,8 +566,23 @@ impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
         self.emit(PlayerEvent::TrackChanged {
             track,
             duration,
-            quality: Some("Spotify Soloist".into()),
+            quality: self.quality.clone(),
         });
+    }
+
+    fn on_quality(&mut self, quality: Option<AudioQuality>) {
+        if self.quality == quality {
+            return;
+        }
+        self.quality = quality.clone();
+        // Otherwise it goes out with the track, once that is ours.
+        let ours = self.loaded.as_ref().map(|(id, _)| id) == self.heard.as_ref();
+        if self.pending.is_some() || self.away || !ours {
+            return;
+        }
+        if let Some(track) = self.state.track().cloned() {
+            self.emit(PlayerEvent::QualityChanged { track, quality });
+        }
     }
 
     /// The current track ended. `playing` is what the player went on to, if anything.
