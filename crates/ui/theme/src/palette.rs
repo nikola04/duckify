@@ -279,6 +279,7 @@ mod tests {
             AccentPalette::Red,
             AccentPalette::Teal,
             AccentPalette::Orange,
+            AccentPalette::Doomsday,
         ] {
             for appearance in [Appearance::Dark, Appearance::Light] {
                 let p = Palette::new(Platform::MacOs, appearance).with_accent(palette, appearance);

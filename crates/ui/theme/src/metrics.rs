@@ -51,11 +51,6 @@ pub struct Metrics {
     pub traffic_light_inset: Pixels,
     pub sidebar_width: Pixels,
     pub queue_width: Pixels,
-    pub nav_item_height: Pixels,
-    /// Omot plejliste u sidebaru.
-    pub nav_cover: Pixels,
-    /// Debljina obojene trake levo od izabrane stavke (Windows).
-    pub nav_indicator_width: Pixels,
     pub search_width: Pixels,
     pub search_height: Pixels,
     pub caption_button_width: Pixels,
@@ -111,7 +106,6 @@ impl Metrics {
                 radius_xl: px(12.),
                 titlebar_height: px(48.),
                 traffic_light_inset: px(0.),
-                nav_item_height: px(40.),
                 caption_button_width: px(46.),
                 panel_inset: px(8.),
                 ..mac
@@ -148,9 +142,6 @@ impl Metrics {
             traffic_light_inset: px(52.),
             sidebar_width: px(76.),
             queue_width: px(300.),
-            nav_item_height: px(40.),
-            nav_cover: px(32.),
-            nav_indicator_width: px(3.),
             search_width: px(420.),
             search_height: px(36.),
             caption_button_width: px(0.),

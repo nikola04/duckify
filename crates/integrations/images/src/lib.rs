@@ -25,6 +25,7 @@ const MAX_PARALLEL: usize = 6;
 pub const MAX_IDLE: Duration = Duration::from_secs(45 * 24 * 3600);
 /// Upper bound for the cover folder; the least recently used go first.
 pub const MAX_BYTES: u64 = 400 * 1024 * 1024;
+const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub struct CoverStore {
     dir: PathBuf,
@@ -122,13 +123,11 @@ impl CoverStore {
 
     async fn download(&self, url: &str, path: &Path) -> Result<(), String> {
         tracing::debug!(target: "api", "GET {url}");
-        self.fetch(url, path).await
-    }
-
-    async fn fetch(&self, url: &str, path: &Path) -> Result<(), String> {
         let bytes = self
             .client
             .get(url)
+            // Veza koja stane inače bi zauvek držala jedno od `MAX_PARALLEL` mesta.
+            .timeout(DOWNLOAD_TIMEOUT)
             .send()
             .await
             .and_then(reqwest::Response::error_for_status)

@@ -44,8 +44,10 @@ jobs:
       - name: Run Clippy
         run: cargo clippy --workspace --all-targets
 
-      - name: Run audio tests
-        run: cargo test -p duckify-audio-out
+      - name: Run tests
+        run: >
+          cargo test -p duckify-domain -p duckify-mixer -p duckify-audio-out
+          -p duckify-player -p duckify-webapi -p duckify-app
 
   build-macos:
     name: Build universal macOS app

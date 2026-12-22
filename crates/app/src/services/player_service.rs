@@ -611,6 +611,19 @@ mod tests {
         }
     }
 
+    async fn wait_for(
+        actions: &mut tokio::sync::broadcast::Receiver<Action>,
+        reached: fn(&PlayerState) -> bool,
+    ) {
+        loop {
+            if let Action::Player(PlayerEvent::StateChanged(s)) = actions.recv().await.unwrap() {
+                if reached(&s) {
+                    return;
+                }
+            }
+        }
+    }
+
     #[tokio::test]
     async fn slow_metadata_does_not_hold_up_commands() {
         let mut sink = FakeSink::new(AudioFormat::CD);
@@ -630,21 +643,10 @@ mod tests {
             context: PlayContext::None,
         })
         .unwrap();
-        let mut wait_for = async |paused: bool| loop {
-            let Action::Player(PlayerEvent::StateChanged(state)) = seen.recv().await.unwrap()
-            else {
-                continue;
-            };
-            match state {
-                PlayerState::Playing { .. } if !paused => break,
-                PlayerState::Paused { .. } if paused => break,
-                _ => {}
-            }
-        };
         tokio::time::timeout(Duration::from_secs(5), async {
-            wait_for(false).await;
+            wait_for(&mut seen, |s| matches!(s, PlayerState::Playing { .. })).await;
             tx.send(PlayerCommand::Pause).unwrap();
-            wait_for(true).await;
+            wait_for(&mut seen, |s| matches!(s, PlayerState::Paused { .. })).await;
         })
         .await
         .expect("komanda je čekala metapodatke");
