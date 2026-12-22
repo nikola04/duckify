@@ -250,6 +250,9 @@ async fn print_changes(app: AppHandle) {
                     )
                 }
                 SessionStatus::LoggedOut => println!("Logged out"),
+                SessionStatus::LoggingIn(Some(p)) => println!("Finish in the browser: {}", p.url),
+                SessionStatus::Failed(e) => println!("! Login failed: {e} (command `login`)"),
+                SessionStatus::LogoutFailed(e) => println!("! Saved login not removed: {e}"),
                 _ => {}
             }
         }

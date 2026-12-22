@@ -89,6 +89,18 @@ impl CatalogError {
 pub enum AuthError {
     #[error("login cancelled")]
     Cancelled,
+    /// The user pressed "Cancel" on Spotify's consent page.
+    #[error("access was not allowed in the browser")]
+    Denied,
+    /// Nobody finished the login in the browser in time.
+    #[error("login was not finished in the browser in time")]
+    TimedOut,
+    /// Another program (or another Duckify) holds the port the browser returns to.
+    #[error("local port {0} is in use")]
+    PortBusy(u16),
+    /// Spotify no longer accepts the login that was in use.
+    #[error("the login has expired")]
+    Expired,
     #[error("invalid or expired credentials")]
     InvalidCredentials,
     #[error("a Premium account is required")]

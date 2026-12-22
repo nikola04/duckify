@@ -1,6 +1,9 @@
 //! Jedinstveno stanje aplikacije. UI ga samo čita.
 
-use duckify_domain::{AlbumId, Playlist, PlaylistId, SearchResults, Track, TrackId, UserProfile};
+use duckify_domain::ports::BrowserPrompt;
+use duckify_domain::{
+    AlbumId, AuthError, Playlist, PlaylistId, SearchResults, Track, TrackId, UserProfile,
+};
 use duckify_player::{QueueSnapshot, RepeatMode};
 use std::collections::HashMap;
 use std::time::Duration;
@@ -44,9 +47,15 @@ pub struct Notice {
 pub enum SessionStatus {
     #[default]
     LoggedOut,
-    LoggingIn,
+    /// `Some` while the login waits for the user in the browser.
+    LoggingIn(Option<BrowserPrompt>),
     LoggedIn(UserProfile),
-    Failed(String),
+    /// Logged out because the login failed or expired.
+    Failed(AuthError),
+    LoggingOut,
+    /// Logged out here, but the saved login could not be removed: the next start
+    /// would log in again.
+    LogoutFailed(String),
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

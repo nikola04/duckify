@@ -3,7 +3,9 @@
 use crate::bus::EventBus;
 use crate::error::AppError;
 use crate::handle::AppHandle;
-use crate::services::{LibraryService, ListCache, PlayerService, SearchService, SessionService};
+use crate::services::{
+    LibraryService, ListCache, PlayerService, SearchService, SessionService, SignOutHook,
+};
 use crate::store::spawn_store;
 use duckify_domain::ports::{
     AlbumReader, ArtistReader, AudioSink, AuthProvider, CatalogSearch, ConnectDevices,
@@ -50,6 +52,7 @@ pub struct AppBuilder<S, O, C, A> {
     player: PlayerConfig,
     search_debounce: Duration,
     store: Option<Arc<dyn KeyValueStore>>,
+    on_sign_out: Option<SignOutHook>,
 }
 
 impl<S, O, C, A> AppBuilder<S, O, C, A>
@@ -72,6 +75,12 @@ where
     /// Trajni keš (disk): liste za trenutni prikaz i sesija plejera.
     pub fn store(mut self, store: Arc<dyn KeyValueStore>) -> Self {
         self.store = Some(store);
+        self
+    }
+
+    /// Runs after a logout, for account data kept outside the app (Web API cache).
+    pub fn on_sign_out(mut self, f: SignOutHook) -> Self {
+        self.on_sign_out = Some(f);
         self
     }
 
@@ -116,7 +125,9 @@ where
                 )
                 .run(),
             ),
-            tokio::spawn(SessionService::new(session_rx, self.auth, bus.clone()).run()),
+            tokio::spawn(
+                SessionService::new(session_rx, self.auth, bus.clone(), self.on_sign_out).run(),
+            ),
         ];
 
         let handle = AppHandle {
@@ -158,6 +169,7 @@ impl App {
             player: PlayerConfig::default(),
             search_debounce: Duration::from_millis(450),
             store: None,
+            on_sign_out: None,
         }
     }
 

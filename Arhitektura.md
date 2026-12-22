@@ -285,6 +285,7 @@ Implementira `TrackSource` i `AuthProvider`.
 librespot/src/
 ├─ session.rs      # Session lifecycle, reconnect
 ├─ auth.rs         # OAuth (librespot-oauth), keš kredencijala
+├─ browser.rs      # prijava u browseru: otkazivanje, istek, zauzet port
 ├─ source.rs       # LibrespotSource: TrackSource
 ├─ stream.rs       # LibrespotPcm: PcmStream (dekodiranje → f32)
 └─ token.rs        # Web API token iz sesije (za webapi adapter)

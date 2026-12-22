@@ -8,6 +8,10 @@ use duckify_player::PlayerEvent;
 pub enum Action {
     Player(PlayerEvent),
     Session(SessionStatus),
+    /// The user logged out: everything that belongs to the account goes away.
+    SignedOut,
+    /// The player has stopped after a logout and holds no track any more.
+    PlaybackCleared,
     SearchStarted {
         query: String,
     },

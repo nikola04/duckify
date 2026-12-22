@@ -21,8 +21,10 @@
 //! iz tokio worker niti; plejer ga zove iz svoje loader niti.
 
 mod auth;
+mod browser;
 mod config;
 mod error;
+mod events;
 mod session;
 mod source;
 mod stream;
@@ -44,10 +46,16 @@ pub fn connect(
     secrets: Arc<dyn SecretStore>,
 ) -> Result<(LibrespotAuth, LibrespotSource), LibrespotError> {
     let runtime = tokio::runtime::Handle::try_current().map_err(|_| LibrespotError::NoRuntime)?;
-    let tokens = Arc::new(token::TokenManager::for_session(&config, secrets.clone()));
-    let web_tokens = token::TokenManager::for_web_api(&config, secrets).map(Arc::new);
+    let events = Arc::new(events::Events::default());
+    let tokens = Arc::new(token::TokenManager::for_session(
+        &config,
+        secrets.clone(),
+        events.clone(),
+    ));
+    let web_tokens =
+        token::TokenManager::for_web_api(&config, secrets, events.clone()).map(Arc::new);
     let sessions = Arc::new(SessionManager::new(config.clone(), tokens.clone())?);
-    let auth = LibrespotAuth::new(sessions.clone(), tokens, web_tokens);
+    let auth = LibrespotAuth::new(sessions.clone(), tokens, web_tokens, events);
     let source = LibrespotSource::new(sessions, config.bitrate, runtime);
     Ok((auth, source))
 }

@@ -217,6 +217,20 @@ where
                         self.handle(LibraryRequest::LoadPlaylists).await;
                         self.sync_liked();
                     }
+                    // The next account must not see this one's lists, and its
+                    // playlists load at once, not after the repeat window.
+                    Ok(Action::SignedOut) => {
+                        if let Some(t) = self.open_task.take() {
+                            t.abort();
+                        }
+                        self.cache.clear();
+                        self.snapshots.clear();
+                        self.playlist_names.clear();
+                        self.playlists_at = None;
+                        if let Ok(mut c) = self.cursor.lock() {
+                            *c = None;
+                        }
+                    }
                     // Srce u traci: proveri pesmu koja je upravo krenula.
                     Ok(Action::Player(duckify_player::PlayerEvent::TrackChanged { track, .. })) => {
                         self.check_liked(vec![track]);

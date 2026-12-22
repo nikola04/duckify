@@ -13,13 +13,17 @@ pub fn reduce(state: &mut AppState, action: Action) {
             if s == SessionStatus::LoggedOut {
                 state.library = LibraryState::default();
             }
-            if let SessionStatus::Failed(msg) = &s {
-                push_notice(
-                    state,
-                    duckify_i18n::tf("settings.login_failed", &[("error", &msg)]),
-                );
-            }
             state.session = s;
+        }
+        Action::SignedOut => {
+            state.library = LibraryState::default();
+            state.search = SearchState::default();
+        }
+        Action::PlaybackCleared => {
+            state.playback.track = None;
+            state.playback.position = Duration::ZERO;
+            state.playback.duration = None;
+            state.playback.quality = None;
         }
         Action::SearchStarted { query } => {
             state.search.query = query;

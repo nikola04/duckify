@@ -1,7 +1,8 @@
 //! Glavni prozor: sidebar + sadržaj + desni panel + tanka donja traka, i prečice.
 
 use super::{
-    devices, home, lyrics, menu, notices, player_bar, queue, search, settings, sidebar, track_list,
+    auth, devices, home, lyrics, menu, notices, player_bar, queue, search, settings, sidebar,
+    track_list,
 };
 use crate::shell_vm::{LyricsState, ShellVm, SEEK_STEP};
 use crate::vm::{NowPlayingVm, QueueVm, Route, SearchVm, SettingsVm, SidebarVm, TrackListVm};
@@ -32,6 +33,8 @@ actions!(
         OpenSaved,
         GoBack,
         GoForward,
+        DialogConfirm,
+        DialogCancel,
         Quit,
     ]
 );
@@ -58,6 +61,8 @@ macro_rules! sec {
 pub fn key_bindings() -> Vec<KeyBinding> {
     let no_input = format!("{SHELL_CONTEXT} && !{TEXT_FIELD_CONTEXT}");
     vec![
+        KeyBinding::new("enter", DialogConfirm, Some(&no_input)),
+        KeyBinding::new("escape", DialogCancel, Some(&no_input)),
         KeyBinding::new("space", TogglePlayback, Some(&no_input)),
         KeyBinding::new("right", SeekForward, Some(&no_input)),
         KeyBinding::new("left", SeekBackward, Some(&no_input)),
@@ -145,6 +150,8 @@ pub struct Shell {
     side_last_devices: Option<crate::shell_vm::DevicesMenu>,
     /// Menu as last shown, and when it closed (it fades out).
     last_menu: Option<(crate::shell_vm::Menu, Option<std::time::Instant>)>,
+    /// The same for the login and logout dialog.
+    last_auth: Option<(crate::vm::AuthDialogVm, Option<std::time::Instant>)>,
     _subs: Vec<Subscription>,
 }
 
@@ -183,6 +190,7 @@ impl Shell {
             side_changed: std::time::Instant::now(),
             side_last_devices: None,
             last_menu: None,
+            last_auth: None,
             _subs: subs,
         }
     }
@@ -358,6 +366,16 @@ impl Shell {
         }
     }
 
+    /// Enter or Escape in the login or logout dialog; without one the key goes on.
+    fn dialog_key(&mut self, confirm: bool, cx: &mut Context<Self>) {
+        let Some(d) = self.vm.read(cx).auth_dialog() else {
+            cx.propagate();
+            return;
+        };
+        let (_, action) = if confirm { d.primary } else { d.cancel };
+        self.vm.update(cx, |s, cx| s.auth_action(action, cx));
+    }
+
     fn focus_search(&mut self, _: &FocusSearch, window: &mut Window, cx: &mut Context<Self>) {
         self.vm.update(cx, |s, cx| s.navigate(Route::Search, cx));
         let handle = self.search.read(cx).focus_handle(cx);
@@ -368,6 +386,10 @@ impl Shell {
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_rename(window, cx);
+        if self.vm.read(cx).auth_dialog().is_some() && !matches!(self.last_auth, Some((_, None))) {
+            // Enter and Escape belong to the dialog, not to the search field.
+            self.focus.focus(window, cx);
+        }
         let t = cx.theme().clone();
         let (c, m) = (t.colors, t.metrics.clone());
         let shell_vm = self.vm.clone();
@@ -398,6 +420,22 @@ impl Render for Shell {
                 (p < 1.).then(|| {
                     window.request_animation_frame();
                     menu::render(mn, Some(p), &shell_vm, &t, cx)
+                })
+            }
+            _ => None,
+        };
+        if let Some(d) = vm.auth_dialog() {
+            self.last_auth = Some((d, None));
+        } else if let Some((_, at @ None)) = &mut self.last_auth {
+            *at = Some(std::time::Instant::now());
+        }
+        let auth_dialog = match &self.last_auth {
+            Some((d, None)) => Some(auth::render(d, None, &shell_vm, &t, cx)),
+            Some((d, Some(at))) if !cx.reduce_motion() => {
+                let p = at.elapsed().as_secs_f32() / MENU_OUT_SECS;
+                (p < 1.).then(|| {
+                    window.request_animation_frame();
+                    auth::render(d, Some(p), &shell_vm, &t, cx)
                 })
             }
             _ => None,
@@ -751,6 +789,8 @@ impl Render for Shell {
                     cx.listener(|this, _: &PreviousTrack, _, cx| this.vm.read(cx).app().previous()),
                 )
                 .on_action(cx.listener(Self::focus_search))
+                .on_action(cx.listener(|this, _: &DialogConfirm, _, cx| this.dialog_key(true, cx)))
+                .on_action(cx.listener(|this, _: &DialogCancel, _, cx| this.dialog_key(false, cx)))
                 .on_action(cx.listener(|this, _: &OpenSaved, _, cx| {
                     this.vm.update(cx, |s, cx| s.navigate(Route::Saved, cx))
                 }))
@@ -807,6 +847,7 @@ impl Render for Shell {
         }
         .font_weight(FontWeight::NORMAL)
         .children(popup)
+        .children(auth_dialog)
     }
 }
 
@@ -815,7 +856,7 @@ mod key_tests {
     /// `KeyBinding::new` panikuje na neispravnoj prečici; ovaj test to hvata pre pokretanja.
     #[test]
     fn all_bindings_parse() {
-        assert_eq!(super::key_bindings().len(), 9);
+        assert_eq!(super::key_bindings().len(), 11);
     }
 }
 

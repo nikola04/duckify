@@ -1,9 +1,12 @@
 //! OAuth tokeni: interaktivna prijava, čuvanje refresh tokena u keyring-u, osvežavanje.
 
+use crate::browser;
 use crate::config::LibrespotConfig;
-use duckify_domain::ports::{AccessToken, SecretStore};
+use crate::events::Events;
+use duckify_domain::ports::{AccessToken, AuthEvent, SecretStore};
 use duckify_domain::AuthError;
 use librespot_oauth::{OAuthClient, OAuthClientBuilder, OAuthError, OAuthToken};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 use tokio::sync::Mutex;
@@ -47,25 +50,43 @@ pub(crate) struct TokenManager {
     /// Only one refresh or login at a time. Spotify rotates refresh tokens, so two
     /// parallel refreshes with the same token can revoke the login.
     flight: Mutex<()>,
+    port: u16,
+    events: Arc<Events>,
+    /// "Login not saved" was already reported in this run.
+    save_warned: AtomicBool,
+    /// Grows with every `clear`: a refresh that was under way must not save its
+    /// answer after a logout.
+    cleared: AtomicU64,
 }
 
 impl TokenManager {
     /// Tokeni za librespot sesiju (podrazumevani ili zadati client ID).
-    pub(crate) fn for_session(config: &LibrespotConfig, secrets: Arc<dyn SecretStore>) -> Self {
+    pub(crate) fn for_session(
+        config: &LibrespotConfig,
+        secrets: Arc<dyn SecretStore>,
+        events: Arc<Events>,
+    ) -> Self {
         let client_id = config
             .client_id
             .clone()
             .unwrap_or_else(|| librespot_core::SessionConfig::default().client_id);
-        Self::new(client_id, REFRESH_TOKEN_KEY, config, secrets)
+        Self::new(client_id, REFRESH_TOKEN_KEY, config, secrets, events)
     }
 
     /// Tokeni za Web API sa sopstvenim client ID-jem, ako je zadat.
     pub(crate) fn for_web_api(
         config: &LibrespotConfig,
         secrets: Arc<dyn SecretStore>,
+        events: Arc<Events>,
     ) -> Option<Self> {
         let id = config.web_api_client_id.clone()?;
-        Some(Self::new(id, WEB_REFRESH_TOKEN_KEY, config, secrets))
+        Some(Self::new(
+            id,
+            WEB_REFRESH_TOKEN_KEY,
+            config,
+            secrets,
+            events,
+        ))
     }
 
     fn new(
@@ -73,6 +94,7 @@ impl TokenManager {
         secret_key: &'static str,
         config: &LibrespotConfig,
         secrets: Arc<dyn SecretStore>,
+        events: Arc<Events>,
     ) -> Self {
         Self {
             client_id,
@@ -81,17 +103,18 @@ impl TokenManager {
             secrets,
             current: Mutex::new(None),
             flight: Mutex::new(()),
+            port: config.redirect_port,
+            events,
+            save_warned: AtomicBool::new(false),
+            cleared: AtomicU64::new(0),
         }
     }
 
-    fn client(&self, browser: bool) -> Result<OAuthClient, AuthError> {
-        // Bez dijakritika: librespot-ova strana ne šalje charset, pa bi UTF-8 izašao iskrivljen.
-        let mut b = OAuthClientBuilder::new(&self.client_id, &self.redirect_uri, SCOPES.to_vec())
-            .with_custom_message("Duckify: login successful, you can close this window.");
-        if browser {
-            b = b.open_in_browser();
-        }
-        b.build().map_err(map_oauth)
+    /// Client for refreshing; the browser login is in `browser`.
+    fn client(&self) -> Result<OAuthClient, AuthError> {
+        OAuthClientBuilder::new(&self.client_id, &self.redirect_uri, SCOPES.to_vec())
+            .build()
+            .map_err(|e| AuthError::Other(e.to_string()))
     }
 
     /// The current token, else the saved refresh token, else a browser login.
@@ -117,11 +140,14 @@ impl TokenManager {
                 return Err(e);
             }
         }
-        let token = self
-            .client(true)?
-            .get_access_token_async()
-            .await
-            .map_err(map_oauth)?;
+        let request = browser::Login {
+            client_id: &self.client_id,
+            port: self.port,
+            redirect_uri: &self.redirect_uri,
+            scopes: SCOPES,
+            second_step: self.secret_key == WEB_REFRESH_TOKEN_KEY,
+        };
+        let token = browser::login(&request, &self.events).await?;
         tracing::info!(key = self.secret_key, "browser login done");
         self.store(token.clone()).await;
         Ok(token)
@@ -150,11 +176,16 @@ impl TokenManager {
     }
 
     async fn refresh(&self, refresh_token: &str) -> Result<OAuthToken, AuthError> {
-        let token = self
-            .client(false)?
-            .refresh_token_async(refresh_token)
+        let cleared = self.cleared.load(Ordering::SeqCst);
+        let client = self.client()?;
+        let request = client.refresh_token_async(refresh_token);
+        let token = tokio::time::timeout(browser::REQUEST_TIMEOUT, request)
             .await
+            .map_err(|_| AuthError::Network("no answer from Spotify".into()))?
             .map_err(map_refresh)?;
+        if cleared != self.cleared.load(Ordering::SeqCst) {
+            return Err(AuthError::Cancelled);
+        }
         tracing::debug!(key = self.secret_key, "token refreshed");
         self.store(token.clone()).await;
         Ok(token)
@@ -172,7 +203,15 @@ impl TokenManager {
         }
         let current = self.current.lock().await.clone();
         match current {
-            Some(t) if !t.refresh_token.is_empty() => self.refresh(&t.refresh_token).await,
+            Some(t) if !t.refresh_token.is_empty() => {
+                let r = self.refresh(&t.refresh_token).await;
+                if matches!(r, Err(AuthError::InvalidCredentials)) {
+                    // Password changed or access removed on spotify.com: say it once.
+                    *self.current.lock().await = None;
+                    self.events.emit(AuthEvent::Expired);
+                }
+                r
+            }
             _ => self.restore().await?.ok_or(AuthError::InvalidCredentials),
         }
     }
@@ -187,6 +226,9 @@ impl TokenManager {
         if !token.refresh_token.is_empty() {
             if let Err(e) = self.secrets.set(self.secret_key, &token.refresh_token) {
                 tracing::warn!(error = %e, "refresh token not saved; login will not survive a restart");
+                if !self.save_warned.swap(true, Ordering::SeqCst) {
+                    self.events.emit(AuthEvent::NotSaved);
+                }
             }
         }
         *self.current.lock().await = Some(token);
@@ -206,6 +248,7 @@ impl TokenManager {
     }
 
     pub(crate) async fn clear(&self) -> Result<(), AuthError> {
+        self.cleared.fetch_add(1, Ordering::SeqCst);
         *self.current.lock().await = None;
         self.secrets
             .delete(self.secret_key)
@@ -231,14 +274,6 @@ fn map_refresh(e: OAuthError) -> AuthError {
             AuthError::InvalidCredentials
         }
         OAuthError::ExchangeCode { e } => AuthError::Network(e),
-        other => AuthError::Other(other.to_string()),
-    }
-}
-
-fn map_oauth(e: OAuthError) -> AuthError {
-    match e {
-        OAuthError::ExchangeCode { .. } => AuthError::InvalidCredentials,
-        OAuthError::AuthCodeListenerTerminated => AuthError::Cancelled,
         other => AuthError::Other(other.to_string()),
     }
 }
@@ -281,8 +316,8 @@ mod tests {
     async fn session_and_web_tokens_use_their_own_keys() {
         let store: Arc<dyn SecretStore> = Arc::new(Mem::default());
         let cfg = LibrespotConfig::default();
-        let session = TokenManager::for_session(&cfg, store.clone());
-        let web = TokenManager::for_web_api(&cfg, store.clone()).unwrap();
+        let session = TokenManager::for_session(&cfg, store.clone(), Arc::default());
+        let web = TokenManager::for_web_api(&cfg, store.clone(), Arc::default()).unwrap();
         session.store(token("s")).await;
         web.store(token("w")).await;
         assert_eq!(store.get(REFRESH_TOKEN_KEY).unwrap().as_deref(), Some("s"));
@@ -311,7 +346,9 @@ mod tests {
     #[tokio::test]
     async fn forbidden_mark_is_not_a_refresh_token() {
         let store: Arc<dyn SecretStore> = Arc::new(Mem::default());
-        let web = TokenManager::for_web_api(&LibrespotConfig::default(), store.clone()).unwrap();
+        let web =
+            TokenManager::for_web_api(&LibrespotConfig::default(), store.clone(), Arc::default())
+                .unwrap();
         assert!(!web.is_forbidden());
         web.store(token("w")).await;
         web.mark_forbidden().await;
@@ -325,7 +362,8 @@ mod tests {
     #[tokio::test]
     async fn empty_refresh_token_keeps_old_one() {
         let store: Arc<dyn SecretStore> = Arc::new(Mem::default());
-        let m = TokenManager::for_session(&LibrespotConfig::default(), store.clone());
+        let m =
+            TokenManager::for_session(&LibrespotConfig::default(), store.clone(), Arc::default());
         m.store(token("old")).await;
         m.store(token("")).await;
         assert_eq!(
@@ -336,5 +374,34 @@ mod tests {
             store.get(REFRESH_TOKEN_KEY).unwrap().as_deref(),
             Some("old")
         );
+    }
+
+    /// A keyring that takes nothing.
+    struct Broken;
+
+    impl SecretStore for Broken {
+        fn get(&self, _: &str) -> Result<Option<String>, StorageError> {
+            Ok(None)
+        }
+        fn set(&self, _: &str, _: &str) -> Result<(), StorageError> {
+            Err(StorageError::SecretsUnavailable("locked".into()))
+        }
+        fn delete(&self, _: &str) -> Result<(), StorageError> {
+            Err(StorageError::SecretsUnavailable("locked".into()))
+        }
+    }
+
+    #[tokio::test]
+    async fn unsaved_login_works_and_is_reported_once() {
+        let events = Arc::new(Events::default());
+        let log = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = log.clone();
+        events.set(Arc::new(move |e| sink.lock().unwrap().push(e)));
+        let m = TokenManager::for_session(&LibrespotConfig::default(), Arc::new(Broken), events);
+        m.store(token("a")).await;
+        m.store(token("b")).await;
+        assert_eq!(*log.lock().unwrap(), [AuthEvent::NotSaved]);
+        assert!(m.valid().await.is_ok());
+        assert!(m.clear().await.is_err());
     }
 }

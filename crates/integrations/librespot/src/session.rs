@@ -13,6 +13,8 @@ use std::time::{Duration, Instant};
 
 const BACKOFF_START: Duration = Duration::from_secs(1);
 const BACKOFF_MAX: Duration = Duration::from_secs(60);
+/// A server that accepts the connection and says nothing must not hold the login.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Debug)]
 struct Backoff {
@@ -89,12 +91,13 @@ impl SessionManager {
         let _guard = self.connecting.lock().await;
         let cache = Self::make_cache(&self.config).map_err(|e| AuthError::Other(e.to_string()))?;
         let session = Session::new(SessionConfig::default(), cache);
-        session
-            .connect(
-                Credentials::with_access_token(token.access_token.clone()),
-                false,
-            )
+        let connect = session.connect(
+            Credentials::with_access_token(token.access_token.clone()),
+            false,
+        );
+        tokio::time::timeout(CONNECT_TIMEOUT, connect)
             .await
+            .map_err(|_| AuthError::Network("no answer from Spotify".into()))?
             .map_err(|e| {
                 let msg = e.to_string();
                 if msg.to_lowercase().contains("premium") {

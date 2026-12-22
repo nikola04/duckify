@@ -247,6 +247,17 @@ impl AppHandle {
         let _ = self.session.send(SessionRequest::Login);
     }
 
+    /// Stops the login in progress.
+    pub fn cancel_login(&self) {
+        let _ = self.session.send(SessionRequest::CancelLogin);
+    }
+
+    /// Opens the login page again while the login waits for it.
+    pub fn reopen_browser(&self) {
+        let _ = self.session.send(SessionRequest::ReopenBrowser);
+    }
+
+    /// Also stops playback and forgets the account's lists and queue.
     pub fn logout(&self) {
         let _ = self.session.send(SessionRequest::Logout);
     }

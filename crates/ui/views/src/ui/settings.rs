@@ -3,13 +3,13 @@
 use super::section_label;
 use crate::shell_vm::ShellVm;
 use crate::vm::Route;
-use crate::vm::SettingsVm;
-use duckify_components::{Icon, IconName, PillButton, PillStyle, Switch};
+use crate::vm::{AccountAction, SettingsVm};
+use duckify_components::{Icon, IconName, PillButton, PillStyle, Spinner, Switch};
 use duckify_i18n::{t as t_, Lang};
 use duckify_theme::{AccentPalette, Appearance, Theme};
 use gpui::{
-    anchored, deferred, div, point, prelude::*, px, Animation, AnimationExt, App, BoxShadow, Div,
-    Entity, FontWeight, MouseButton, SharedString, Window,
+    anchored, deferred, div, point, prelude::*, px, Animation, AnimationExt, App, BoxShadow,
+    Context, Div, Entity, FontWeight, MouseButton, SharedString, Window,
 };
 use std::rc::Rc;
 
@@ -25,6 +25,43 @@ fn row(t: &Theme, label: &str, value: impl IntoElement) -> Div {
         .text_size(m.text_base)
         .child(div().text_color(c.text).child(label.to_string()))
         .child(value)
+}
+
+/// Right side of the account row: what can be done now, one clear step at a time.
+fn account_action(action: &AccountAction, shell: &Entity<ShellVm>, t: &Theme) -> Div {
+    let m = t.metrics.clone();
+    let pill = |id: &'static str, label: String, f: fn(&mut ShellVm, &mut Context<ShellVm>)| {
+        let shell = shell.clone();
+        PillButton::new(id, label)
+            .compact()
+            .on_click(move |_, cx| shell.update(cx, f))
+    };
+    let warning = || {
+        Icon::new(IconName::Warning)
+            .size(m.icon_sm)
+            .color(t.colors.danger)
+    };
+    let login = |label| pill("login", label, |s, _| s.app().login()).style(PillStyle::Primary);
+    let d = div().flex().items_center().gap(m.space_3);
+    match action {
+        AccountAction::LogIn => d.child(login(t_("settings.login"))),
+        AccountAction::Cancel => d
+            .child(Spinner::new("account-busy").size(m.icon_sm))
+            .child(pill("login-cancel", t_("auth.cancel"), |s, _| {
+                s.app().cancel_login()
+            })),
+        AccountAction::LogOut => d.child(pill("logout", t_("settings.logout"), |s, cx| {
+            s.ask_logout(cx)
+        })),
+        AccountAction::Wait => d.child(Spinner::new("account-busy").size(m.icon_sm)),
+        AccountAction::RetryLogin(label) => d.child(warning()).child(login(label.clone())),
+        AccountAction::RetryLogout => d
+            .child(warning())
+            .child(pill("logout-retry", t_("auth.retry"), |s, _| {
+                s.app().logout()
+            }))
+            .child(login(t_("settings.login"))),
+    }
 }
 
 /// Shared appearance dropdown for palette and language settings.
@@ -143,23 +180,7 @@ pub fn render(
         return div().into_any_element();
     }
 
-    let s1 = shell.clone();
-    let account_action = if vm.logged_in {
-        PillButton::new("logout", t_("settings.logout"))
-            .compact()
-            .on_click(move |_, cx| s1.read(cx).app().logout())
-    } else {
-        PillButton::new(
-            "login",
-            t_(if vm.busy {
-                "settings.logging_in"
-            } else {
-                "settings.login"
-            }),
-        )
-        .style(PillStyle::Primary)
-        .on_click(move |_, cx| s1.read(cx).app().login())
-    };
+    let account_action = account_action(&vm.action, shell, t);
 
     let theme_switch = {
         let shell = shell.clone();
