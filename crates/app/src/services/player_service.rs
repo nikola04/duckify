@@ -481,7 +481,7 @@ impl<T: TrackReader + 'static> PlayerService<T> {
                 a = self.actions.recv() => match a {
                     Ok(Action::TracksKnown(ts)) => self.learn(ts),
                     Ok(Action::ListPage { page: Ok(p), .. }) => self.learn(p.items),
-                    Ok(Action::ListOpened { cached: Some(c), .. }) => self.learn(c.tracks),
+                    Ok(Action::ListOpened { cached: Some(c), .. }) => self.learn(c.tracks.iter().cloned()),
                     Ok(Action::SearchFinished { result: Ok(r), .. }) => self.learn(r.tracks.items),
                     Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => break,

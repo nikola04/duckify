@@ -7,7 +7,6 @@ use duckify_app::PlayContext;
 use duckify_components::Cover;
 use duckify_theme::Theme;
 use gpui::{div, prelude::*, px, Entity, FontWeight, SharedString};
-use std::rc::Rc;
 
 pub fn render(vm: &SearchVm, shell: &Entity<ShellVm>, t: &Theme) -> impl IntoElement {
     let (c, m) = (t.colors, t.metrics.clone());
@@ -27,7 +26,7 @@ pub fn render(vm: &SearchVm, shell: &Entity<ShellVm>, t: &Theme) -> impl IntoEle
             .child(track_list::rows(
                 "search",
                 &vm.rows,
-                Rc::new(vm.tracks.clone()),
+                &vm.tracks,
                 PlayContext::None,
                 shell,
                 t,

@@ -2,9 +2,12 @@
 
 use duckify_domain::{AlbumId, Playlist, PlaylistId, SearchResults, Track, TrackId, UserProfile};
 use duckify_player::{QueueSnapshot, RepeatMode};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 use std::time::Duration;
 
+/// UI dobija kopiju posle svake promene (dok pesma svira i 4 puta u sekundi), pa su
+/// velike kolekcije u `Arc`: kopija je tada jeftina bez obzira na broj pesama.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct AppState {
     pub session: SessionStatus,
@@ -13,7 +16,7 @@ pub struct AppState {
     pub search: SearchState,
     pub library: LibraryState,
     /// Poznati metapodaci pesama (za prikaz reda i "now playing").
-    pub tracks: HashMap<TrackId, Track>,
+    pub tracks: Arc<HashMap<TrackId, Track>>,
     /// Poruke za korisnika (najnovije na kraju, najviše `MAX_NOTICES`).
     pub notices: Vec<Notice>,
     /// Brojač za ID poruka (raste stalno, i kad se sve poruke uklone).
@@ -138,7 +141,7 @@ pub enum ListSource {
 pub struct TrackList {
     pub source: ListSource,
     pub title: Option<String>,
-    pub tracks: Vec<Track>,
+    pub tracks: Arc<Vec<Track>>,
     pub total: u32,
     pub complete: bool,
     pub error: Option<String>,
@@ -152,7 +155,7 @@ impl TrackList {
         Self {
             source,
             title,
-            tracks: Vec::new(),
+            tracks: Arc::default(),
             total: 0,
             complete: false,
             error: None,
@@ -165,8 +168,12 @@ impl TrackList {
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct CachedList {
     pub title: Option<String>,
-    pub tracks: Vec<Track>,
+    pub tracks: Arc<Vec<Track>>,
     pub total: u32,
+    /// Dokle je lista pročitana na serveru. Više od `tracks.len()` kad je servis
+    /// preskočio stavke koje nisu pesme (npr. epizode).
+    #[serde(default)]
+    pub scanned: u32,
     /// Kad je lista poslednji put cela preuzeta (ms od UNIX epohe); 0 = zastarela.
     #[serde(default)]
     pub fetched_at_ms: u64,
@@ -176,12 +183,23 @@ pub struct CachedList {
     pub version: Option<String>,
 }
 
+impl CachedList {
+    /// Odakle kreće sledeća stranica.
+    pub fn next_offset(&self) -> u32 {
+        self.scanned.max(self.tracks.len() as u32)
+    }
+
+    pub fn is_complete(&self) -> bool {
+        self.next_offset() >= self.total
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct LibraryState {
     pub playlists: Loadable<Vec<Playlist>>,
     pub open: Option<TrackList>,
     /// Omiljene pesme za koje znamo (iz liste omiljenih, provere ili izmene).
-    pub liked: std::collections::HashSet<TrackId>,
+    pub liked: Arc<HashSet<TrackId>>,
     /// Spotify Connect devices on the account (read when the device picker opens).
     pub connect: Loadable<Vec<duckify_domain::ConnectDevice>>,
 }

@@ -5,6 +5,7 @@ use duckify_app::AppState;
 use duckify_components::TrackRowData;
 use duckify_domain::{AlbumId, PlaylistId, Track, TrackId};
 use std::collections::HashSet;
+use std::sync::Arc;
 
 /// Album ili plejlista u rezultatima (kartica).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -29,7 +30,7 @@ pub struct SearchVm {
     pub loading: bool,
     pub error: Option<String>,
     pub rows: Vec<TrackRowData>,
-    pub tracks: Vec<Track>,
+    pub tracks: Arc<Vec<Track>>,
     pub artists: Vec<String>,
     pub items: Vec<SearchItem>,
 }
@@ -63,12 +64,12 @@ impl SearchVm {
                     cover_url: super::image_url(&p.images, super::COVER_SMALL),
                 }));
                 (
-                    r.tracks.items.clone(),
+                    Arc::new(r.tracks.items.clone()),
                     r.artists.items.iter().map(|a| a.name.clone()).collect(),
                     items,
                 )
             }
-            None => (Vec::new(), Vec::new(), Vec::new()),
+            None => (Arc::default(), Vec::new(), Vec::new()),
         };
         Self {
             query: sr.query.clone(),

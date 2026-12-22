@@ -51,9 +51,14 @@ impl ListCache {
             return Some(l.clone());
         }
         let bytes = self.disk.as_ref()?.get(&key).ok()??;
-        let list: CachedList = serde_json::from_slice(&bytes)
+        let mut list: CachedList = serde_json::from_slice(&bytes)
             .map_err(|e| tracing::debug!(error = %e, "list cache unreadable"))
             .ok()?;
+        if list.scanned == 0 && !list.is_complete() {
+            // Zapis starije verzije: ne zna se odakle treba nastaviti.
+            list.fetched_at_ms = 0;
+            list.version = None;
+        }
         if let Ok(mut m) = self.memory.lock() {
             m.insert(key, list.clone());
         }
@@ -77,7 +82,8 @@ impl ListCache {
         }
     }
 
-    /// Forgets every cached list (memory and disk).
+    /// Forgets every list used since the start (memory and disk) and the liked songs.
+    /// Other lists on disk expire by themselves ([`LIST_CACHE_TTL`]).
     pub fn clear(&self) {
         let keys: Vec<String> = self
             .memory
@@ -175,6 +181,10 @@ pub struct LibraryService<C> {
     cursor_gen: u64,
     /// When the playlist list last loaded (a repeat request soon after is dropped).
     playlists_at: Option<std::time::Instant>,
+    /// Playlist list load under way.
+    playlists_task: Option<JoinHandle<()>>,
+    /// Asked for again during the load: repeat it if this one fails.
+    playlists_retry: bool,
     playlist_names: HashMap<PlaylistId, String>,
 }
 
@@ -200,6 +210,8 @@ where
             cursor: Arc::default(),
             cursor_gen: 0,
             playlists_at: None,
+            playlists_task: None,
+            playlists_retry: false,
             playlist_names: HashMap::new(),
         }
     }
@@ -221,62 +233,82 @@ where
                     Ok(Action::Player(duckify_player::PlayerEvent::TrackChanged { track, .. })) => {
                         self.check_liked(vec![track]);
                     }
+                    Ok(Action::PlaylistsLoaded(result)) => self.playlists_loaded(result),
+                    // Odgovor za prethodni nalog ne sme da stigne posle odjave.
+                    Ok(Action::Session(SessionStatus::LoggedOut)) => {
+                        if let Some(t) = self.playlists_task.take() {
+                            t.abort();
+                        }
+                        self.playlists_at = None;
+                    }
                     Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                 },
             }
         }
-        if let Some(t) = self.open_task.take() {
-            t.abort();
+        for task in [self.open_task.take(), self.playlists_task.take()]
+            .into_iter()
+            .flatten()
+        {
+            task.abort();
+        }
+    }
+
+    /// Čita listu plejlisti u pozadini, da otvaranje pesama ne čeka na nju.
+    fn load_playlists(&mut self) {
+        // Window start and login both ask at once: one load is enough.
+        if self.playlists_task.is_some() {
+            self.playlists_retry = true;
+            return;
+        }
+        if self
+            .playlists_at
+            .is_some_and(|t| t.elapsed() < PLAYLISTS_DEDUPE)
+        {
+            return;
+        }
+        self.playlists_retry = false;
+        self.bus.publish(Action::PlaylistsLoading);
+        let (c, bus) = (self.catalog.clone(), self.bus.clone());
+        self.playlists_task = Some(tokio::spawn(async move {
+            let all = collect_pages(|p| c.my_playlists(p)).await;
+            bus.publish(Action::PlaylistsLoaded(all));
+        }));
+    }
+
+    fn playlists_loaded(&mut self, result: Result<Vec<Playlist>, CatalogError>) {
+        self.playlists_task = None;
+        match result {
+            Ok(list) => {
+                self.playlists_at = Some(std::time::Instant::now());
+                self.snapshots = list
+                    .iter()
+                    .filter_map(|p| Some((p.id.clone(), p.snapshot_id.clone()?)))
+                    .collect();
+                self.playlist_names = list.into_iter().map(|p| (p.id, p.name)).collect();
+            }
+            Err(_) if self.playlists_retry => self.load_playlists(),
+            Err(_) => {}
         }
     }
 
     async fn handle(&mut self, req: LibraryRequest) {
         match req {
-            LibraryRequest::LoadPlaylists => {
-                // Window start and login both ask at once: one load is enough.
-                if self
-                    .playlists_at
-                    .is_some_and(|t| t.elapsed() < PLAYLISTS_DEDUPE)
-                {
-                    return;
-                }
-                self.bus.publish(Action::PlaylistsLoading);
-                let c = self.catalog.clone();
-                let all = collect_pages(|p| {
-                    let c = c.clone();
-                    async move { c.my_playlists(p).await }
-                })
-                .await;
-                if let Ok(list) = &all {
-                    self.playlists_at = Some(std::time::Instant::now());
-                    self.playlist_names = list
-                        .iter()
-                        .map(|p| (p.id.clone(), p.name.clone()))
-                        .collect();
-                    self.snapshots = list
-                        .iter()
-                        .filter_map(|p| Some((p.id.clone(), p.snapshot_id.clone()?)))
-                        .collect();
-                }
-                self.bus.publish(Action::PlaylistsLoaded(all));
-            }
+            LibraryRequest::LoadPlaylists => self.load_playlists(),
             LibraryRequest::OpenPlaylist(id) => {
                 let (c, c2) = (self.catalog.clone(), self.catalog.clone());
                 let (pid, tid) = (id.clone(), id.clone());
-                let title = async move { c2.playlist(&tid).await.ok().map(|p: Playlist| p.name) };
+                let name = self.playlist_names.get(&id).cloned();
+                // Plejliste iz biblioteke već imaju ime; ostale traže još jedan zahtev.
+                let title = name.is_none().then_some(async move {
+                    c2.playlist(&tid).await.ok().map(|p: Playlist| p.name)
+                });
                 let probe = Probe::Known(self.snapshots.get(&id).cloned());
-                self.open(
-                    ListSource::Playlist(id),
-                    None,
-                    Some(title),
-                    probe,
-                    move |p| {
-                        let c = c.clone();
-                        let id = pid.clone();
-                        async move { PlaylistReader::tracks(&*c, &id, p).await }
-                    },
-                );
+                self.open(ListSource::Playlist(id), name, title, probe, move |p| {
+                    let c = c.clone();
+                    let id = pid.clone();
+                    async move { PlaylistReader::tracks(&*c, &id, p).await }
+                });
             }
             LibraryRequest::OpenAlbum(id) => {
                 let (c, c2) = (self.catalog.clone(), self.catalog.clone());
@@ -376,7 +408,7 @@ where
                     self.playlists_at = None;
                     if let Ok(mut c) = self.cursor.lock() {
                         if let Some(cur) = c.as_mut().filter(|c| c.source == source) {
-                            cur.tracks.retain(|t| !tracks.contains(&t.id));
+                            cur.remove(&tracks);
                         }
                     }
                     self.bus.publish(Action::TracksRemoved { source, tracks });
@@ -438,15 +470,16 @@ where
     /// Skup omiljenih: iz keša liste omiljenih, pa jedan mali zahtev (limit=1)
     /// da se vidi da li se nešto promenilo. Cela lista se nikad ne preuzima ovde.
     fn sync_liked(&self) {
-        if let Some(c) = self.cache.get(&ListSource::Saved) {
+        let cached = self.cache.get(&ListSource::Saved);
+        if let Some(c) = &cached {
             self.bus.publish(Action::LikedAll(
                 c.tracks.iter().map(|t| t.id.clone()).collect(),
             ));
-            if is_fresh(&c) {
+            if is_fresh(c) {
                 return;
             }
         }
-        let cached_version = self.cache.get(&ListSource::Saved).and_then(|c| c.version);
+        let cached_version = cached.and_then(|c| c.version);
         let (catalog, bus, cache) = (self.catalog.clone(), self.bus.clone(), self.cache.clone());
         tokio::spawn(async move {
             // One tiny request first: if nothing changed, the cached set stays.
@@ -463,11 +496,10 @@ where
                 )),
                 Err(e) => tracing::warn!(error = %e, "failed to load liked tracks"),
             }
-            let _ = cache;
         });
     }
 
-    /// Pita server koje od ovih pesama su omiljene (u pozadini, po 50).
+    /// Pita server koje od ovih pesama su omiljene (u pozadini).
     fn check_liked(&self, ids: Vec<TrackId>) {
         check_liked(self.catalog.clone(), self.bus.clone(), ids);
     }
@@ -540,7 +572,7 @@ where
                 title: title
                     .clone()
                     .or_else(|| cached.as_ref().and_then(|c| c.title.clone())),
-                tracks: Vec::new(),
+                tracks: Arc::default(),
                 total: 0,
                 next: Some(PageReq::first(PAGE)),
                 loading: true,
@@ -671,7 +703,7 @@ struct Cursor {
     gen: u64,
     source: ListSource,
     title: Option<String>,
-    tracks: Vec<Track>,
+    tracks: Arc<Vec<Track>>,
     total: u32,
     next: Option<PageReq>,
     loading: bool,
@@ -682,18 +714,28 @@ struct Cursor {
 
 impl Cursor {
     fn from_cache(gen: u64, source: ListSource, c: &CachedList, fetch: PageFetch) -> Self {
-        let len = c.tracks.len() as u32;
         Self {
             gen,
             source,
             title: c.title.clone(),
             tracks: c.tracks.clone(),
             total: c.total,
-            next: (len < c.total).then(|| PageReq::new(len, PAGE)),
+            next: (!c.is_complete()).then(|| PageReq::new(c.next_offset(), PAGE)),
             loading: false,
             failed_at: None,
             version: c.version.clone(),
             fetch,
+        }
+    }
+
+    /// Pesme su uklonjene na serveru, pa se i ostatak liste pomerio.
+    fn remove(&mut self, ids: &[TrackId]) {
+        let before = self.tracks.len();
+        Arc::make_mut(&mut self.tracks).retain(|t| !ids.contains(&t.id));
+        let gone = (before - self.tracks.len()) as u32;
+        self.total = self.total.saturating_sub(gone);
+        if let Some(next) = &mut self.next {
+            next.offset = next.offset.saturating_sub(gone);
         }
     }
 }
@@ -720,10 +762,11 @@ async fn fetch_page(ctx: PageCtx, gen: u64, req: PageReq, fetch: PageFetch) {
         cur.loading = false;
         match &page {
             Ok(p) => {
+                let tracks = Arc::make_mut(&mut cur.tracks);
                 if req.offset == 0 {
-                    cur.tracks.clear();
+                    tracks.clear();
                 }
-                cur.tracks.extend(p.items.iter().cloned());
+                tracks.extend(p.items.iter().cloned());
                 cur.total = p.total;
                 cur.next = p.next();
                 cur.failed_at = None;
@@ -733,6 +776,7 @@ async fn fetch_page(ctx: PageCtx, gen: u64, req: PageReq, fetch: PageFetch) {
                         title: cur.title.clone(),
                         tracks: cur.tracks.clone(),
                         total: p.total,
+                        scanned: p.offset + p.items.len() as u32,
                         fetched_at_ms: now_ms(),
                         version: cur.version.clone(),
                     },
@@ -778,16 +822,9 @@ fn check_liked<C: SavedTracks + 'static>(catalog: Arc<C>, bus: EventBus, ids: Ve
         return;
     }
     tokio::spawn(async move {
-        for chunk in ids.chunks(50) {
-            match catalog.contains(chunk).await {
-                Ok(flags) => bus.publish(Action::LikedState(
-                    chunk.iter().cloned().zip(flags).collect(),
-                )),
-                Err(e) => {
-                    tracing::debug!(error = %e, "liked check failed");
-                    break;
-                }
-            }
+        match catalog.contains(&ids).await {
+            Ok(flags) => bus.publish(Action::LikedState(ids.into_iter().zip(flags).collect())),
+            Err(e) => tracing::debug!(error = %e, "liked check failed"),
         }
     });
 }
@@ -810,4 +847,76 @@ where
         }
     }
     Ok(all)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use duckify_domain::testing::fake_track;
+
+    fn cached(tracks: usize, scanned: u32, total: u32) -> CachedList {
+        CachedList {
+            title: None,
+            tracks: Arc::new(
+                (0..tracks)
+                    .map(|i| fake_track(&format!("t{i}"), "a", "x", "y"))
+                    .collect(),
+            ),
+            total,
+            scanned,
+            fetched_at_ms: now_ms(),
+            version: Some("v".into()),
+        }
+    }
+
+    fn cursor(list: &CachedList) -> Cursor {
+        let fetch: PageFetch = Arc::new(|_| Box::pin(async { Ok(Page::empty()) }));
+        Cursor::from_cache(1, ListSource::Saved, list, fetch)
+    }
+
+    #[test]
+    fn cached_list_with_skipped_items_continues_after_them() {
+        // 50 read on the server, 2 of them were episodes.
+        assert_eq!(cursor(&cached(48, 50, 80)).next.unwrap().offset, 50);
+        assert!(cursor(&cached(48, 50, 50)).next.is_none());
+    }
+
+    #[test]
+    fn next_page_moves_back_after_removing_loaded_tracks() {
+        let mut c = cursor(&cached(50, 50, 80));
+        c.remove(&["t3".into(), "t7".into(), "not-loaded".into()]);
+        assert_eq!(c.tracks.len(), 48);
+        assert_eq!(c.next.unwrap().offset, 48);
+    }
+
+    #[test]
+    fn partial_list_saved_by_an_older_version_is_fetched_again() {
+        struct Disk(Vec<u8>);
+        impl KeyValueStore for Disk {
+            fn get(&self, _: &str) -> Result<Option<Vec<u8>>, duckify_domain::StorageError> {
+                Ok(Some(self.0.clone()))
+            }
+            fn put(
+                &self,
+                _: &str,
+                _: &[u8],
+                _: Option<std::time::Duration>,
+            ) -> Result<(), duckify_domain::StorageError> {
+                Ok(())
+            }
+            fn delete(&self, _: &str) -> Result<(), duckify_domain::StorageError> {
+                Ok(())
+            }
+        }
+        let load = |list: &CachedList| {
+            let mut json = serde_json::to_value(list).unwrap();
+            json.as_object_mut().unwrap().remove("scanned");
+            let disk = Disk(serde_json::to_vec(&json).unwrap());
+            ListCache::new(Some(Arc::new(disk)))
+                .get(&ListSource::Saved)
+                .unwrap()
+        };
+        assert!(!is_fresh(&load(&cached(48, 0, 80))));
+        assert!(is_fresh(&load(&cached(48, 0, 48))));
+    }
 }
