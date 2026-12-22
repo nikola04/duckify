@@ -7,23 +7,28 @@
 use crate::bus::EventBus;
 use crate::store::Action;
 use duckify_domain::ports::{KeyValueStore, TrackReader};
-use duckify_domain::{AlbumId, ArtistId, PlaylistId, Track, TrackId};
+use duckify_domain::{AlbumId, ArtistId, CatalogError, PlaylistId, Track, TrackId};
 use duckify_player::{
-    PlayContext, PlayerCommand, PlayerEvent, PlayerHandle, QueueItem, RepeatMode,
+    PlayContext, PlayerCommand, PlayerEvent, PlayerHandle, PlayerState, QueueItem, RepeatMode,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
+use tokio::task::JoinSet;
 
 /// Ključ sesije u trajnom skladištu.
 const SESSION_KEY: &str = "player:session";
-/// Pozicija se upisuje najčešće ovoliko često (ostale promene odmah).
+/// Pozicija ide pod svoj ključ: cela sesija nosi i podatke o pesmama iz reda, pa
+/// bi se inače stotine kilobajta upisivale na svakih nekoliko sekundi.
+const POSITION_KEY: &str = "player:position";
 /// Most track metadata entries kept with the session (current + queue).
 const MAX_SAVED_METAS: usize = 500;
-
+/// Pozicija se upisuje najčešće ovoliko često.
 const SAVE_POSITION_EVERY: Duration = Duration::from_secs(5);
+/// Uzastopne promene (povlačenje jačine) upisuju se najčešće ovoliko često.
+const SAVE_SESSION_EVERY: Duration = Duration::from_millis(500);
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct SavedItem {
@@ -141,45 +146,80 @@ impl SavedSession {
     }
 }
 
+/// Poslednja pozicija; važi samo za pesmu uz koju je upisana.
+#[derive(Serialize, Deserialize)]
+struct SavedPosition {
+    track: TrackId,
+    position_ms: u64,
+}
+
 /// Čuvanje sesije u trajnom skladištu.
 struct SessionStore {
     store: Option<Arc<dyn KeyValueStore>>,
     session: SavedSession,
-    last_save: Instant,
+    last_save: Option<Instant>,
+    last_position: Instant,
+}
+
+fn read<T: serde::de::DeserializeOwned>(store: &dyn KeyValueStore, key: &str) -> Option<T> {
+    let bytes = store.get(key).ok().flatten()?;
+    serde_json::from_slice(&bytes).ok()
 }
 
 impl SessionStore {
     fn load(store: Option<Arc<dyn KeyValueStore>>) -> (Self, Option<SavedSession>) {
-        let loaded = store
-            .as_ref()
-            .and_then(|s| s.get(SESSION_KEY).ok().flatten())
-            .and_then(|b| serde_json::from_slice::<SavedSession>(&b).ok());
+        let loaded = store.as_deref().and_then(|store| {
+            let mut session = read::<SavedSession>(store, SESSION_KEY)?;
+            if let Some(saved) = read::<SavedPosition>(store, POSITION_KEY) {
+                if session.track.as_ref() == Some(&saved.track) {
+                    session.position_ms = saved.position_ms;
+                }
+            }
+            Some(session)
+        });
         (
             Self {
                 store,
                 session: loaded.clone().unwrap_or_default(),
-                last_save: Instant::now(),
+                last_save: None,
+                last_position: Instant::now(),
             },
             loaded,
         )
     }
 
     fn save(&mut self) {
-        self.last_save = Instant::now();
+        self.last_save = Some(Instant::now());
+        self.put(SESSION_KEY, &self.session);
+        self.save_position();
+    }
+
+    fn save_position(&mut self) {
+        self.last_position = Instant::now();
+        if let Some(track) = self.session.track.clone() {
+            let position_ms = self.session.position_ms;
+            self.put(POSITION_KEY, &SavedPosition { track, position_ms });
+        }
+    }
+
+    fn put(&self, key: &str, value: &impl Serialize) {
         let Some(store) = &self.store else { return };
-        match serde_json::to_vec(&self.session) {
+        match serde_json::to_vec(value) {
             Ok(b) => {
-                if let Err(e) = store.put(SESSION_KEY, &b, None) {
-                    tracing::debug!(error = %e, "player session not saved");
+                if let Err(e) = store.put(key, &b, None) {
+                    tracing::debug!(error = %e, key, "player session not saved");
                 }
             }
-            Err(e) => tracing::debug!(error = %e, "player session not serialized"),
+            Err(e) => tracing::debug!(error = %e, key, "player session not serialized"),
         }
     }
 }
 
 /// Koliko pesama iz konteksta unapred dohvatamo za prikaz reda.
 const PREFETCH_CONTEXT: usize = 20;
+
+/// Rezultat dohvatanja metapodataka: tražene pesme i odgovor.
+type Fetched = (Vec<TrackId>, Result<Vec<Track>, CatalogError>);
 
 pub struct PlayerService<T: TrackReader> {
     inbox: mpsc::UnboundedReceiver<PlayerCommand>,
@@ -188,6 +228,10 @@ pub struct PlayerService<T: TrackReader> {
     tracks: Arc<T>,
     bus: EventBus,
     known: HashSet<TrackId>,
+    /// Dohvatanja u toku. Rade sa strane, da spora mreža ne zadrži komande.
+    fetches: JoinSet<Fetched>,
+    /// Pesme koje se upravo dohvataju.
+    fetching: HashSet<TrackId>,
     /// Metadata fetched by this service (for the saved session).
     metas: HashMap<TrackId, Track>,
     /// App actions: tracks other parts already loaded (lists, search) are reused.
@@ -197,6 +241,26 @@ pub struct PlayerService<T: TrackReader> {
     restore: Option<SavedSession>,
     /// Posle nastavka sačuvane pesme: skok na sačuvanu poziciju kad krene.
     pending_seek: Option<(TrackId, Duration)>,
+    /// Plejer je stao (kraj reda ili greška), a pesma je i dalje prikazana.
+    stopped: bool,
+    /// Promena sesije čeka upis.
+    save_at: Option<tokio::time::Instant>,
+}
+
+impl<T: TrackReader> PlayerService<T> {
+    /// Saves the session with the metadata of the current track and queue.
+    fn save_session(&mut self) {
+        self.save_at = None;
+        let s = &mut self.session.session;
+        let ids = s.track.iter().chain(s.queue.iter().map(|i| &i.id));
+        let mut seen = HashSet::new();
+        s.metas = ids
+            .filter(|id| seen.insert((*id).clone()))
+            .filter_map(|id| self.metas.get(id).cloned())
+            .take(MAX_SAVED_METAS)
+            .collect();
+        self.session.save();
+    }
 }
 
 impl<T: TrackReader + 'static> PlayerService<T> {
@@ -228,16 +292,20 @@ impl<T: TrackReader + 'static> PlayerService<T> {
             tracks,
             bus,
             known: HashSet::new(),
+            fetches: JoinSet::new(),
+            fetching: HashSet::new(),
             metas: HashMap::new(),
             actions,
             session,
             restore,
             pending_seek: None,
+            stopped: false,
+            save_at: None,
         })
     }
 
     /// Vraća jačinu, shuffle i repeat, i prikazuje poslednju pesmu (bez puštanja).
-    async fn restore_session(&mut self) {
+    fn restore_session(&mut self) {
         let Some(s) = self.restore.clone() else {
             return;
         };
@@ -262,42 +330,59 @@ impl<T: TrackReader + 'static> PlayerService<T> {
                     track: track.clone(),
                     position: Duration::from_millis(s.position_ms),
                 });
-                self.fetch_missing(vec![track]).await;
+                self.fetch_missing(vec![track]);
             }
             None => self.restore = None,
         }
     }
 
+    /// Pušta sačuvanu pesmu sa njenim redom; `false` ako nema šta da se pusti ili
+    /// plejer više ne radi. `at` je pozicija od koje kreće.
+    fn play_saved(&mut self, saved: &SavedSession, at: Duration) -> bool {
+        let (Some(play), Some(track)) = (saved.resume_command(), saved.track.clone()) else {
+            return false;
+        };
+        self.stopped = false;
+        self.pending_seek = (!at.is_zero()).then_some((track, at));
+        self.player.send(play)
+    }
+
     /// Komanda korisnika; dok čeka sačuvana pesma, „Pusti“ nju nastavlja.
     fn command(&mut self, cmd: PlayerCommand) -> bool {
-        if let Some(r) = self.restore.take() {
+        if let Some(mut saved) = self.restore.take() {
             match &cmd {
                 PlayerCommand::TogglePause | PlayerCommand::Resume => {
-                    if let (Some(play), Some(track)) = (r.resume_command(), r.track.clone()) {
-                        if r.position_ms > 0 {
-                            self.pending_seek = Some((track, Duration::from_millis(r.position_ms)));
-                        }
-                        return self.player.send(play);
+                    let at = Duration::from_millis(saved.position_ms);
+                    if self.play_saved(&saved, at) {
+                        return true;
                     }
                 }
+                // Sačuvani red mora prvo da stigne u plejer da bi imao šta da preskoči.
+                PlayerCommand::Next | PlayerCommand::Previous | PlayerCommand::SkipTo(_) => {
+                    self.play_saved(&saved, Duration::ZERO);
+                }
+                PlayerCommand::PlayTracks { .. } => {}
                 PlayerCommand::Seek(pos) => {
                     // Pomeranje pre puštanja: zapamti, pusti se odatle.
-                    let mut r = r;
-                    r.position_ms = pos.as_millis() as u64;
-                    if let Some(track) = r.track.clone() {
+                    saved.position_ms = pos.as_millis() as u64;
+                    if let Some(track) = saved.track.clone() {
                         self.bus.publish(Action::Player(PlayerEvent::Position {
                             track,
                             position: *pos,
                         }));
                     }
-                    self.restore = Some(r);
+                    self.restore = Some(saved);
                     return true;
                 }
-                PlayerCommand::SetVolume(_)
-                | PlayerCommand::SetShuffle(_)
-                | PlayerCommand::SetRepeat(_)
-                | PlayerCommand::Pause => self.restore = Some(r),
-                _ => {}
+                _ => self.restore = Some(saved),
+            }
+        } else if self.stopped && matches!(cmd, PlayerCommand::TogglePause | PlayerCommand::Resume)
+        {
+            // Plejer više nema pesmu, a traka je i dalje prikazuje: pusti nju opet.
+            let saved = self.session.session.clone();
+            let at = Duration::from_millis(saved.position_ms);
+            if self.play_saved(&saved, at) {
+                return true;
             }
         }
         if let PlayerCommand::PlayTracks {
@@ -313,21 +398,20 @@ impl<T: TrackReader + 'static> PlayerService<T> {
                 })
                 .collect();
             self.session.session.set_context(context);
+            self.stopped = false;
         }
         self.player.send(cmd)
     }
 
-    /// Saves the session with the metadata of the current track and queue.
-    fn save_session(&mut self) {
-        let s = &mut self.session.session;
-        let ids = s.track.iter().chain(s.queue.iter().map(|i| &i.id));
-        let mut seen = HashSet::new();
-        s.metas = ids
-            .filter(|id| seen.insert((*id).clone()))
-            .filter_map(|id| self.metas.get(id).cloned())
-            .take(MAX_SAVED_METAS)
-            .collect();
-        self.session.save();
+    /// Upisuje promenu odmah, a brze uzastopne promene spaja u jedan upis.
+    fn save_session_soon(&mut self) {
+        match self.session.last_save {
+            Some(last) if last.elapsed() < SAVE_SESSION_EVERY => {
+                self.save_at
+                    .get_or_insert_with(|| (last + SAVE_SESSION_EVERY).into());
+            }
+            _ => self.save_session(),
+        }
     }
 
     /// Remembers tracks loaded elsewhere, so they are not fetched again.
@@ -349,20 +433,31 @@ impl<T: TrackReader + 'static> PlayerService<T> {
             }
             PlayerEvent::Position { position, .. } => {
                 s.position_ms = position.as_millis() as u64;
-                if self.session.last_save.elapsed() < SAVE_POSITION_EVERY {
-                    return;
+                if self.session.last_position.elapsed() >= SAVE_POSITION_EVERY {
+                    self.session.save_position();
                 }
+                return;
+            }
+            PlayerEvent::StateChanged(PlayerState::Paused { .. }) => {
+                self.session.save_position();
+                return;
+            }
+            // Sledeći put kreće od početka, ne od poslednje sekunde.
+            PlayerEvent::EndOfQueue => {
+                s.position_ms = 0;
+                self.session.save_position();
+                return;
             }
             PlayerEvent::VolumeChanged(v) => s.volume = *v,
             PlayerEvent::ShuffleChanged(on) => s.shuffle = *on,
             PlayerEvent::RepeatChanged(r) => s.set_repeat(*r),
             _ => return,
         }
-        self.save_session();
+        self.save_session_soon();
     }
 
     pub async fn run(mut self) {
-        self.restore_session().await;
+        self.restore_session();
         loop {
             tokio::select! {
                 cmd = self.inbox.recv() => match cmd {
@@ -375,9 +470,14 @@ impl<T: TrackReader + 'static> PlayerService<T> {
                     None => break,
                 },
                 ev = self.events.recv() => match ev {
-                    Some(e) => self.on_event(e).await,
+                    Some(e) => self.on_event(e),
                     None => break,
                 },
+                Some(fetched) = self.fetches.join_next() => match fetched {
+                    Ok(fetched) => self.fetched(fetched),
+                    Err(e) => tracing::debug!(error = %e, "metadata task failed"),
+                },
+                () = wait_until(self.save_at) => self.save_session(),
                 a = self.actions.recv() => match a {
                     Ok(Action::TracksKnown(ts)) => self.learn(ts),
                     Ok(Action::ListPage { page: Ok(p), .. }) => self.learn(p.items),
@@ -388,10 +488,12 @@ impl<T: TrackReader + 'static> PlayerService<T> {
                 },
             }
         }
-        self.save_session();
     }
 
-    async fn on_event(&mut self, e: PlayerEvent) {
+    fn on_event(&mut self, e: PlayerEvent) {
+        if let PlayerEvent::StateChanged(state) = &e {
+            self.stopped = matches!(state, PlayerState::Idle | PlayerState::Error(_));
+        }
         if let PlayerEvent::TrackChanged { track, .. } = &e {
             if let Some((t, pos)) = self.pending_seek.take() {
                 if &t == track {
@@ -415,37 +517,155 @@ impl<T: TrackReader + 'static> PlayerService<T> {
             _ => Vec::new(),
         };
         self.bus.publish(Action::Player(e));
-        self.fetch_missing(wanted).await;
+        self.fetch_missing(wanted);
     }
 
-    async fn fetch_missing(&mut self, ids: Vec<TrackId>) {
+    /// Dohvata u pozadini metapodatke pesama koje još nisu poznate.
+    fn fetch_missing(&mut self, ids: Vec<TrackId>) {
         let missing: Vec<TrackId> = ids
             .into_iter()
-            .filter(|id| !self.known.contains(id))
+            .filter(|id| !self.known.contains(id) && self.fetching.insert(id.clone()))
             .collect();
-        if missing.is_empty() {
-            return;
-        }
         for chunk in missing.chunks(50) {
-            match self.tracks.tracks(chunk).await {
-                Ok(tracks) => {
-                    self.known.extend(chunk.iter().cloned());
-                    let current = self.session.session.track.clone();
-                    let mut save = false;
-                    for t in &tracks {
-                        if Some(&t.id) == current.as_ref() && self.session.session.meta.is_none() {
-                            self.session.session.meta = Some(t.clone());
-                            save = true;
-                        }
-                        self.metas.insert(t.id.clone(), t.clone());
-                    }
-                    if save {
-                        self.save_session();
-                    }
-                    self.bus.publish(Action::TracksKnown(tracks));
-                }
-                Err(e) => tracing::debug!(error = %e, "failed to fetch track metadata"),
+            let (tracks, chunk) = (self.tracks.clone(), chunk.to_vec());
+            self.fetches.spawn(async move {
+                let result = tracks.tracks(&chunk).await;
+                (chunk, result)
+            });
+        }
+    }
+
+    fn fetched(&mut self, (ids, result): Fetched) {
+        for id in &ids {
+            self.fetching.remove(id);
+        }
+        let tracks = match result {
+            Ok(tracks) => tracks,
+            // Pokušaće se ponovo kad se pesma sledeći put pojavi.
+            Err(e) => {
+                tracing::debug!(error = %e, "failed to fetch track metadata");
+                return;
+            }
+        };
+        // I one kojih nema u odgovoru: ne postoje, pa ih ne vredi opet tražiti.
+        self.known.extend(ids);
+        self.learn(tracks.iter().cloned());
+        let s = &mut self.session.session;
+        if s.meta.is_none() {
+            s.meta = s.track.as_ref().and_then(|id| self.metas.get(id)).cloned();
+            if s.meta.is_some() {
+                self.save_session_soon();
             }
         }
+        self.bus.publish(Action::TracksKnown(tracks));
+    }
+}
+
+/// Pri gašenju se zadaci prekidaju, pa se poslednje stanje upisuje ovde.
+impl<T: TrackReader> Drop for PlayerService<T> {
+    fn drop(&mut self) {
+        if self.save_at.is_some() {
+            self.save_session();
+        } else {
+            self.session.save_position();
+        }
+    }
+}
+
+/// Čeka zadati trenutak; bez njega čeka zauvek.
+async fn wait_until(at: Option<tokio::time::Instant>) {
+    match at {
+        Some(at) => tokio::time::sleep_until(at).await,
+        None => std::future::pending().await,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use duckify_domain::testing::{FakeSink, FakeTrackSource};
+    use duckify_domain::{AudioFormat, StorageError};
+    use duckify_player::{Player, PlayerConfig};
+
+    #[derive(Default)]
+    struct MemKv(std::sync::Mutex<HashMap<String, Vec<u8>>>);
+    impl KeyValueStore for MemKv {
+        fn get(&self, key: &str) -> Result<Option<Vec<u8>>, StorageError> {
+            Ok(self.0.lock().unwrap().get(key).cloned())
+        }
+        fn put(&self, key: &str, value: &[u8], _ttl: Option<Duration>) -> Result<(), StorageError> {
+            self.0.lock().unwrap().insert(key.into(), value.to_vec());
+            Ok(())
+        }
+        fn delete(&self, key: &str) -> Result<(), StorageError> {
+            self.0.lock().unwrap().remove(key);
+            Ok(())
+        }
+    }
+
+    /// Mreža koja nikad ne odgovori.
+    struct Hanging;
+    impl TrackReader for Hanging {
+        async fn tracks(&self, _ids: &[TrackId]) -> Result<Vec<Track>, CatalogError> {
+            std::future::pending().await
+        }
+    }
+
+    #[tokio::test]
+    async fn slow_metadata_does_not_hold_up_commands() {
+        let mut sink = FakeSink::new(AudioFormat::CD);
+        sink.capacity = Some(AudioFormat::CD.samples_for(Duration::from_millis(300)));
+        let (player, events) =
+            Player::spawn(FakeTrackSource::new(), sink, PlayerConfig::default()).unwrap();
+        let (tx, inbox) = mpsc::unbounded_channel();
+        let bus = EventBus::new();
+        let mut seen = bus.subscribe();
+        let service =
+            PlayerService::new(inbox, player.handle(), events, Arc::new(Hanging), bus, None)
+                .unwrap();
+        let task = tokio::spawn(service.run());
+        tx.send(PlayerCommand::PlayTracks {
+            tracks: vec![QueueItem::new("a".into())],
+            start: 0,
+            context: PlayContext::None,
+        })
+        .unwrap();
+        let mut wait_for = async |paused: bool| loop {
+            let Action::Player(PlayerEvent::StateChanged(state)) = seen.recv().await.unwrap()
+            else {
+                continue;
+            };
+            match state {
+                PlayerState::Playing { .. } if !paused => break,
+                PlayerState::Paused { .. } if paused => break,
+                _ => {}
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(5), async {
+            wait_for(false).await;
+            tx.send(PlayerCommand::Pause).unwrap();
+            wait_for(true).await;
+        })
+        .await
+        .expect("komanda je čekala metapodatke");
+        task.abort();
+    }
+
+    #[test]
+    fn position_is_kept_separately_and_only_for_its_track() {
+        let store: Arc<dyn KeyValueStore> = Arc::new(MemKv::default());
+        let (mut session, _) = SessionStore::load(Some(store.clone()));
+        session.session.track = Some("a".into());
+        session.save();
+        session.session.position_ms = 42_000;
+        session.save_position();
+        let (_, loaded) = SessionStore::load(Some(store.clone()));
+        assert_eq!(loaded.unwrap().position_ms, 42_000);
+
+        // Upis pozicije druge pesme ne sme da se primeni na ovu.
+        session.session.track = Some("b".into());
+        session.save_position();
+        let (_, loaded) = SessionStore::load(Some(store));
+        assert_eq!(loaded.unwrap().position_ms, 0);
     }
 }
