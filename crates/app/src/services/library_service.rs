@@ -277,7 +277,10 @@ where
     }
 
     fn playlists_loaded(&mut self, result: Result<Vec<Playlist>, CatalogError>) {
-        self.playlists_task = None;
+        if self.playlists_task.take().is_none() {
+            // Prekinuto odjavom, a odgovor je već bio na putu.
+            return;
+        }
         match result {
             Ok(list) => {
                 self.playlists_at = Some(std::time::Instant::now());

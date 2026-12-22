@@ -431,6 +431,16 @@ impl<T: TrackReader + 'static> PlayerService<T> {
                 s.meta = self.metas.get(track).cloned();
                 s.position_ms = 0;
             }
+            // Izabrana pesma koja ne uspe da se otvori i dalje je na traci: „Pusti“
+            // treba nju da proba ponovo, a ne prethodnu.
+            PlayerEvent::StateChanged(PlayerState::Loading { track }) => {
+                if s.track.as_ref() != Some(track) {
+                    s.track = Some(track.clone());
+                    s.meta = self.metas.get(track).cloned();
+                    s.position_ms = 0;
+                }
+                return;
+            }
             PlayerEvent::Position { position, .. } => {
                 s.position_ms = position.as_millis() as u64;
                 if self.session.last_position.elapsed() >= SAVE_POSITION_EVERY {
@@ -651,6 +661,28 @@ mod tests {
         .await
         .expect("komanda je čekala metapodatke");
         task.abort();
+    }
+
+    #[tokio::test]
+    async fn track_that_fails_to_open_is_the_one_play_retries() {
+        let sink = FakeSink::new(AudioFormat::CD);
+        let (player, events) =
+            Player::spawn(FakeTrackSource::new(), sink, PlayerConfig::default()).unwrap();
+        let (_tx, inbox) = mpsc::unbounded_channel();
+        let bus = EventBus::new();
+        let mut service =
+            PlayerService::new(inbox, player.handle(), events, Arc::new(Hanging), bus, None)
+                .unwrap();
+        service.session.session.track = Some("a".into());
+        service.session.session.position_ms = 42_000;
+        // Ista pesma (nastavak posle pokretanja) zadržava poziciju, nova kreće od početka.
+        for (id, position) in [("a", 42_000), ("b", 0)] {
+            service.remember(&PlayerEvent::StateChanged(PlayerState::Loading {
+                track: id.into(),
+            }));
+            assert_eq!(service.session.session.track, Some(id.into()));
+            assert_eq!(service.session.session.position_ms, position);
+        }
     }
 
     #[test]

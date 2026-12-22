@@ -457,7 +457,11 @@ impl Render for Shell {
                             .map_or_else(|| tr.id.to_string(), |a| a.id.to_string()),
                         cover_url: crate::vm::track_cover(tr, crate::vm::COVER_LARGE),
                         playing: now.playing,
-                        album: tr.album.as_ref().map(|a| a.id.clone()),
+                        album: tr
+                            .album
+                            .as_ref()
+                            .map(|a| a.id.clone())
+                            .filter(|id| !id.as_str().is_empty()),
                     },
                     None => home::Hero::Saved,
                 };
