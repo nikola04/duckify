@@ -16,7 +16,7 @@ use crate::state::{transition, Effect, Input, PlaybackError, PlayerState};
 use duckify_domain::ports::{
     AudioCapture, AudioSink, PcmStream, RemotePlayer, SinkEvent, TrackSource,
 };
-use duckify_domain::{AudioFormat, SourceError, TrackId};
+use duckify_domain::{AudioFormat, AudioQuality, SourceError, TrackId};
 use duckify_mixer::{FadeContext, FadePolicy, Mixer, MixerConfig, MixerEvent};
 use std::collections::VecDeque;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
@@ -558,12 +558,12 @@ impl<O: AudioSink> Engine<O> {
     }
 
     /// Kvalitet pesme koja upravo kreće; ostali zapisi (stari) se brišu.
-    fn take_quality(&mut self, track: &TrackId) -> Option<String> {
+    fn take_quality(&mut self, track: &TrackId) -> Option<AudioQuality> {
         let q = self
             .qualities
             .iter()
             .find(|(t, _)| t == track)
-            .and_then(|(_, q)| q.clone());
+            .and_then(|(_, q)| q.clone().map(AudioQuality::Format));
         self.qualities.retain(|(t, _)| t == track);
         q
     }

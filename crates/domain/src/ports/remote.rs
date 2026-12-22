@@ -4,7 +4,7 @@
 //! only takes commands and reports what it is doing. What it plays may be routed
 //! back through Duckify by an [`AudioCapture`].
 
-use crate::{AudioFormat, SourceError, TrackId};
+use crate::{AudioFormat, AudioQuality, SourceError, TrackId};
 use std::time::Duration;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -43,6 +43,8 @@ pub enum RemoteEvent {
     /// Position at the moment the event is read.
     Position(Duration),
     Volume(f32),
+    /// Quality of the loaded track; `None` = not known (yet).
+    Quality(Option<AudioQuality>),
     Enqueued,
     EnqueueFailed,
     PlayFailed(SourceError),

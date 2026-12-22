@@ -102,6 +102,12 @@ up_next = "Sledeće"
 nothing_playing = "Ništa ne svira"
 play = "Pusti"
 pause = "Pauziraj"
+quality_low = "Nizak kvalitet"
+quality_normal = "Normalan kvalitet"
+quality_high = "Visok kvalitet"
+quality_very_high = "Veoma visok kvalitet"
+quality_lossless = "Lossless"
+quality_lossless_bits = "Lossless · {bits}-bit"
 
 [settings]
 title = "Podešavanja"

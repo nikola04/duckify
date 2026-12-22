@@ -19,7 +19,7 @@ pub mod ports;
 #[cfg(any(test, feature = "fakes"))]
 pub mod testing;
 
-pub use audio::{AudioFormat, Channels, SampleRate};
+pub use audio::{AudioFormat, AudioQuality, Channels, QualityTier, SampleRate};
 pub use error::{AuthError, CatalogError, OutputError, SourceError, StorageError, SystemError};
 pub use ids::{AlbumId, ArtistId, PlaylistId, TrackId, UserId};
 pub use model::*;

@@ -2,7 +2,7 @@
 
 use duckify_app::{AppState, PlaybackStatus, RepeatMode};
 use duckify_components::format_duration;
-use duckify_domain::TrackId;
+use duckify_domain::{AudioQuality, QualityTier, TrackId};
 use std::collections::HashSet;
 use std::time::Duration;
 
@@ -26,6 +26,26 @@ pub struct NowPlayingVm {
     /// Kvalitet zvuka trenutne pesme (npr. „Ogg Vorbis · 320 kbps“).
     pub quality: Option<String>,
     pub error: Option<String>,
+}
+
+fn quality_text(quality: &AudioQuality) -> String {
+    use duckify_i18n::{t, tf};
+    match quality {
+        AudioQuality::Format(f) => f.clone(),
+        AudioQuality::Tier(tier) => t(match tier {
+            QualityTier::Low => "player.quality_low",
+            QualityTier::Normal => "player.quality_normal",
+            QualityTier::High => "player.quality_high",
+            QualityTier::VeryHigh => "player.quality_very_high",
+        }),
+        AudioQuality::Lossless { bit_depth: None } => t("player.quality_lossless"),
+        AudioQuality::Lossless {
+            bit_depth: Some(bits),
+        } => tf(
+            "player.quality_lossless_bits",
+            &[("bits", &bits.to_string())],
+        ),
+    }
 }
 
 impl NowPlayingVm {
@@ -68,7 +88,7 @@ impl NowPlayingVm {
             duration_text: duration.map_or_else(|| "–:––".into(), format_duration),
             duration,
             volume: p.volume.clamp(0.0, 1.0),
-            quality: p.track.as_ref().and(p.quality.clone()),
+            quality: p.track.as_ref().and(p.quality.as_ref()).map(quality_text),
             error: match &p.status {
                 PlaybackStatus::Error(e) => Some(e.clone()),
                 _ => None,
@@ -98,6 +118,24 @@ impl NowPlayingVm {
 mod tests {
     use super::*;
     use duckify_domain::testing::fake_track;
+
+    #[test]
+    fn quality_has_a_text_for_every_value() {
+        let lossless = |bit_depth| quality_text(&AudioQuality::Lossless { bit_depth });
+        assert!(lossless(Some(24)).contains("24"));
+        let mut texts = vec![lossless(None)];
+        texts.extend(
+            [
+                QualityTier::Low,
+                QualityTier::Normal,
+                QualityTier::High,
+                QualityTier::VeryHigh,
+            ]
+            .map(|t| quality_text(&AudioQuality::Tier(t))),
+        );
+        // A missing translation gives back its key.
+        assert!(texts.iter().all(|t| !t.contains("quality_")), "{texts:?}");
+    }
 
     #[test]
     fn idle_state() {

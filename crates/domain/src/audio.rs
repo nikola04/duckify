@@ -69,6 +69,26 @@ impl Default for AudioFormat {
     }
 }
 
+/// What is known about the quality of the source that plays.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AudioQuality {
+    /// Format and bitrate, e.g. "Ogg Vorbis · 320 kbps".
+    Format(String),
+    /// Spotify's name for the quality; the bitrate behind it is not reported.
+    Tier(QualityTier),
+    Lossless {
+        bit_depth: Option<u8>,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum QualityTier {
+    Low,
+    Normal,
+    High,
+    VeryHigh,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
