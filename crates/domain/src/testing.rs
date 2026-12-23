@@ -501,11 +501,12 @@ impl PlaylistWriter for FakeCatalog {
 impl crate::ports::ConnectDevices for FakeCatalog {
     async fn devices(&self) -> Result<Vec<crate::ConnectDevice>, CatalogError> {
         Ok(vec![crate::ConnectDevice {
-            id: "fake-phone".into(),
+            id: Some("fake-phone".into()),
             name: "Phone".into(),
             kind: "Smartphone".into(),
             active: false,
             restricted: false,
+            own: false,
         }])
     }
 
