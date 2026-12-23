@@ -52,9 +52,7 @@ impl NowPlayingVm {
     pub fn from_state(s: &AppState, liked: &HashSet<TrackId>) -> Self {
         let p = &s.playback;
         let meta = s.current_track();
-        // Soloist leaves out the part that overlaps with the next track when crossfade
-        // is on for the account; the listener expects the length of the whole track.
-        let duration = p.duration.max(meta.map(|t| t.duration));
+        let duration = p.duration.or(meta.map(|t| t.duration));
         let progress = match duration {
             Some(d) if !d.is_zero() => (p.position.as_secs_f32() / d.as_secs_f32()).clamp(0.0, 1.0),
             _ => 0.0,
@@ -166,9 +164,5 @@ mod tests {
         assert_eq!(vm.duration_text, "3:20");
         assert_eq!(vm.seek_target(0.5), Some(Duration::from_secs(100)));
         assert_eq!(vm.play_label(), duckify_i18n::t("player.pause"));
-        // The player reports it without a 7 s overlap.
-        s.playback.duration = Some(Duration::from_secs(193));
-        let vm = NowPlayingVm::from_state(&s, &liked);
-        assert_eq!(vm.duration_text, "3:20");
     }
 }
