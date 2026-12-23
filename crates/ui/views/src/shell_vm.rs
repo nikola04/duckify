@@ -28,6 +28,8 @@ pub struct ShellVm {
     palette_menu_open: bool,
     /// Device picker above the volume is open, with the list read when opened.
     devices: Option<DevicesMenu>,
+    /// Name of the other device that plays. Kept while the device list is read again.
+    playing_on: Option<String>,
     /// Library folders (kept on this computer).
     layout: LibraryLayout,
     layout_path: Option<std::path::PathBuf>,
@@ -159,10 +161,25 @@ impl DevicesMenu {
     pub fn active_elsewhere(&self) -> Option<&str> {
         self.connect
             .loaded()
-            .filter(|_| self.elsewhere)?
-            .iter()
-            .find(|d| d.active && !d.own)
-            .map(|d| d.name.as_str())
+            .filter(|_| self.elsewhere)
+            .and_then(|d| active_name(d))
+    }
+}
+
+/// The device that plays, other than Duckify's own.
+fn active_name(devices: &[duckify_domain::ConnectDevice]) -> Option<&str> {
+    let active = devices.iter().find(|d| d.active && !d.own)?;
+    Some(active.name.as_str()).filter(|n| !n.is_empty())
+}
+
+/// Name of the other device that plays; `last` stands until the list is read again.
+fn playing_on(s: &AppState, last: Option<String>) -> Option<String> {
+    if !s.plays_elsewhere() {
+        return None;
+    }
+    match s.library.connect.loaded() {
+        Some(devices) => active_name(devices).map(String::from),
+        None => last,
     }
 }
 
@@ -268,6 +285,7 @@ impl ShellVm {
             lang_menu_open: false,
             palette_menu_open: false,
             devices: None,
+            playing_on: None,
             play_when_loaded: None,
             auth_dialog,
             link_copied: false,
@@ -298,6 +316,7 @@ impl ShellVm {
         }
         let output_changed = self.state.playback.device != state.playback.device;
         self.state = state;
+        self.playing_on = playing_on(&self.state, self.playing_on.take());
         if output_changed && self.devices.is_some() {
             self.devices = Some(self.read_outputs(cx));
         }
@@ -772,6 +791,21 @@ impl ShellVm {
         cx.notify();
     }
 
+    /// Opens the devices panel on the Connect tab, or moves the open one there.
+    pub fn show_connect_devices(&mut self, cx: &mut Context<Self>) {
+        if self.devices.is_none() {
+            self.toggle_devices(cx);
+        }
+        if self.devices.as_ref().map(|d| d.tab) != Some(DevicesTab::Connect) {
+            self.set_devices_tab(DevicesTab::Connect, cx);
+        }
+    }
+
+    /// Name of the other device that plays, if it is known.
+    pub fn playing_on(&self) -> Option<&str> {
+        self.playing_on.as_deref()
+    }
+
     /// Local outputs as the system reports them now.
     fn read_outputs(&self, cx: &Context<Self>) -> DevicesMenu {
         let tab = self.devices.as_ref().map_or_else(
@@ -1196,5 +1230,15 @@ mod tests {
         assert_eq!(menu.active_elsewhere(), None);
         menu.elsewhere = true;
         assert_eq!(menu.active_elsewhere(), Some("iPhone"));
+
+        let mut s = AppState::default();
+        s.library.connect = menu.connect;
+        assert_eq!(playing_on(&s, Some("iPhone".into())), None);
+        s.local = Some(Default::default());
+        let name = playing_on(&s, None);
+        assert_eq!(name.as_deref(), Some("iPhone"));
+        // Reading the list again does not take the name off the bar.
+        s.library.connect = duckify_app::Loadable::Loading;
+        assert_eq!(playing_on(&s, name).as_deref(), Some("iPhone"));
     }
 }
