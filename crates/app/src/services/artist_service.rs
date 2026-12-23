@@ -2,7 +2,7 @@
 //! artists the user listens to the most.
 //!
 //! What was loaded is kept in memory and on disk, so opening an artist again sends
-//! no request while it is fresh. More albums load only when the user asks.
+//! no request while it is fresh. More songs and albums load only when the user asks.
 
 use super::library_service::{check_liked, now_ms, LIST_CACHE_TTL};
 use crate::bus::EventBus;
@@ -17,6 +17,10 @@ use tokio::task::JoinHandle;
 
 /// How long a loaded artist is shown without asking the server again.
 const FRESH: Duration = Duration::from_secs(24 * 3600);
+/// Songs per request, and how many new ones one step tries to find.
+const SONGS_PAGE: u32 = 10;
+/// Requests one step may send: some results can be songs of others or repeats.
+const SONGS_REQUESTS: usize = 3;
 /// Albums per request (Spotify sends no more than this).
 const ALBUMS_PAGE: u32 = 10;
 /// How many of the user's top artists Home shows.
@@ -27,6 +31,8 @@ const TOP_KEY: &str = "top-artists";
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ArtistRequest {
     Open(ArtistId),
+    /// More songs of the open artist.
+    MoreSongs,
     /// The next page of the open artist's albums.
     MoreAlbums,
     ClearCache,
@@ -40,10 +46,17 @@ enum Answer {
 
 enum Part {
     Artist(Result<Artist, CatalogError>),
-    Songs(Result<Vec<Track>, CatalogError>),
+    Songs(Result<SongList, CatalogError>),
+    /// The list with more songs, read from where this request points.
+    MoreSongs(PageReq, Result<SongList, CatalogError>),
     Albums(PageReq, Result<Page<Album>, CatalogError>),
     /// Everything above arrived without an error.
     Complete,
+}
+
+struct SongList {
+    songs: Vec<Track>,
+    next: Option<PageReq>,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -56,6 +69,7 @@ struct CachedArtist {
 struct SavedPage {
     artist: Artist,
     songs: Vec<Track>,
+    more_songs: Option<PageReq>,
     albums: Vec<Album>,
     total_albums: u32,
     more_albums: Option<PageReq>,
@@ -67,6 +81,7 @@ impl SavedPage {
         Some(Self {
             artist: p.artist.loaded()?.clone(),
             songs: p.songs.loaded()?.to_vec(),
+            more_songs: p.more_songs,
             albums: p.albums.loaded()?.to_vec(),
             total_albums: p.total_albums,
             more_albums: p.more_albums,
@@ -78,6 +93,8 @@ impl SavedPage {
             id,
             artist: Loadable::Loaded(self.artist),
             songs: Loadable::Loaded(Arc::new(self.songs)),
+            more_songs: self.more_songs,
+            loading_songs: false,
             albums: Loadable::Loaded(Arc::new(self.albums)),
             total_albums: self.total_albums,
             more_albums: self.more_albums,
@@ -105,7 +122,8 @@ struct Cache {
 }
 
 fn cache_key(id: &ArtistId) -> String {
-    format!("artist:{id}")
+    // "2": pages saved before do not know that there are more songs.
+    format!("artist-2:{id}")
 }
 
 impl Cache {
@@ -144,7 +162,8 @@ impl Cache {
             return;
         };
         let mut shown = page.clone();
-        // The request under way belongs to the page on screen, not to the saved one.
+        // Requests under way belong to the page on screen, not to the saved one.
+        shown.loading_songs = false;
         shown.loading_albums = false;
         self.memory.insert(page.id.clone(), (shown, fetched_at_ms));
         let saved = CachedArtist {
@@ -225,6 +244,7 @@ impl<C: ArtistReader + TopArtists + SavedTracks + 'static> ArtistService<C> {
             tokio::select! {
                 req = self.inbox.recv() => match req {
                     Some(ArtistRequest::Open(id)) => self.open(id),
+                    Some(ArtistRequest::MoreSongs) => self.more_songs(),
                     Some(ArtistRequest::MoreAlbums) => self.more_albums(),
                     Some(ArtistRequest::ClearCache) => self.cache.clear(),
                     None => break,
@@ -331,7 +351,7 @@ impl<C: ArtistReader + TopArtists + SavedTracks + 'static> ArtistService<C> {
             let first = PageReq::first(ALBUMS_PAGE);
             let (songs, albums) = tokio::join!(
                 async {
-                    let r = c.top_tracks(&artist).await;
+                    let r = find_songs(&*c, &artist, &[], PageReq::first(SONGS_PAGE)).await;
                     let ok = r.is_ok();
                     let _ = tx.send(Answer::Page(gen, Part::Songs(r)));
                     ok
@@ -347,6 +367,27 @@ impl<C: ArtistReader + TopArtists + SavedTracks + 'static> ArtistService<C> {
                 let _ = tx.send(Answer::Page(gen, Part::Complete));
             }
         }));
+    }
+
+    fn more_songs(&mut self) {
+        let Some(page) = self.page.as_mut().filter(|p| !p.loading_songs) else {
+            return;
+        };
+        let (Some(artist), Some(songs), Some(req)) = (
+            page.artist.loaded().cloned(),
+            page.songs.loaded().cloned(),
+            page.more_songs,
+        ) else {
+            return;
+        };
+        page.loading_songs = true;
+        let (c, tx, gen) = (self.catalog.clone(), self.answers_tx.clone(), self.gen);
+        // Not in `task`, like more albums.
+        tokio::spawn(async move {
+            let r = find_songs(&*c, &artist, &songs, req).await;
+            let _ = tx.send(Answer::Page(gen, Part::MoreSongs(req, r)));
+        });
+        self.publish();
     }
 
     fn more_albums(&mut self) {
@@ -381,14 +422,31 @@ impl<C: ArtistReader + TopArtists + SavedTracks + 'static> ArtistService<C> {
                 fail(&mut page.albums, &e);
                 error = Some(e);
             }
-            Part::Songs(Ok(songs)) => {
-                let ids = songs.iter().map(|t| t.id.clone()).collect();
+            Part::Songs(Ok(new)) => {
+                let ids = new.songs.iter().map(|t| t.id.clone()).collect();
                 check_liked(self.catalog.clone(), self.bus.clone(), ids);
-                page.songs = Loadable::Loaded(Arc::new(songs));
+                first_songs(page, new);
             }
             Part::Songs(Err(e)) => {
                 fail(&mut page.songs, &e);
                 error = Some(e);
+            }
+            Part::MoreSongs(req, r) => {
+                page.loading_songs = false;
+                match r {
+                    // A refresh may have started the list over in the meantime.
+                    Ok(new) if page.more_songs == Some(req) => {
+                        let known = page.songs.loaded().map_or(0, |s| s.len());
+                        let added = new.songs.iter().skip(known);
+                        let ids = added.map(|t| t.id.clone()).collect();
+                        check_liked(self.catalog.clone(), self.bus.clone(), ids);
+                        page.songs = Loadable::Loaded(Arc::new(new.songs));
+                        page.more_songs = new.next;
+                        self.cache.put(page, self.fetched_at_ms);
+                    }
+                    Ok(_) => {}
+                    Err(e) => error = Some(e),
+                }
             }
             Part::Albums(req, r) => {
                 let more = req.offset > 0;
@@ -434,6 +492,52 @@ impl<C: ArtistReader + TopArtists + SavedTracks + 'static> ArtistService<C> {
 fn fail<T>(part: &mut Loadable<T>, e: &CatalogError) {
     if part.loaded().is_none() {
         *part = Loadable::Failed(e.to_string());
+    }
+}
+
+/// `known` and more songs after it, each song once. `next` is `None` also when the
+/// results have only repeats and songs of others left.
+async fn find_songs(
+    catalog: &impl ArtistReader,
+    artist: &Artist,
+    known: &[Track],
+    mut req: PageReq,
+) -> Result<SongList, CatalogError> {
+    let mut songs = known.to_vec();
+    let mut next = Some(req);
+    for _ in 0..SONGS_REQUESTS {
+        let page = match catalog.top_tracks(artist, req).await {
+            Ok(page) => page,
+            // What was found stays; the next step tries this page again.
+            Err(_) if songs.len() > known.len() => break,
+            Err(e) => return Err(e),
+        };
+        for t in page.items {
+            if !songs.iter().any(|s| s.same_song(&t)) {
+                songs.push(t);
+            }
+        }
+        next = page.next;
+        match next {
+            Some(n) if songs.len() < known.len() + SONGS_PAGE as usize => req = n,
+            _ => break,
+        }
+    }
+    if songs.len() == known.len() {
+        next = None;
+    }
+    Ok(SongList { songs, next })
+}
+
+/// The start of the list from the server. When it matches what is shown, the songs
+/// after it stay too.
+fn first_songs(page: &mut ArtistPage, new: SongList) {
+    let same = page.songs.loaded().is_some_and(|old| {
+        old.len() >= new.songs.len() && old.iter().zip(&new.songs).all(|(a, b)| a.id == b.id)
+    });
+    if !same {
+        page.songs = Loadable::Loaded(Arc::new(new.songs));
+        page.more_songs = new.next;
     }
 }
 

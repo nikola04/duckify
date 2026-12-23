@@ -219,6 +219,11 @@ impl AppHandle {
         let _ = self.artist.send(ArtistRequest::Open(id));
     }
 
+    /// More songs of the open artist; ignored while they are loading.
+    pub fn more_artist_songs(&self) {
+        let _ = self.artist.send(ArtistRequest::MoreSongs);
+    }
+
     /// Next page of the open artist's albums; ignored while one is loading.
     pub fn more_artist_albums(&self) {
         let _ = self.artist.send(ArtistRequest::MoreAlbums);
