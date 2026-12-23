@@ -17,7 +17,7 @@ use duckify_domain::ports::{
 };
 use duckify_domain::{AudioQuality, SourceError, TrackId};
 use duckify_mixer::Equalizer;
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
@@ -99,6 +99,8 @@ pub(crate) struct RemoteEngine<R: RemotePlayer, O: AudioSink> {
     /// The current track was started from another Spotify app, and the player has
     /// what follows it there.
     foreign: bool,
+    /// What the player would go on to by itself after the last track it was given.
+    suggested: HashSet<TrackId>,
     /// Another device of the account is the active one: what the player is told now
     /// could reach that device.
     inactive: bool,
@@ -160,6 +162,7 @@ impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
             unsure: None,
             away: false,
             foreign: false,
+            suggested: HashSet::new(),
             inactive: false,
             elsewhere: Other::new(),
             sent: None,
@@ -672,6 +675,7 @@ impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
             RemoteEvent::Suggestions(tracks) => {
                 // While another track starts these still follow from the old one.
                 if self.pending.is_none() && !self.away {
+                    self.suggested.extend(tracks.iter().cloned());
                     self.emit(PlayerEvent::Suggestions(tracks));
                 }
             }
@@ -845,6 +849,7 @@ impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
         self.duration = duration;
         self.away = false;
         self.foreign = false;
+        self.suggested.clear();
         self.want_paused = false;
         self.enqueue_tried = false;
         self.unsure = None;
@@ -899,15 +904,22 @@ impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
                 }
             }
             None => {
-                // The player continues with its own suggestions: not wanted here.
-                self.want_paused = true;
-                self.settle_until = Instant::now() + SETTLE;
-                self.send(RemoteCommand::Pause);
-                if let Some(c) = &mut self.capture {
-                    c.discard();
+                let theirs = |(id, _): &(TrackId, _)| self.foreign && !self.suggested.contains(id);
+                match playing.filter(theirs) {
+                    // Nothing in our queue: go on in the one of the other app.
+                    Some((id, duration)) => self.chosen_elsewhere(id, duration),
+                    None => {
+                        // The player continues with its own suggestions: not wanted here.
+                        self.want_paused = true;
+                        self.settle_until = Instant::now() + SETTLE;
+                        self.send(RemoteCommand::Pause);
+                        if let Some(c) = &mut self.capture {
+                            c.discard();
+                        }
+                        self.go_idle();
+                        self.emit(PlayerEvent::EndOfQueue);
+                    }
                 }
-                self.go_idle();
-                self.emit(PlayerEvent::EndOfQueue);
             }
         }
         self.emit_queue();
