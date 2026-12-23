@@ -169,7 +169,8 @@ impl Protocol {
         let Some(active) = message["is_active"].as_bool() else {
             return;
         };
-        if self.active == Some(true) && !active {
+        // The first report counts too: the phone may play since before the start.
+        if self.active != Some(false) && !active {
             out.push(RemoteEvent::Inactive);
         }
         if self.active == Some(false) && active {
@@ -364,6 +365,14 @@ mod tests {
         decode(&mut p, json!({"type":"device_changed","is_active":true}));
         assert_eq!(
             decode(&mut p, json!({"type":"device_changed","is_active":false})),
+            [RemoteEvent::Inactive]
+        );
+        // Known from the first message on when it was so before the start.
+        assert_eq!(
+            decode(
+                &mut Protocol::default(),
+                json!({"type":"auth_state","logged_in":true,"is_active":false})
+            ),
             [RemoteEvent::Inactive]
         );
         let elsewhere = |e| RemoteEvent::Elsewhere(Box::new(e));

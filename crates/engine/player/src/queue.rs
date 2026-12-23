@@ -133,6 +133,11 @@ impl Queue {
                 return Some(&c.item);
             }
         }
+        self.peek_skip()
+    }
+
+    /// The track that the "Next" button leads to: repeat one does not hold it back.
+    pub fn peek_skip(&self) -> Option<&QueueItem> {
         if let Some(m) = self.up_next.front() {
             return Some(m);
         }

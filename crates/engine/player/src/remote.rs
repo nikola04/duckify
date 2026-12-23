@@ -381,7 +381,7 @@ impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
         let ours = self.queue.current().map(|i| &i.id) == playing.as_ref();
         let restart = self.elsewhere.position() > RESTART_THRESHOLD;
         let track = match cmd {
-            PlayerCommand::Next if self.queue.peek_next().is_some() => self.queue.advance(true),
+            PlayerCommand::Next if self.queue.peek_skip().is_some() => self.queue.advance(true),
             PlayerCommand::Previous if ours && !restart => self.queue.previous(),
             PlayerCommand::SkipTo(target) => self.queue.advance_to(target),
             PlayerCommand::BackTo { back, track_id } => self.queue.back_to(*back, track_id),

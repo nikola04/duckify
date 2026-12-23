@@ -756,7 +756,6 @@ where
         });
     }
 
-    /// Pita server koje od ovih pesama su omiljene (u pozadini).
     /// Another device started, changed the track or stopped being the active one.
     fn follow_elsewhere(&mut self, track: Option<TrackId>) {
         if self.elsewhere == track || self.account.is_none() {
@@ -781,6 +780,7 @@ where
         }));
     }
 
+    /// Pita server koje od ovih pesama su omiljene (u pozadini).
     fn check_liked(&self, ids: Vec<TrackId>) {
         check_liked(self.catalog.clone(), self.bus.clone(), ids);
     }
