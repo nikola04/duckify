@@ -145,7 +145,11 @@ pub fn reduce(state: &mut AppState, action: Action) {
             state.library.artist = Some(page);
         }
         Action::TopArtists(artists) => state.library.top_artists = artists,
-        Action::ListPage { source, page } => {
+        Action::ListPage {
+            source,
+            first,
+            page,
+        } => {
             let Some(list) = state.library.open.as_mut().filter(|l| l.source == source) else {
                 return;
             };
@@ -154,7 +158,7 @@ pub fn reduce(state: &mut AppState, action: Action) {
                     let last = page.next().is_none();
                     let new: Vec<_> = page.items;
                     let tracks = Arc::make_mut(&mut list.tracks);
-                    if list.refreshing || page.offset == 0 {
+                    if first {
                         // Prva sveža stranica zamenjuje keširanu verziju; ostale
                         // stranice stižu na skrol.
                         tracks.clear();
@@ -163,19 +167,8 @@ pub fn reduce(state: &mut AppState, action: Action) {
                     tracks.extend(new.iter().cloned());
                     list.total = page.total;
                     list.complete = last;
-                    let fresh_saved = last && list.source == ListSource::Saved;
-                    let saved_ids: Vec<_> = if fresh_saved {
-                        list.tracks.iter().map(|t| t.id.clone()).collect()
-                    } else if list.source == ListSource::Saved {
-                        new.iter().map(|t| t.id.clone()).collect()
-                    } else {
-                        Vec::new()
-                    };
-                    if fresh_saved {
-                        // Cela sveža lista omiljenih je merodavna.
-                        state.library.liked = Arc::new(saved_ids.into_iter().collect());
-                    } else {
-                        let ids = saved_ids.into_iter().map(|id| (id, true));
+                    if list.source == ListSource::Saved {
+                        let ids = new.iter().map(|t| (t.id.clone(), true));
                         set_liked(&mut state.library.liked, ids);
                     }
                     remember_tracks(state, new);
@@ -377,6 +370,7 @@ mod tests {
             &mut s,
             Action::ListPage {
                 source: src.clone(),
+                first: true,
                 page: Ok(p1),
             },
         );
@@ -391,6 +385,7 @@ mod tests {
             &mut s,
             Action::ListPage {
                 source: src.clone(),
+                first: false,
                 page: Ok(p2),
             },
         );
@@ -434,6 +429,7 @@ mod tests {
             &mut s,
             Action::ListPage {
                 source: src.clone(),
+                first: true,
                 page: Ok(page("n1", 0)),
             },
         );
@@ -445,6 +441,7 @@ mod tests {
             &mut s,
             Action::ListPage {
                 source: src,
+                first: false,
                 page: Ok(page("n2", 1)),
             },
         );
@@ -453,6 +450,44 @@ mod tests {
         let ids: Vec<_> = list.tracks.iter().map(|t| t.id.as_str()).collect();
         assert_eq!(ids, vec!["n1", "n2"]);
         assert_eq!(list.total, 2);
+    }
+
+    #[test]
+    fn first_page_with_skipped_items_still_replaces_the_saved_list() {
+        let mut s = AppState::default();
+        let page = |id: &str, offset| Page {
+            items: vec![fake_track(id, "a", "x", "y")],
+            offset,
+            limit: 2,
+            total: 2,
+        };
+        reduce(
+            &mut s,
+            Action::ListOpened {
+                source: ListSource::Saved,
+                title: None,
+                cached: None,
+                refresh: true,
+            },
+        );
+        // The refresh failed and was tried again on scroll; one of the two items is
+        // an episode, so the page says that it starts at 1.
+        for page in [
+            Ok(page("a", 0)),
+            Err(CatalogError::NotFound),
+            Ok(page("a", 1)),
+        ] {
+            let source = ListSource::Saved;
+            reduce(
+                &mut s,
+                Action::ListPage {
+                    source,
+                    first: true,
+                    page,
+                },
+            );
+        }
+        assert_eq!(s.library.open.unwrap().tracks.len(), 1);
     }
 
     #[test]
@@ -472,6 +507,7 @@ mod tests {
             &mut s,
             Action::ListPage {
                 source: ListSource::Album("a".into()),
+                first: true,
                 page,
             },
         );

@@ -312,6 +312,66 @@ async fn unlike_in_open_saved_list_stays_unliked() {
     assert!(!h.state().library.liked.contains(&TrackId::new("t1")));
 }
 
+/// 80 liked songs (`l0` is the newest) and one that is not liked yet.
+fn app_with_many_liked() -> App {
+    let song = |id: &str| fake_track(id, id, "Duck", "A");
+    let mut all: Vec<_> = (0..80).map(|i| song(&format!("l{i}"))).collect();
+    let liked = all.iter().map(|t| t.id.clone()).collect();
+    all.push(song("new"));
+    let mut catalog = FakeCatalog::with_tracks(all);
+    catalog.saved = std::sync::Mutex::new(liked);
+    App::builder(
+        FakeTrackSource::new(),
+        FakeSink::new(AudioFormat::CD),
+        Arc::new(catalog),
+        Arc::new(FakeAuth::default()),
+    )
+    .build()
+    .expect("runtime")
+}
+
+fn open_ids(s: &AppState) -> Vec<String> {
+    let open = s.library.open.as_ref();
+    open.map(|l| l.tracks.iter().map(|t| t.id.to_string()).collect())
+        .unwrap_or_default()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn liking_a_song_while_liked_songs_load_keeps_the_list_right() {
+    let app = app_with_many_liked();
+    let h = app.handle();
+    h.open_saved_tracks();
+    until(&h, |s| open_ids(s).len() == 50).await;
+    h.save_tracks(vec!["new".into()]);
+    until(&h, |s| s.notices.iter().any(|n| n.brief)).await;
+    h.load_more(ListSource::Saved);
+    let s = until(&h, |s| s.library.open.as_ref().is_some_and(|l| l.complete)).await;
+    let expected: Vec<_> = (0..80).map(|i| format!("l{i}")).collect();
+    assert_eq!(open_ids(&s), expected, "nothing twice, nothing left out");
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(h.state().library.liked.contains(&TrackId::new("new")));
+
+    // Opened again, the list has the new song: the saved copy was out of date.
+    h.open_playlist("other".into());
+    h.open_saved_tracks();
+    until(&h, |s| open_ids(s).first().is_some_and(|id| id == "new")).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn unliking_a_song_while_liked_songs_load_keeps_it_unliked() {
+    let app = app_with_many_liked();
+    let h = app.handle();
+    h.open_saved_tracks();
+    until(&h, |s| open_ids(s).len() == 50).await;
+    h.unsave_tracks(vec!["l3".into()]);
+    until(&h, |s| s.notices.iter().any(|n| n.brief)).await;
+    h.load_more(ListSource::Saved);
+    let s = until(&h, |s| s.library.open.as_ref().is_some_and(|l| l.complete)).await;
+    assert_eq!(open_ids(&s)[50], "l50", "the rest moved up by one");
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(!h.state().library.liked.contains(&TrackId::new("l3")));
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn liked_state_of_playlist_tracks_comes_from_server() {
     let app = app();

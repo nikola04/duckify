@@ -59,6 +59,8 @@ pub enum Action {
     TopArtists(Arc<Vec<Artist>>),
     ListPage {
         source: ListSource,
+        /// Starts the list over; the others go after what is there.
+        first: bool,
         page: Result<Page<Track>, CatalogError>,
     },
     /// Prikazuje poslednju pesmu iz prošle sesije (ne pušta se dok korisnik ne pritisne).
