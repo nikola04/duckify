@@ -11,9 +11,11 @@
 //!
 //! NE radi: crtanje, raspored, logiku aplikacije. Samo vrednosti.
 
+mod cover;
 mod metrics;
 mod palette;
 
+pub use cover::CoverColor;
 pub use metrics::{Metrics, PlatformChrome};
 pub use palette::{cover_gradient, Palette};
 
@@ -27,6 +29,8 @@ pub enum AccentPalette {
     Teal,
     Orange,
     Doomsday,
+    /// Taken from the cover of the current song; indigo while there is none.
+    Cover,
 }
 
 use gpui::{App, Global};
@@ -83,6 +87,8 @@ pub struct Theme {
     pub platform: Platform,
     pub appearance: Appearance,
     pub accent_palette: AccentPalette,
+    /// Color used by [`AccentPalette::Cover`].
+    pub cover: Option<CoverColor>,
     pub colors: Palette,
     pub metrics: Metrics,
 }
@@ -101,9 +107,20 @@ impl Theme {
             platform,
             appearance,
             accent_palette,
+            cover: None,
             colors: Palette::new(platform, appearance).with_accent(accent_palette, appearance),
             metrics: Metrics::for_platform(platform),
         }
+    }
+
+    /// The same theme with the color of another cover (`None` = no usable cover).
+    pub fn with_cover(&self, cover: Option<CoverColor>) -> Self {
+        let mut theme = Self::with_palette(self.platform, self.appearance, self.accent_palette);
+        theme.cover = cover;
+        if let (AccentPalette::Cover, Some(cover)) = (self.accent_palette, cover) {
+            theme.colors = theme.colors.with_cover(cover, self.appearance);
+        }
+        theme
     }
 
     /// Tema za trenutnu platformu.
@@ -122,11 +139,10 @@ impl Theme {
 
     /// Menja šemu (svetla/tamna) u globalnoj temi.
     pub fn set_appearance(cx: &mut App, appearance: Appearance) {
-        let (platform, palette) = {
-            let old = cx.global::<Theme>();
-            (old.platform, old.accent_palette)
-        };
-        cx.set_global(Theme::with_palette(platform, appearance, palette));
+        let old = cx.global::<Theme>();
+        let new =
+            Theme::with_palette(old.platform, appearance, old.accent_palette).with_cover(old.cover);
+        cx.set_global(new);
     }
 
     pub fn set_accent_palette(cx: &mut App, palette: AccentPalette) {
@@ -169,6 +185,22 @@ mod tests {
         assert!(win.metrics.radius_md < mac.metrics.radius_md);
         assert_eq!(mac.metrics.chrome, PlatformChrome::MacTrafficLights);
         assert_eq!(win.metrics.chrome, PlatformChrome::WindowsCaption);
+    }
+
+    #[test]
+    fn cover_changes_only_the_cover_palette() {
+        let cover = CoverColor::from_rgb(&[220, 60, 30].repeat(64), 8);
+        assert!(cover.is_some());
+        for appearance in [Appearance::Dark, Appearance::Light] {
+            let theme = |palette| Theme::with_palette(Platform::MacOs, appearance, palette);
+            let green = theme(AccentPalette::Green);
+            assert_eq!(green.with_cover(cover).colors, green.colors);
+            let auto = theme(AccentPalette::Cover);
+            assert_eq!(auto.colors, theme(AccentPalette::Indigo).colors);
+            let colored = auto.with_cover(cover);
+            assert_ne!(colored.colors, auto.colors);
+            assert_eq!(colored.with_cover(None).colors, auto.colors);
+        }
     }
 
     #[test]
