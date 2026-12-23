@@ -89,6 +89,11 @@ impl SessionManager {
     /// Nova sesija sa datim tokenom.
     pub(crate) async fn start(&self, token: &OAuthToken) -> Result<Session, AuthError> {
         let _guard = self.connecting.lock().await;
+        self.connect(token).await
+    }
+
+    /// Connects and replaces the current session; the caller holds `connecting`.
+    async fn connect(&self, token: &OAuthToken) -> Result<Session, AuthError> {
         let cache = Self::make_cache(&self.config).map_err(|e| AuthError::Other(e.to_string()))?;
         let proxy = self.config.proxy.as_deref().map(str::parse).transpose();
         let session_config = SessionConfig {
@@ -133,6 +138,12 @@ impl SessionManager {
         if let Some(s) = self.live() {
             return Ok(s);
         }
+        let _guard = self.connecting.lock().await;
+        // Another caller may have reconnected while this one waited. A second session
+        // would shut down the one that already plays.
+        if let Some(s) = self.live() {
+            return Ok(s);
+        }
         if let Some(left) = self.backoff.lock().ok().and_then(|b| b.wait_left()) {
             return Err(SourceError::Network(format!(
                 "reconnecting in {} s",
@@ -143,7 +154,7 @@ impl SessionManager {
             AuthError::InvalidCredentials => SourceError::NotAuthenticated,
             other => SourceError::Network(other.to_string()),
         })?;
-        match self.start(&token).await {
+        match self.connect(&token).await {
             Ok(s) => {
                 tracing::info!("librespot session reconnected");
                 Ok(s)
@@ -222,6 +233,28 @@ mod tests {
         }
     }
 
+    fn sessions(config: LibrespotConfig) -> SessionManager {
+        let tokens = TokenManager::for_session(&config, Arc::new(NoSecrets), Arc::default());
+        SessionManager::new(config, Arc::new(tokens)).unwrap()
+    }
+
+    /// The player and the recommendations both ask for the session when it is lost.
+    #[tokio::test]
+    async fn waiting_callers_share_the_new_session() {
+        let sessions = sessions(LibrespotConfig::default());
+        let connecting = sessions.connecting.lock().await;
+        let mut waiting = std::pin::pin!(sessions.get());
+        // Runs until it waits for the connection that is being made.
+        let early = tokio::time::timeout(Duration::from_millis(50), waiting.as_mut()).await;
+        assert!(early.is_err(), "did not wait");
+        let made = Session::new(SessionConfig::default(), None);
+        *sessions.current.lock().unwrap() = Some(made.clone());
+        drop(connecting);
+        let shared = waiting.await.expect("the session that was just made");
+        assert_eq!(shared.session_id(), made.session_id());
+        assert!(!made.is_invalid());
+    }
+
     /// Both ways out of librespot, HTTP and the access point, go through the proxy.
     #[tokio::test]
     async fn session_uses_the_proxy() {
@@ -233,8 +266,7 @@ mod tests {
             proxy: Some(format!("http://{}", proxy.local_addr().unwrap())),
             ..LibrespotConfig::default()
         };
-        let tokens = TokenManager::for_session(&config, Arc::new(NoSecrets), Arc::default());
-        let sessions = SessionManager::new(config, Arc::new(tokens)).unwrap();
+        let sessions = sessions(config);
         let token = OAuthToken {
             access_token: "a".into(),
             refresh_token: "r".into(),
