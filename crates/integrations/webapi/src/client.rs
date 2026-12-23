@@ -357,26 +357,23 @@ impl<A: AuthProvider, H: HttpTransport> duckify_domain::ports::ConnectDevices
     async fn play_on(
         &self,
         device_id: &str,
-        track: Option<&TrackId>,
+        tracks: &[TrackId],
         position: std::time::Duration,
     ) -> Result<(), CatalogError> {
-        match track {
-            Some(t) => {
-                let body = serde_json::json!({
-                    "uris": [mapping::track_uri(t)],
-                    "position_ms": position.as_millis() as u64,
-                })
-                .to_string();
-                let q = [("device_id", device_id.to_string())];
-                self.call(Method::Put, "me/player/play", &q, Some(body))
-                    .await?;
-            }
-            None => {
-                let body =
-                    serde_json::json!({ "device_ids": [device_id], "play": true }).to_string();
-                self.call(Method::Put, "me/player", &[], Some(body)).await?;
-            }
+        if tracks.is_empty() {
+            let body = serde_json::json!({ "device_ids": [device_id], "play": true }).to_string();
+            self.call(Method::Put, "me/player", &[], Some(body)).await?;
+            return Ok(());
         }
+        let uris: Vec<_> = tracks.iter().map(mapping::track_uri).collect();
+        let body = serde_json::json!({
+            "uris": uris,
+            "position_ms": position.as_millis() as u64,
+        })
+        .to_string();
+        let q = [("device_id", device_id.to_string())];
+        self.call(Method::Put, "me/player/play", &q, Some(body))
+            .await?;
         Ok(())
     }
 

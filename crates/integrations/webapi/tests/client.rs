@@ -340,6 +340,22 @@ async fn active_device_is_controlled() {
 }
 
 #[tokio::test]
+async fn queue_goes_along_to_another_device() {
+    use duckify_domain::ports::ConnectDevices;
+    let http = FakeHttp::default().route(Method::Put, "me/player/play", ok(""));
+    let tracks = [TrackId::new("a"), TrackId::new("b")];
+    let at = std::time::Duration::from_secs(2);
+    catalog(&http).play_on("phone", &tracks, at).await.unwrap();
+    let reqs = http.requests();
+    assert_eq!(query_of(&reqs[0])["device_id"], "phone");
+    let body: serde_json::Value = serde_json::from_str(reqs[0].body.as_ref().unwrap()).unwrap();
+    assert_eq!(
+        body,
+        serde_json::json!({"uris": ["spotify:track:a", "spotify:track:b"], "position_ms": 2000})
+    );
+}
+
+#[tokio::test]
 async fn contains_rejects_wrong_length() {
     let http = FakeHttp::default().route(Method::Get, "me/library/contains", ok("[true]"));
     let api = catalog(&http);

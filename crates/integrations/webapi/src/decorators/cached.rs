@@ -359,10 +359,10 @@ impl<T: duckify_domain::ports::ConnectDevices> duckify_domain::ports::ConnectDev
     async fn play_on(
         &self,
         device_id: &str,
-        track: Option<&TrackId>,
+        tracks: &[TrackId],
         position: Duration,
     ) -> Result<(), CatalogError> {
-        self.inner.play_on(device_id, track, position).await
+        self.inner.play_on(device_id, tracks, position).await
     }
 
     async fn control(

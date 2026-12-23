@@ -20,6 +20,8 @@ pub struct AppState {
     /// This computer's own playback while `playback` shows another device's.
     pub local: Option<Box<PlaybackState>>,
     pub queue: QueueSnapshot,
+    /// What follows the track of the last session, until the player gets a queue.
+    pub restored_next: Vec<TrackId>,
     pub search: SearchState,
     pub library: LibraryState,
     /// Poznati metapodaci pesama (za prikaz reda i "now playing").
@@ -34,6 +36,18 @@ impl AppState {
     /// `playback` is that of another device of the account.
     pub fn plays_elsewhere(&self) -> bool {
         self.local.is_some()
+    }
+
+    /// Tracks that follow the current one in Duckify's queue.
+    pub(crate) fn upcoming(&self) -> impl Iterator<Item = &TrackId> {
+        let restored: &[TrackId] = if self.queue.current.is_none() {
+            &self.restored_next
+        } else {
+            &[]
+        };
+        let queue = &self.queue;
+        let queued = queue.up_next.iter().chain(&queue.next_in_context);
+        queued.chain(restored)
     }
 
     /// Playback of the player on this computer.

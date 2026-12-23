@@ -716,3 +716,70 @@ async fn playback_on_the_phone_is_shown_and_controlled() {
     assert!(told().len() < 6, "{:?}", told());
     assert_eq!(h.state().playback.volume, 0.5);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn queue_goes_along_to_another_device() {
+    let (tx, events) = std::sync::mpsc::channel();
+    let catalog = catalog();
+    let app = App::builder(
+        FakeTrackSource::new(),
+        FakeSink::new(AudioFormat::CD),
+        catalog.clone(),
+        Arc::new(FakeAuth::default()),
+    )
+    .remote_player(Box::new(ToldRemote(events)), None, "Duckify")
+    .build()
+    .unwrap();
+    let h = app.handle();
+    let ids = |ids: &[&str]| ids.iter().map(|i| TrackId::new(*i)).collect::<Vec<_>>();
+    h.play_ids(ids(&["t1", "t2", "t3"]), 1);
+    tx.send(RemoteEvent::Track {
+        id: TrackId::new("t2"),
+        duration: None,
+    })
+    .unwrap();
+    until(&h, |s| s.playback.is_playing() && s.queue.current.is_some()).await;
+    h.play_on_device("phone".into());
+    until(&h, |s| s.library.connect.loaded().is_some()).await;
+    assert_eq!(*catalog.moved.lock().unwrap(), [ids(&["t2", "t3"])]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn saved_queue_goes_to_another_device_and_back() {
+    let store = Arc::new(MemKv::default());
+    play_playlist_and_quit(&store).await;
+    let (tx, events) = std::sync::mpsc::channel();
+    let catalog = catalog();
+    let app = App::builder(
+        FakeTrackSource::new(),
+        FakeSink::new(AudioFormat::CD),
+        catalog.clone(),
+        Arc::new(FakeAuth::default()),
+    )
+    .store(store)
+    .remote_player(Box::new(ToldRemote(events)), None, "Duckify")
+    .build()
+    .unwrap();
+    let h = app.handle();
+    let (t1, t3) = (TrackId::new("t1"), TrackId::new("t3"));
+    until(&h, |s| s.playback.track == Some(t1.clone())).await;
+    h.play_on_device("phone".into());
+    until(&h, |s| s.library.connect.loaded().is_some()).await;
+    assert_eq!(
+        *catalog.moved.lock().unwrap(),
+        [vec![t1.clone(), t3.clone()]]
+    );
+
+    // It comes back before anything was played here in this run.
+    tx.send(RemoteEvent::Track {
+        id: t1.clone(),
+        duration: Some(Duration::from_secs(100)),
+    })
+    .unwrap();
+    tx.send(RemoteEvent::Status(RemoteStatus::Playing)).unwrap();
+    until(&h, |s| s.playback.status == PlaybackStatus::Playing).await;
+    h.toggle_pause();
+    until(&h, |s| s.playback.status == PlaybackStatus::Paused).await;
+    h.next();
+    until(&h, |s| s.playback.track == Some(t3.clone())).await;
+}

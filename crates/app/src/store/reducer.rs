@@ -25,6 +25,7 @@ pub fn reduce(state: &mut AppState, action: Action) {
             state.search = SearchState::default();
         }
         Action::PlaybackCleared => {
+            state.restored_next.clear();
             let pb = state.local_mut();
             pb.track = None;
             pb.position = Duration::ZERO;
@@ -181,7 +182,12 @@ pub fn reduce(state: &mut AppState, action: Action) {
                 }
             }
         }
-        Action::Restored { track, position } => {
+        Action::Restored {
+            track,
+            position,
+            next,
+        } => {
+            state.restored_next = next;
             let pb = state.local_mut();
             pb.track = Some(track);
             pb.position = position;
@@ -570,6 +576,7 @@ mod tests {
         let restored = Action::Restored {
             track: "mine".into(),
             position: Duration::from_secs(5),
+            next: Vec::new(),
         };
         reduce(&mut s, restored);
         s.playback.volume = 0.5;

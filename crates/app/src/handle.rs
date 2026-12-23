@@ -11,6 +11,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::{mpsc, watch};
 
+/// Most tracks sent along when playback moves to another device.
+const MAX_MOVED: usize = 100;
+
 #[derive(Clone)]
 pub struct AppHandle {
     pub(crate) player: mpsc::UnboundedSender<PlayerCommand>,
@@ -203,24 +206,27 @@ impl AppHandle {
     }
 
     /// Moves playback to a Connect device: pauses here and continues the current
-    /// track at the same position there.
+    /// track at the same position there, followed by what is next in the queue.
     pub fn play_on_device(&self, device: String) {
         let s = self.state();
         if s.plays_elsewhere() {
             // From one device to another, with the queue it has there.
             self.lib(LibraryRequest::PlayOn {
                 device,
-                track: None,
+                tracks: Vec::new(),
                 position: Duration::ZERO,
             });
             return;
         }
-        let track = s.playback.track.clone();
+        let mut tracks: Vec<_> = s.playback.track.iter().cloned().collect();
+        if !tracks.is_empty() {
+            tracks.extend(s.upcoming().take(MAX_MOVED - 1).cloned());
+        }
         let position = s.playback.position;
         self.pause();
         self.lib(LibraryRequest::PlayOn {
             device,
-            track,
+            tracks,
             position,
         });
     }

@@ -609,3 +609,33 @@ fn track_left_paused_on_another_device_does_not_replace_ours() {
     r.player.send(PlayerCommand::Resume);
     r.expect(RemoteCommand::Play(id("a")));
 }
+
+#[test]
+fn next_goes_on_from_the_track_another_device_got_to() {
+    let r = rig();
+    r.play(&["a", "b", "c", "d"]);
+    r.start("a");
+    r.report([RemoteEvent::Inactive]);
+    // The phone went on to "c" before playback came back.
+    phone_plays(&r, "c");
+    r.report([RemoteEvent::Active]);
+    std::thread::sleep(Duration::from_millis(1100));
+    r.track("c");
+    r.report([RemoteEvent::Status(RemoteStatus::Playing)]);
+    r.changed_to("c");
+    r.player.send(PlayerCommand::Next);
+    r.expect(RemoteCommand::Play(id("d")));
+}
+
+#[test]
+fn next_without_an_own_queue_uses_the_one_of_the_other_app() {
+    let r = rig();
+    std::thread::sleep(Duration::from_millis(50));
+    r.track("x");
+    r.report([RemoteEvent::Status(RemoteStatus::Playing)]);
+    r.changed_to("x");
+    r.player.send(PlayerCommand::Next);
+    r.expect(RemoteCommand::SkipNext);
+    r.track("y");
+    r.changed_to("y");
+}

@@ -92,6 +92,9 @@ pub(crate) struct RemoteEngine<R: RemotePlayer, O: AudioSink> {
     unsure: Option<TrackId>,
     /// The player no longer holds our track: resuming means starting it again.
     away: bool,
+    /// The current track was started from another Spotify app, and the player has
+    /// what follows it there.
+    foreign: bool,
     /// Another device of the account is the active one: what the player is told now
     /// could reach that device.
     inactive: bool,
@@ -150,6 +153,7 @@ impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
             enqueue_tried: false,
             unsure: None,
             away: false,
+            foreign: false,
             inactive: false,
             elsewhere: Other::new(),
             loaded_at: None,
@@ -258,6 +262,13 @@ impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
                 self.failures = 0;
                 match self.queue.advance(true).cloned() {
                     Some(item) => self.play(item.id),
+                    // Nothing in our queue: go on in the one of the other app.
+                    None if self.foreign && !self.away && self.pending.is_none() => {
+                        self.drop_audio();
+                        self.anchor.position = Duration::ZERO;
+                        self.anchor.at = Instant::now();
+                        self.send(RemoteCommand::SkipNext);
+                    }
                     None => {
                         self.stop();
                         self.emit(PlayerEvent::EndOfQueue);
@@ -591,7 +602,7 @@ impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
         } else {
             tracing::info!(track = %id, "track chosen in another Spotify app");
             self.ahead.clear();
-            self.now_playing(id.clone(), id, duration);
+            self.chosen_elsewhere(id, duration);
         }
     }
 
@@ -628,11 +639,23 @@ impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
         }
     }
 
+    /// Started from another Spotify app. If it is a track further on in our queue
+    /// (which went along to that device), our queue follows.
+    fn chosen_elsewhere(&mut self, id: TrackId, duration: Option<Duration>) {
+        let current = self.queue.current().is_some_and(|i| i.id == id);
+        if !current && self.queue.advance_to(&id).is_some() {
+            self.emit_queue();
+        }
+        self.now_playing(id.clone(), id, duration);
+        self.foreign = true;
+    }
+
     /// `track` is the ID in our queue, `heard` the one the player reports.
     fn now_playing(&mut self, track: TrackId, heard: TrackId, duration: Option<Duration>) {
         self.heard = Some(heard);
         self.duration = duration;
         self.away = false;
+        self.foreign = false;
         self.want_paused = false;
         self.enqueue_tried = false;
         self.unsure = None;
@@ -742,7 +765,7 @@ impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
             if status == RemoteStatus::Playing && Instant::now() >= self.settle_until {
                 if let Some((id, duration)) = self.loaded.clone() {
                     self.sink.set_paused(false);
-                    self.now_playing(id.clone(), id, duration);
+                    self.chosen_elsewhere(id, duration);
                     if let Some((position, at)) = self.loaded_at.take() {
                         self.anchor.position = position;
                         self.anchor.at = at;

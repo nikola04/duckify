@@ -77,12 +77,13 @@ pub trait ConnectDevices: Send + Sync {
     fn devices(
         &self,
     ) -> impl Future<Output = Result<Vec<crate::ConnectDevice>, CatalogError>> + Send;
-    /// Starts playing on `device_id`: `track` from `position` if given (continues
-    /// what Duckify was playing), otherwise moves the account's current playback.
+    /// Starts playing on `device_id`: `tracks`, the first one from `position`
+    /// (continues what Duckify was playing). Without any, moves the account's current
+    /// playback there.
     fn play_on(
         &self,
         device_id: &str,
-        track: Option<&crate::TrackId>,
+        tracks: &[crate::TrackId],
         position: std::time::Duration,
     ) -> impl Future<Output = Result<(), CatalogError>> + Send;
     /// `NotFound` when no device is active any more.

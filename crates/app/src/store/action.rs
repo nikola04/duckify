@@ -61,6 +61,8 @@ pub enum Action {
     Restored {
         track: duckify_domain::TrackId,
         position: std::time::Duration,
+        /// The rest of its queue.
+        next: Vec<duckify_domain::TrackId>,
     },
     /// Da li su pesme omiljene: posle izmene (odmah, pre odgovora servera),
     /// provere na serveru ili vraćanja izmene koja nije uspela.

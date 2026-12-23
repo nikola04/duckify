@@ -175,11 +175,11 @@ pub enum LibraryRequest {
     Unsave(Vec<TrackId>),
     ClearCache,
     LoadDevices,
-    /// Continue `track` at `position` on a Connect device (`None` = move the
-    /// account's current playback there).
+    /// Continue with `tracks`, the first at `position`, on a Connect device (none =
+    /// move the account's current playback there).
     PlayOn {
         device: String,
-        track: Option<TrackId>,
+        tracks: Vec<TrackId>,
         position: std::time::Duration,
     },
     AddToPlaylist {
@@ -576,13 +576,13 @@ where
             }
             LibraryRequest::PlayOn {
                 device,
-                track,
+                tracks,
                 position,
             } => {
                 let (c, bus) = (self.catalog.clone(), self.bus.clone());
                 let own = self.own_device.clone();
                 tokio::spawn(async move {
-                    let r = c.play_on(&device, track.as_ref(), position).await;
+                    let r = c.play_on(&device, &tracks, position).await;
                     if let Err(e) = r {
                         bus.publish(Action::Notice(duckify_i18n::tf(
                             "notice.failed",
