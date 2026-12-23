@@ -226,7 +226,7 @@ An `Effect` describes what needs to be done (e.g. "open the track", "start the f
 **Queue (`Queue`):** a pure structure with no I/O. It holds `history`, `current`, `up_next` (added manually), `context` (an album or playlist) and `suggested` (similar tracks that follow the context; repeat and shuffle leave them alone).
 
 **Strategy:**
-- `ShuffleStrategy`: `RandomShuffle`, `SmartShuffle` (does not play the same artist twice in a row).
+- `ShuffleStrategy`: `BalancedShuffle` (the default: the songs of each artist are spread evenly over the list, like in Spotify's [rule from 2014](https://engineering.atspotify.com/2014/02/how-to-shuffle-songs), counted from the song that plays already) and `RandomShuffle`.
 - Every shuffle avoids recent repeats: of up to 30 orders the strategy makes, the queue plays the one where recently heard songs (the last 200, from any list) come latest. The app saves that list with the session.
 - `ShuffleMode::Smart` also mixes suggested songs in after every 2 to 4 of the list. The app asks the `Recommendations` port for them (librespot: Spotify's autoplay, then song radio) and the queue marks them `mixed_in`, so they leave with smart shuffle.
 - `RepeatMode`: `Off | All | One` (an enum, because the set is closed).

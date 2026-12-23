@@ -570,18 +570,16 @@ impl Queue {
             return;
         }
         if let Some(f) = first {
-            self.order.retain(|&i| i != f);
+            self.order.swap(0, f);
         }
         shuffle_fresh(
             self.strategy.as_ref(),
             &mut self.order,
             &self.items,
             &self.recent,
+            first.is_some(),
             &mut self.rng,
         );
-        if let Some(f) = first {
-            self.order.insert(0, f);
-        }
     }
 }
 

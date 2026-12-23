@@ -24,8 +24,6 @@ pub use command::{PlayContext, PlayerCommand, QueueItem, QueueLocation};
 pub use event::{Elsewhere, PlayerEvent, QueueSnapshot};
 pub use player::{Player, PlayerConfig, PlayerHandle};
 pub use policy::repeat::RepeatMode;
-pub use policy::shuffle::{
-    BalancedShuffle, RandomShuffle, ShuffleMode, ShuffleStrategy, SmartShuffle,
-};
+pub use policy::shuffle::{BalancedShuffle, RandomShuffle, ShuffleMode, ShuffleStrategy};
 pub use queue::{Queue, RECENT_LIMIT};
 pub use state::{transition, Effect, Input, PlaybackError, PlayerState};
