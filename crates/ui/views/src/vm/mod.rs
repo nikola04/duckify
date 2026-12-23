@@ -3,6 +3,7 @@
 //! Nemaju GPUI zavisnost, pa se testiraju bez prozora. `ShellVm` (Entity) ih pravi
 //! pri svakom crtanju iz poslednjeg stanja.
 
+mod artist;
 mod auth;
 mod library;
 mod now_playing;
@@ -13,6 +14,7 @@ mod settings;
 mod sidebar;
 mod track_list;
 
+pub use artist::{AlbumCard, ArtistCard, ArtistVm, PartStatus};
 pub use auth::{failure_title, retry_label, AuthAction, AuthDialog, AuthDialogVm, AuthTone};
 pub use library::{Folder, LibraryLayout};
 pub use now_playing::NowPlayingVm;
@@ -35,6 +37,12 @@ pub const COVER_LARGE: u32 = 600;
 /// URL slike najbliže traženoj širini.
 pub fn image_url(images: &[Image], min_width: u32) -> Option<String> {
     best_image(images, min_width).map(|i| i.url.clone())
+}
+
+/// The page of the song's album; local files have none (empty ID).
+pub fn album_route(t: &Track) -> Option<Route> {
+    let id = &t.album.as_ref()?.id;
+    (!id.as_str().is_empty()).then(|| Route::Album(id.clone()))
 }
 
 /// URL omota albuma pesme.

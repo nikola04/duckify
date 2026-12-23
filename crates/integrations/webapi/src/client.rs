@@ -5,6 +5,7 @@
 //! - pretraga vraća najviše 10 stavki po vrsti, pa se `limit` seče na 10;
 //! - pesme plejliste su na `/playlists/{id}/items` (polje `item`);
 //! - čuvanje u biblioteku ide preko `/me/library` sa URI-jima (najviše 40);
+//! - albumi izvođača idu po najviše 10;
 //! - `GET /artists/{id}/top-tracks` više ne postoji, pa `top_tracks` koristi
 //!   pretragu po imenu izvođača (vidi [`ArtistReader::top_tracks`]).
 
@@ -12,11 +13,11 @@ use crate::http::{HttpRequest, HttpResponse, HttpTransport, Method, ReqwestTrans
 use crate::mapping;
 use duckify_domain::ports::{
     AlbumReader, ArtistReader, AuthProvider, CatalogSearch, ConnectCommand, PlaylistReader,
-    PlaylistWriter, SavedTracks, TrackReader,
+    PlaylistWriter, SavedTracks, TopArtists, TrackReader,
 };
 use duckify_domain::{
-    Album, AlbumId, Artist, ArtistId, AuthError, CatalogError, Page, PageReq, Playlist, PlaylistId,
-    SearchKinds, SearchResults, Track, TrackId,
+    Album, AlbumDetails, AlbumId, AlbumRef, Artist, ArtistId, AuthError, CatalogError, Page,
+    PageReq, Playlist, PlaylistId, SearchKinds, SearchResults, Track, TrackId,
 };
 use url::Url;
 
@@ -26,6 +27,7 @@ pub const DEFAULT_BASE_URL: &str = "https://api.spotify.com/v1/";
 // Ograničenja servisa (po zahtevu).
 const SEARCH_MAX_LIMIT: u32 = 10;
 const PAGE_MAX_LIMIT: u32 = 50;
+const ARTIST_ALBUMS_MAX_LIMIT: u32 = 10;
 const PLAYLIST_ITEMS_MAX_LIMIT: u32 = 100;
 const SEVERAL_TRACKS_MAX: usize = 50;
 const PLAYLIST_WRITE_MAX: usize = 100;
@@ -99,20 +101,6 @@ impl<A: AuthProvider, H: HttpTransport> WebApiCatalog<A, H> {
 
     async fn get(&self, path: &str, query: &[(&str, String)]) -> Result<String, CatalogError> {
         Ok(self.call(Method::Get, path, query, None).await?.body)
-    }
-
-    async fn fetch_album(&self, id: &AlbumId) -> Result<Album, CatalogError> {
-        let body = self
-            .get(&format!("albums/{}", seg(id.as_str())?), &[market()])
-            .await?;
-        mapping::album(&body)
-    }
-
-    async fn fetch_artist(&self, id: &ArtistId) -> Result<Artist, CatalogError> {
-        let body = self
-            .get(&format!("artists/{}", seg(id.as_str())?), &[])
-            .await?;
-        mapping::artist(&body)
     }
 
     async fn library_write(&self, method: Method, ids: &[TrackId]) -> Result<(), CatalogError> {
@@ -202,34 +190,41 @@ impl<A: AuthProvider, H: HttpTransport> TrackReader for WebApiCatalog<A, H> {
 }
 
 impl<A: AuthProvider, H: HttpTransport> AlbumReader for WebApiCatalog<A, H> {
-    async fn album(&self, id: &AlbumId) -> Result<Album, CatalogError> {
-        self.fetch_album(id).await
+    async fn album(&self, id: &AlbumId) -> Result<AlbumDetails, CatalogError> {
+        let body = self
+            .get(&format!("albums/{}", seg(id.as_str())?), &[market()])
+            .await?;
+        mapping::album(&body)
     }
 
-    /// Dva zahteva: album (za omot i ime u `Track::album`) pa njegove pesme.
-    async fn album_tracks(&self, id: &AlbumId, page: PageReq) -> Result<Page<Track>, CatalogError> {
-        let album = self.fetch_album(id).await?;
+    async fn album_tracks(
+        &self,
+        album: &AlbumRef,
+        page: PageReq,
+    ) -> Result<Page<Track>, CatalogError> {
         let [limit, offset] = paging(page, PAGE_MAX_LIMIT);
         let body = self
             .get(
-                &format!("albums/{}/tracks", seg(id.as_str())?),
+                &format!("albums/{}/tracks", seg(album.id.as_str())?),
                 &[limit, offset, market()],
             )
             .await?;
-        mapping::album_tracks(&body, page, &mapping::album_ref(&album))
+        mapping::album_tracks(&body, page, album)
     }
 }
 
 impl<A: AuthProvider, H: HttpTransport> ArtistReader for WebApiCatalog<A, H> {
     async fn artist(&self, id: &ArtistId) -> Result<Artist, CatalogError> {
-        self.fetch_artist(id).await
+        let body = self
+            .get(&format!("artists/{}", seg(id.as_str())?), &[])
+            .await?;
+        mapping::artist(&body)
     }
 
     /// `GET /artists/{id}/top-tracks` je uklonjen u februaru 2026. Zamena:
     /// pretraga `artist:"<ime>"` (najbolji rezultati po Spotify rangiranju),
     /// zadržavaju se samo pesme na kojima izvođač zaista učestvuje.
-    async fn top_tracks(&self, id: &ArtistId) -> Result<Vec<Track>, CatalogError> {
-        let artist = self.fetch_artist(id).await?;
+    async fn top_tracks(&self, artist: &Artist) -> Result<Vec<Track>, CatalogError> {
         let name = artist.name.replace('"', "");
         let results = self
             .search(
@@ -242,7 +237,7 @@ impl<A: AuthProvider, H: HttpTransport> ArtistReader for WebApiCatalog<A, H> {
             .tracks
             .items
             .into_iter()
-            .filter(|t| t.artists.iter().any(|a| a.id == *id))
+            .filter(|t| t.artists.iter().any(|a| a.id == artist.id))
             .collect())
     }
 
@@ -251,7 +246,7 @@ impl<A: AuthProvider, H: HttpTransport> ArtistReader for WebApiCatalog<A, H> {
         id: &ArtistId,
         page: PageReq,
     ) -> Result<Page<Album>, CatalogError> {
-        let [limit, offset] = paging(page, PAGE_MAX_LIMIT);
+        let [limit, offset] = paging(page, ARTIST_ALBUMS_MAX_LIMIT);
         let body = self
             .get(
                 &format!("artists/{}/albums", seg(id.as_str())?),
@@ -396,6 +391,15 @@ impl<A: AuthProvider, H: HttpTransport> duckify_domain::ports::ConnectDevices
         };
         self.call(method, path, query.as_slice(), None).await?;
         Ok(())
+    }
+}
+
+impl<A: AuthProvider, H: HttpTransport> TopArtists for WebApiCatalog<A, H> {
+    async fn my_top_artists(&self, page: PageReq) -> Result<Page<Artist>, CatalogError> {
+        let [limit, offset] = paging(page, PAGE_MAX_LIMIT);
+        let range = ("time_range", "medium_term".to_owned());
+        let body = self.get("me/top/artists", &[range, limit, offset]).await?;
+        mapping::artist_page(&body, page)
     }
 }
 

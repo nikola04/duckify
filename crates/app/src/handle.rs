@@ -3,9 +3,9 @@
 //! Sve metode su neblokirajuće i mogu da se zovu iz bilo koje niti (i iz GPUI-ja).
 
 use crate::bus::EventBus;
-use crate::services::{LibraryRequest, SessionRequest};
+use crate::services::{ArtistRequest, LibraryRequest, SessionRequest};
 use crate::store::{Action, AppState};
-use duckify_domain::{AlbumId, PlaylistId, Track, TrackId};
+use duckify_domain::{AlbumId, ArtistId, PlaylistId, Track, TrackId};
 use duckify_player::{
     PlayContext, PlayerCommand, QueueItem, QueueLocation, RepeatMode, ShuffleMode,
 };
@@ -21,6 +21,7 @@ pub struct AppHandle {
     pub(crate) player: mpsc::UnboundedSender<PlayerCommand>,
     pub(crate) search: mpsc::UnboundedSender<String>,
     pub(crate) library: mpsc::UnboundedSender<LibraryRequest>,
+    pub(crate) artist: mpsc::UnboundedSender<ArtistRequest>,
     pub(crate) session: mpsc::UnboundedSender<SessionRequest>,
     pub(crate) state: watch::Receiver<AppState>,
     pub(crate) bus: EventBus,
@@ -217,6 +218,15 @@ impl AppHandle {
         self.lib(LibraryRequest::OpenAlbum(id));
     }
 
+    pub fn open_artist(&self, id: ArtistId) {
+        let _ = self.artist.send(ArtistRequest::Open(id));
+    }
+
+    /// Next page of the open artist's albums; ignored while one is loading.
+    pub fn more_artist_albums(&self) {
+        let _ = self.artist.send(ArtistRequest::MoreAlbums);
+    }
+
     pub fn open_saved_tracks(&self) {
         self.lib(LibraryRequest::OpenSaved);
     }
@@ -262,9 +272,10 @@ impl AppHandle {
         });
     }
 
-    /// Forgets cached lists (memory and disk); they are fetched again when opened.
+    /// Forgets cached lists and artists (memory and disk); they are fetched again when opened.
     pub fn clear_list_cache(&self) {
         self.lib(LibraryRequest::ClearCache);
+        let _ = self.artist.send(ArtistRequest::ClearCache);
     }
 
     pub fn save_tracks(&self, ids: Vec<TrackId>) {

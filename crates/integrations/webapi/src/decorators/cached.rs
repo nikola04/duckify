@@ -9,11 +9,11 @@
 
 use duckify_domain::ports::{
     AlbumReader, ArtistReader, CatalogSearch, PlaylistReader, PlaylistWriter, SavedTracks,
-    TrackReader,
+    TopArtists, TrackReader,
 };
 use duckify_domain::{
-    Album, AlbumId, Artist, ArtistId, CatalogError, Page, PageReq, Playlist, PlaylistId,
-    SearchKinds, SearchResults, Track, TrackId,
+    Album, AlbumDetails, AlbumId, AlbumRef, Artist, ArtistId, CatalogError, Page, PageReq,
+    Playlist, PlaylistId, SearchKinds, SearchResults, Track, TrackId,
 };
 use std::collections::HashMap;
 use std::future::Future;
@@ -61,7 +61,7 @@ enum Key {
 enum Value {
     Search(SearchResults),
     TrackList(Vec<Track>),
-    Album(Album),
+    Album(AlbumDetails),
     TrackPage(Page<Track>),
     Artist(Artist),
     AlbumPage(Page<Album>),
@@ -210,7 +210,7 @@ impl<T: TrackReader> TrackReader for Cached<T> {
 }
 
 impl<T: AlbumReader> AlbumReader for Cached<T> {
-    async fn album(&self, id: &AlbumId) -> Result<Album, CatalogError> {
+    async fn album(&self, id: &AlbumId) -> Result<AlbumDetails, CatalogError> {
         self.cached(
             Key::Album(id.clone()),
             self.config.catalog_ttl,
@@ -221,13 +221,17 @@ impl<T: AlbumReader> AlbumReader for Cached<T> {
         .await
     }
 
-    async fn album_tracks(&self, id: &AlbumId, page: PageReq) -> Result<Page<Track>, CatalogError> {
+    async fn album_tracks(
+        &self,
+        album: &AlbumRef,
+        page: PageReq,
+    ) -> Result<Page<Track>, CatalogError> {
         self.cached(
-            Key::AlbumTracks(id.clone(), page),
+            Key::AlbumTracks(album.id.clone(), page),
             self.config.catalog_ttl,
             Value::TrackPage,
             unwrap_as!(TrackPage),
-            self.inner.album_tracks(id, page),
+            self.inner.album_tracks(album, page),
         )
         .await
     }
@@ -245,13 +249,13 @@ impl<T: ArtistReader> ArtistReader for Cached<T> {
         .await
     }
 
-    async fn top_tracks(&self, id: &ArtistId) -> Result<Vec<Track>, CatalogError> {
+    async fn top_tracks(&self, artist: &Artist) -> Result<Vec<Track>, CatalogError> {
         self.cached(
-            Key::TopTracks(id.clone()),
+            Key::TopTracks(artist.id.clone()),
             self.config.catalog_ttl,
             Value::TrackList,
             unwrap_as!(TrackList),
-            self.inner.top_tracks(id),
+            self.inner.top_tracks(artist),
         )
         .await
     }
@@ -347,6 +351,13 @@ impl<T: PlaylistWriter> PlaylistWriter for Cached<T> {
         self.invalidate_playlist(id);
         self.invalidate(|k| matches!(k, Key::MyPlaylists(_)));
         r
+    }
+}
+
+/// Not cached here: asked for once a day, and the answer is then kept on disk.
+impl<T: TopArtists> TopArtists for Cached<T> {
+    async fn my_top_artists(&self, page: PageReq) -> Result<Page<Artist>, CatalogError> {
+        self.inner.my_top_artists(page).await
     }
 }
 

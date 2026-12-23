@@ -79,6 +79,29 @@ pub struct Album {
     pub total_tracks: u32,
 }
 
+/// An album with the first page of its tracks: the service sends both at once.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AlbumDetails {
+    pub album: Album,
+    pub tracks: Page<Track>,
+}
+
+impl Album {
+    /// The short reference that the album's tracks carry.
+    pub fn to_ref(&self) -> AlbumRef {
+        AlbumRef {
+            id: self.id.clone(),
+            name: self.name.clone(),
+            images: self.images.clone(),
+        }
+    }
+
+    /// Year of release, if known.
+    pub fn year(&self) -> Option<&str> {
+        self.release_date.as_deref().and_then(|d| d.get(..4))
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Artist {
     pub id: ArtistId,

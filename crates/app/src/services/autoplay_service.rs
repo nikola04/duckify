@@ -293,8 +293,12 @@ async fn similar(
         }
     }
     let mut tracks = Vec::new();
-    for artist in &artists {
-        match catalog.top_tracks(artist).await {
+    for id in &artists {
+        let top = match catalog.artist(id).await {
+            Ok(artist) => catalog.top_tracks(&artist).await,
+            Err(error) => Err(error),
+        };
+        match top {
             Ok(top) => tracks.extend(
                 top.into_iter()
                     .filter(|t| t.playable && used.insert(t.id.clone())),
@@ -332,10 +336,17 @@ mod tests {
         let (state_tx, state) = watch::channel(state);
         let bus = EventBus::new();
         let (tx, commands) = mpsc::unbounded_channel();
-        let catalog = Arc::new(FakeCatalog::with_tracks(vec![
+        let mut catalog = FakeCatalog::with_tracks(vec![
             fake_track("a", "A", "artist", "al"),
             fake_track("more", "More", "artist", "al"),
-        ]));
+        ]);
+        catalog.artists = vec![duckify_domain::Artist {
+            id: "artist".into(),
+            name: "Artist".into(),
+            images: vec![],
+            genres: vec![],
+        }];
+        let catalog = Arc::new(catalog);
         let service = AutoplayService::new(
             tx,
             state,

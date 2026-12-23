@@ -1,6 +1,6 @@
 //! Biblioteka korisnika: plejliste i omiljene pesme.
 
-use crate::{CatalogError, Page, PageReq, Playlist, PlaylistId, Track, TrackId};
+use crate::{Artist, CatalogError, Page, PageReq, Playlist, PlaylistId, Track, TrackId};
 use std::future::Future;
 
 pub trait PlaylistReader: Send + Sync {
@@ -50,6 +50,15 @@ pub trait SavedTracks: Send + Sync {
         &self,
         ids: &[TrackId],
     ) -> impl Future<Output = Result<Vec<bool>, CatalogError>> + Send;
+}
+
+/// What the user listens to the most.
+pub trait TopArtists: Send + Sync {
+    /// Most played first, over about the last six months.
+    fn my_top_artists(
+        &self,
+        page: PageReq,
+    ) -> impl Future<Output = Result<Page<Artist>, CatalogError>> + Send;
 }
 
 /// What the account's active Connect device should do.

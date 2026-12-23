@@ -3,7 +3,7 @@
 use super::Route;
 use duckify_app::{AppState, ListSource, PlayContext, TrackList};
 use duckify_components::{format_duration, format_total, TrackRowData};
-use duckify_domain::{Track, TrackId};
+use duckify_domain::{ArtistRef, Track, TrackId};
 use duckify_i18n::t;
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -15,6 +15,8 @@ pub struct TrackListVm {
     pub kind: String,
     pub title: String,
     pub subtitle: String,
+    /// Whose album it is (empty for other lists).
+    pub artists: Vec<ArtistRef>,
     pub cover_seed: String,
     pub cover_url: Option<String>,
     pub rows: Vec<TrackRowData>,
@@ -109,6 +111,7 @@ impl TrackListVm {
                 kind,
                 title: fallback_title,
                 subtitle: String::new(),
+                artists: Vec::new(),
                 cover_seed: seed,
                 cover_url: None,
                 rows: Vec::new(),
@@ -121,9 +124,14 @@ impl TrackListVm {
         };
         let total: Duration = list.tracks.iter().map(|t| t.duration).sum();
         let count = list.total.max(list.tracks.len() as u32);
-        let subtitle = format!("{} · {}", pesme(count), format_total(total));
+        let mut subtitle = format!("{} · {}", pesme(count), format_total(total));
+        let album = list.album.as_ref();
+        if let Some(year) = album.and_then(|a| a.year()) {
+            subtitle = format!("{year} · {subtitle}");
+        }
         Some(Self {
-            kind,
+            kind: album.map_or(kind, |a| super::artist::album_kind(a.kind)),
+            artists: album.map(|a| a.artists.clone()).unwrap_or_default(),
             // Omiljene uvek nose prevedeni naslov (keš može da čuva stari).
             title: if *route == Route::Saved {
                 fallback_title
@@ -174,13 +182,14 @@ mod tests {
     use super::*;
     use duckify_app::TrackList;
     use duckify_domain::testing::fake_track;
-    use duckify_domain::PlaylistId;
+    use duckify_domain::{Album, AlbumKind, PlaylistId};
 
     fn state_with_list() -> AppState {
         let mut s = AppState::default();
         s.library.open = Some(TrackList {
             source: ListSource::Playlist(PlaylistId::new("p1")),
             title: Some("Noćna vožnja".into()),
+            album: None,
             tracks: Arc::new(vec![
                 fake_track("t1", "Prva", "A", "al1"),
                 fake_track("t2", "Druga", "B", "al1"),
@@ -206,6 +215,26 @@ mod tests {
         assert!(vm.rows[0].liked && !vm.rows[0].active);
         assert!(vm.rows[1].active);
         assert!(!vm.loading);
+    }
+
+    #[test]
+    fn album_shows_its_kind_year_and_artists() {
+        let mut s = state_with_list();
+        let open = s.library.open.as_mut().unwrap();
+        open.source = ListSource::Album("al1".into());
+        open.album = Some(Album {
+            id: "al1".into(),
+            name: "Noćna vožnja".into(),
+            kind: AlbumKind::Single,
+            artists: open.tracks[0].artists.clone(),
+            images: vec![],
+            release_date: Some("2021-03".into()),
+            total_tracks: 2,
+        });
+        let vm = TrackListVm::from_state(&s, &Route::Album("al1".into()), &HashSet::new()).unwrap();
+        assert_eq!(vm.kind, t("list.kind_single"));
+        assert_eq!(vm.subtitle, format!("2021 · {} · 6 min", pesme(2)));
+        assert_eq!(vm.artists[0].name, "A");
     }
 
     #[test]

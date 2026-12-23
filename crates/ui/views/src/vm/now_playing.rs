@@ -1,8 +1,9 @@
 //! Tanka donja traka: šta svira i kontrole.
 
+use super::Route;
 use duckify_app::{AppState, PlaybackStatus, RepeatMode, ShuffleMode};
 use duckify_components::format_duration;
-use duckify_domain::{AudioQuality, QualityTier, TrackId};
+use duckify_domain::{ArtistRef, AudioQuality, QualityTier, TrackId};
 use std::collections::HashSet;
 use std::time::Duration;
 
@@ -10,7 +11,9 @@ use std::time::Duration;
 pub struct NowPlayingVm {
     pub track: Option<TrackId>,
     pub title: String,
-    pub artist: String,
+    pub artists: Vec<ArtistRef>,
+    /// Page of the album.
+    pub album: Option<Route>,
     pub cover_seed: String,
     pub cover_url: Option<String>,
     pub playing: bool,
@@ -57,19 +60,17 @@ impl NowPlayingVm {
             Some(d) if !d.is_zero() => (p.position.as_secs_f32() / d.as_secs_f32()).clamp(0.0, 1.0),
             _ => 0.0,
         };
-        let (title, artist, cover_seed) = match (meta, &p.track) {
+        let (title, cover_seed) = match (meta, &p.track) {
             (Some(t), _) => (
                 t.name.clone(),
-                t.artist_names(),
                 t.album
                     .as_ref()
                     .map_or_else(|| t.id.to_string(), |a| a.id.to_string()),
             ),
             // Metadata not here yet: an empty title instead of a bare track ID.
-            (None, Some(id)) => (String::new(), String::new(), id.to_string()),
+            (None, Some(id)) => (String::new(), id.to_string()),
             (None, None) => (
                 duckify_i18n::t("player.nothing_playing"),
-                String::new(),
                 String::from("duckify"),
             ),
         };
@@ -77,7 +78,8 @@ impl NowPlayingVm {
             track: p.track.clone(),
             liked: p.track.as_ref().is_some_and(|id| liked.contains(id)),
             title,
-            artist,
+            artists: meta.map(|t| t.artists.clone()).unwrap_or_default(),
+            album: meta.and_then(super::album_route),
             cover_seed,
             cover_url: meta.and_then(|t| super::track_cover(t, super::COVER_SMALL)),
             playing: p.is_playing(),

@@ -1,11 +1,14 @@
 //! Glavni prozor: sidebar + sadržaj + desni panel + tanka donja traka, i prečice.
 
 use super::{
-    auth, devices, home, lyrics, menu, notices, player_bar, queue, search, settings, sidebar,
-    track_list,
+    artist, auth, devices, home, lyrics, menu, notices, player_bar, queue, search, settings,
+    sidebar, track_list,
 };
 use crate::shell_vm::{LyricsState, ShellVm, SEEK_STEP};
-use crate::vm::{NowPlayingVm, QueueVm, Route, SearchVm, SettingsVm, SidebarVm, TrackListVm};
+use crate::vm::{
+    ArtistCard, ArtistVm, NowPlayingVm, QueueVm, Route, SearchVm, SettingsVm, SidebarVm,
+    TrackListVm,
+};
 use duckify_app::AppState;
 use duckify_components::{
     IconButton, IconName, TextField, TextFieldEvent, WindowCaption, TEXT_FIELD_CONTEXT,
@@ -110,6 +113,8 @@ struct ListKey {
     error: bool,
     refreshing: bool,
     title: Option<String>,
+    /// The album's artists, year and kind are known.
+    album: bool,
     /// Ime i omot plejliste iz biblioteke.
     playlist: Option<(String, Option<String>)>,
     current: Option<TrackId>,
@@ -140,6 +145,7 @@ impl ListKey {
             error: open.is_some_and(|l| l.error.is_some()),
             refreshing: open.is_some_and(|l| l.refreshing),
             title: open.and_then(|l| l.title.clone()),
+            album: open.is_some_and(|l| l.album.is_some()),
             playlist,
             current: s.playback.track.clone(),
         }
@@ -490,25 +496,28 @@ impl Render for Shell {
                 let hero = match state.current_track() {
                     Some(tr) => home::Hero::NowPlaying {
                         title: tr.name.clone(),
-                        artist: tr.artist_names(),
+                        artists: tr.artists.clone(),
                         seed: tr
                             .album
                             .as_ref()
                             .map_or_else(|| tr.id.to_string(), |a| a.id.to_string()),
                         cover_url: crate::vm::track_cover(tr, crate::vm::COVER_LARGE),
                         playing: now.playing,
-                        album: tr
-                            .album
-                            .as_ref()
-                            .map(|a| a.id.clone())
-                            .filter(|id| !id.as_str().is_empty()),
+                        album: crate::vm::album_route(tr),
                     },
                     None => home::Hero::Saved,
                 };
+                let artists: Vec<ArtistCard> = state
+                    .library
+                    .top_artists
+                    .iter()
+                    .map(ArtistCard::from)
+                    .collect();
                 home::render(
                     &sidebar_vm,
                     &greeting,
                     &hero,
+                    &artists,
                     rename,
                     &self.vm,
                     &t,
@@ -519,6 +528,10 @@ impl Render for Shell {
             Route::Library => {
                 home::render_library(&sidebar_vm, rename, &self.vm, &t).into_any_element()
             }
+            Route::Artist(_) => match ArtistVm::from_state(state, &route, liked) {
+                Some(vm) => artist::render(&vm, &self.vm, &t).into_any_element(),
+                None => div().into_any_element(),
+            },
             Route::Search => {
                 search::render(&SearchVm::from_state(state, liked), &self.vm, &t).into_any_element()
             }

@@ -1,6 +1,6 @@
 //! Ekran liste pesama: zaglavlje sa omotom i dugmićima, zatim redovi.
 
-use super::{loading_indicator, message};
+use super::{links, loading_indicator, message};
 use crate::shell_vm::{MenuKind, ShellVm};
 use crate::vm::TrackListVm;
 use duckify_app::PlayContext;
@@ -13,8 +13,13 @@ use gpui::{div, list, prelude::*, px, AnyElement, Div, Entity, FontWeight, ListS
 use std::rc::Rc;
 use std::sync::Arc;
 
+/// Na stranici albuma sve pesme imaju isti album, pa se kolona izostavlja.
+fn show_album(context: &PlayContext) -> bool {
+    !matches!(context, PlayContext::Album(_))
+}
+
 /// Zaglavlje kolona (#, Naslov, Album, Trajanje).
-fn column_header(t: &Theme) -> Div {
+fn column_header(show_album: bool, t: &Theme) -> Div {
     let (c, m) = (t.colors, t.metrics.clone());
     div()
         .w_full()
@@ -41,12 +46,14 @@ fn column_header(t: &Theme) -> Div {
                 .flex_basis(Pixels::ZERO)
                 .child(duckify_i18n::t("list.col_title")),
         )
-        .child(
-            div()
-                .flex_grow(columns::ALBUM_GROW)
-                .flex_basis(Pixels::ZERO)
-                .child(duckify_i18n::t("list.col_album")),
-        )
+        .when(show_album, |d| {
+            d.child(
+                div()
+                    .flex_grow(columns::ALBUM_GROW)
+                    .flex_basis(Pixels::ZERO)
+                    .child(duckify_i18n::t("list.col_album")),
+            )
+        })
         .child(div().w(columns::LIKE).flex_none())
         .child(
             div()
@@ -76,6 +83,7 @@ fn track_row(
         _ => None,
     };
     TrackRow::new((id_prefix, i), row.clone())
+        .show_album(show_album(context))
         .on_play(move |_, cx| s1.read(cx).play(&tr, i, ctx.clone()))
         .on_menu(move |pos, _, cx| {
             if let Some(track) = track.clone() {
@@ -107,7 +115,7 @@ pub fn rows(
     div()
         .flex()
         .flex_col()
-        .child(column_header(t).mb(t.metrics.space_2))
+        .child(column_header(show_album(&context), t).mb(t.metrics.space_2))
         .children(
             rows.iter()
                 .enumerate()
@@ -210,6 +218,14 @@ fn hero(vm: &TrackListVm, shell: &Entity<ShellVm>, t: &Theme) -> Div {
                         .truncate()
                         .child(vm.title.clone()),
                 )
+                .when(!vm.artists.is_empty(), |d| {
+                    d.child(
+                        links::artists("list-artists", &vm.artists, shell, t)
+                            .text_size(m.text_base)
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(c.text_muted),
+                    )
+                })
                 .child(
                     div()
                         .text_size(m.text_base)
@@ -291,7 +307,7 @@ pub fn render(
             } else if vm.rows.is_empty() {
                 message(&t, duckify_i18n::t("list.empty")).into_any_element()
             } else {
-                column_header(&t).into_any_element()
+                column_header(show_album(&vm.context), &t).into_any_element()
             };
             // Stavke liste ne dobijaju širinu same od sebe: w_full da zaglavlje
             // i kolone idu do desne ivice kao i redovi.

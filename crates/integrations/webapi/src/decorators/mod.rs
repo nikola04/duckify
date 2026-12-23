@@ -40,17 +40,17 @@ macro_rules! delegate_ports {
             async fn album(
                 &self,
                 id: &duckify_domain::AlbumId,
-            ) -> Result<duckify_domain::Album, duckify_domain::CatalogError> {
+            ) -> Result<duckify_domain::AlbumDetails, duckify_domain::CatalogError> {
                 self.run(true, || self.inner.album(id)).await
             }
 
             async fn album_tracks(
                 &self,
-                id: &duckify_domain::AlbumId,
+                album: &duckify_domain::AlbumRef,
                 page: duckify_domain::PageReq,
             ) -> Result<duckify_domain::Page<duckify_domain::Track>, duckify_domain::CatalogError>
             {
-                self.run(true, || self.inner.album_tracks(id, page)).await
+                self.run(true, || self.inner.album_tracks(album, page)).await
             }
         }
 
@@ -66,9 +66,9 @@ macro_rules! delegate_ports {
 
             async fn top_tracks(
                 &self,
-                id: &duckify_domain::ArtistId,
+                artist: &duckify_domain::Artist,
             ) -> Result<Vec<duckify_domain::Track>, duckify_domain::CatalogError> {
-                self.run(true, || self.inner.top_tracks(id)).await
+                self.run(true, || self.inner.top_tracks(artist)).await
             }
 
             async fn artist_albums(
@@ -147,6 +147,16 @@ macro_rules! delegate_ports {
                 id: &duckify_domain::PlaylistId,
             ) -> Result<(), duckify_domain::CatalogError> {
                 self.run(true, || self.inner.unfollow(id)).await
+            }
+        }
+
+        impl<T: duckify_domain::ports::TopArtists> duckify_domain::ports::TopArtists for $ty<T> {
+            async fn my_top_artists(
+                &self,
+                page: duckify_domain::PageReq,
+            ) -> Result<duckify_domain::Page<duckify_domain::Artist>, duckify_domain::CatalogError>
+            {
+                self.run(true, || self.inner.my_top_artists(page)).await
             }
         }
 

@@ -62,7 +62,13 @@ pub fn reduce(state: &mut AppState, action: Action) {
             }
         }
         Action::PlaylistsCached(list) => state.library.playlists = Loadable::Loaded(list),
-        Action::LibraryCleared => state.library = LibraryState::default(),
+        Action::LibraryCleared => {
+            state.library = LibraryState {
+                // These already belong to the account that logged in.
+                top_artists: std::mem::take(&mut state.library.top_artists),
+                ..LibraryState::default()
+            }
+        }
         Action::ConnectLoading => state.library.connect = Loadable::Loading,
         Action::ConnectLoaded(r) => {
             let active = r.iter().flatten().find(|d| d.active && !d.own);
@@ -110,6 +116,7 @@ pub fn reduce(state: &mut AppState, action: Action) {
             Some(c) => {
                 let complete = c.is_complete();
                 let mut list = TrackList::empty(source, title.or(c.title));
+                list.album = c.album;
                 list.total = c.total;
                 list.tracks = c.tracks;
                 list.complete = complete;
@@ -129,11 +136,23 @@ pub fn reduce(state: &mut AppState, action: Action) {
                 list.refreshing = false;
             }
         }
-        Action::ListTitle { source, title } => {
+        Action::ListTitle {
+            source,
+            title,
+            album,
+        } => {
             if let Some(list) = state.library.open.as_mut().filter(|l| l.source == source) {
                 list.title = Some(title);
+                list.album = album;
             }
         }
+        Action::ArtistPage(page) => {
+            if let Some(songs) = page.songs.loaded().cloned() {
+                remember_tracks(state, songs.iter().cloned());
+            }
+            state.library.artist = Some(page);
+        }
+        Action::TopArtists(artists) => state.library.top_artists = artists,
         Action::ListPage { source, page } => {
             let Some(list) = state.library.open.as_mut().filter(|l| l.source == source) else {
                 return;
@@ -451,6 +470,7 @@ mod tests {
                 title: None,
                 cached: Some(CachedList {
                     title: Some("Omiljene".into()),
+                    album: None,
                     version: None,
                     tracks: Arc::new(vec![fake_track("old", "a", "x", "y")]),
                     total: 1,

@@ -8,9 +8,9 @@ use crate::ports::{
     RecommendationsFuture, SavedTracks, SinkEvent, TrackReader, TrackSource,
 };
 use crate::{
-    Album, AlbumId, AlbumRef, Artist, ArtistId, ArtistRef, AudioFormat, AuthError, CatalogError,
-    Page, PageReq, Playlist, PlaylistId, SearchKinds, SearchResults, SourceError, Track, TrackId,
-    UserId, UserProfile, UserRef,
+    Album, AlbumDetails, AlbumId, AlbumRef, Artist, ArtistId, ArtistRef, AudioFormat, AuthError,
+    CatalogError, Page, PageReq, Playlist, PlaylistId, SearchKinds, SearchResults, SourceError,
+    Track, TrackId, UserId, UserProfile, UserRef,
 };
 use std::collections::HashMap;
 use std::time::Duration;
@@ -374,19 +374,28 @@ impl TrackReader for FakeCatalog {
 }
 
 impl AlbumReader for FakeCatalog {
-    async fn album(&self, id: &AlbumId) -> Result<Album, CatalogError> {
-        self.albums
+    async fn album(&self, id: &AlbumId) -> Result<AlbumDetails, CatalogError> {
+        let album = self
+            .albums
             .iter()
             .find(|a| &a.id == id)
             .cloned()
-            .ok_or(CatalogError::NotFound)
+            .ok_or(CatalogError::NotFound)?;
+        let tracks = self
+            .album_tracks(&album.to_ref(), PageReq::default())
+            .await?;
+        Ok(AlbumDetails { album, tracks })
     }
 
-    async fn album_tracks(&self, id: &AlbumId, page: PageReq) -> Result<Page<Track>, CatalogError> {
+    async fn album_tracks(
+        &self,
+        album: &AlbumRef,
+        page: PageReq,
+    ) -> Result<Page<Track>, CatalogError> {
         let hits: Vec<_> = self
             .tracks
             .iter()
-            .filter(|t| t.album.as_ref().map(|a| &a.id) == Some(id))
+            .filter(|t| t.album.as_ref().map(|a| &a.id) == Some(&album.id))
             .cloned()
             .collect();
         Ok(paginate(&hits, page))
@@ -402,11 +411,11 @@ impl ArtistReader for FakeCatalog {
             .ok_or(CatalogError::NotFound)
     }
 
-    async fn top_tracks(&self, id: &ArtistId) -> Result<Vec<Track>, CatalogError> {
+    async fn top_tracks(&self, artist: &Artist) -> Result<Vec<Track>, CatalogError> {
         Ok(self
             .tracks
             .iter()
-            .filter(|t| t.artists.iter().any(|a| &a.id == id))
+            .filter(|t| t.artists.iter().any(|a| a.id == artist.id))
             .take(10)
             .cloned()
             .collect())
@@ -529,6 +538,12 @@ impl crate::ports::ConnectDevices for FakeCatalog {
     async fn control(&self, command: &crate::ports::ConnectCommand) -> Result<(), CatalogError> {
         self.controlled.lock().expect("lock").push(command.clone());
         Ok(())
+    }
+}
+
+impl crate::ports::TopArtists for FakeCatalog {
+    async fn my_top_artists(&self, page: PageReq) -> Result<Page<Artist>, CatalogError> {
+        Ok(paginate(&self.artists, page))
     }
 }
 
