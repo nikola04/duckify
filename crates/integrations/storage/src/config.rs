@@ -68,6 +68,8 @@ pub enum AccentPalette {
     Teal,
     Orange,
     Doomsday,
+    /// Follows the cover of the current song.
+    Cover,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

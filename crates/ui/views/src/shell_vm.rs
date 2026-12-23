@@ -1,12 +1,13 @@
 //! `ShellVm`: GPUI Entity koji drži poslednji `AppState` i UI stanje (ruta, panel reda,
 //! omiljene, šema). Jedan most task sluša `watch::Receiver<AppState>` i javlja promene.
 
+use crate::cover_colors::CoverColors;
 use crate::vm::{AuthAction, AuthDialog, AuthDialogVm, History, LibraryLayout, Route};
 use duckify_app::{AppHandle, AppState, PlayContext, QueueLocation, SessionStatus};
 use duckify_domain::ports::OutputSelector;
 use duckify_domain::{AuthError, PlaylistId, Track, TrackId};
 use duckify_theme::{AccentPalette, Appearance, Theme};
-use gpui::{ClipboardItem, Context, Pixels, Point, Task};
+use gpui::{ClipboardItem, Context, Pixels, Point, Subscription, Task};
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
@@ -54,6 +55,8 @@ pub struct ShellVm {
     link_copied: bool,
     /// This login sent the user to the browser, so its end brings the window back.
     from_browser: bool,
+    pub(crate) cover_colors: CoverColors,
+    _covers: Subscription,
     _bridge: Task<()>,
 }
 
@@ -239,6 +242,8 @@ impl ShellVm {
             auth_dialog,
             link_copied: false,
             from_browser: auth_dialog == Some(AuthDialog::Browser),
+            cover_colors: CoverColors::default(),
+            _covers: cx.observe_global::<crate::Covers>(Self::sync_cover_colors),
             _bridge: bridge,
         };
         // Kao i svako sledeće stanje: i zatečene poruke moraju da se sklone.
@@ -267,6 +272,7 @@ impl ShellVm {
             self.devices = Some(self.read_outputs(cx));
         }
         self.ensure_lyrics(cx);
+        self.sync_cover_colors(cx);
         self.try_pending_play();
     }
 
@@ -983,13 +989,19 @@ impl ShellVm {
     }
 
     pub fn set_appearance(&mut self, appearance: Appearance, cx: &mut Context<Self>) {
+        self.cover_colors.stop_fade();
         Theme::set_appearance(cx, appearance);
         cx.notify();
     }
 
     pub fn set_accent_palette(&mut self, palette: AccentPalette, cx: &mut Context<Self>) {
         self.palette_menu_open = false;
-        Theme::set_accent_palette(cx, palette);
+        self.cover_colors = CoverColors::default();
+        if palette == AccentPalette::Cover {
+            self.follow_cover(cx);
+        } else {
+            Theme::set_accent_palette(cx, palette);
+        }
         if let Some(save) = cx
             .try_global::<crate::Hooks>()
             .and_then(|h| h.save_accent_palette.clone())

@@ -568,6 +568,7 @@ pub fn accent_palette_from_config(palette: ConfigAccentPalette) -> duckify_theme
         C::Teal => T::Teal,
         C::Orange => T::Orange,
         C::Doomsday => T::Doomsday,
+        C::Cover => T::Cover,
     }
 }
 
@@ -581,6 +582,7 @@ fn accent_palette_to_config(palette: duckify_theme::AccentPalette) -> ConfigAcce
         T::Teal => C::Teal,
         T::Orange => C::Orange,
         T::Doomsday => C::Doomsday,
+        T::Cover => C::Cover,
     }
 }
 

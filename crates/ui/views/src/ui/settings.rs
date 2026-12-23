@@ -258,6 +258,7 @@ pub fn render(
     };
 
     let palettes = [
+        AccentPalette::Cover,
         AccentPalette::Indigo,
         AccentPalette::Green,
         AccentPalette::Red,
@@ -267,6 +268,7 @@ pub fn render(
     ];
     let palette_label = |palette| {
         t_(match palette {
+            AccentPalette::Cover => "settings.palette_cover",
             AccentPalette::Indigo => "settings.palette_indigo",
             AccentPalette::Green => "settings.palette_green",
             AccentPalette::Red => "settings.palette_red",
