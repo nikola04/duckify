@@ -1,6 +1,7 @@
 //! Donja traka (jedan red, providna, lebdi iznad sadržaja). Kontrole su u sredini, levo i desno
 //! su jednako široki, a napredak ima ograničenu širinu.
 
+use super::links;
 use crate::shell_vm::ShellVm;
 use crate::vm::NowPlayingVm;
 use duckify_app::{AppHandle, RepeatMode, ShuffleMode};
@@ -302,14 +303,17 @@ pub fn render(
                         .text_size(m.text_base)
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(c.text)
-                        .child(vm.title.clone()),
+                        .child(links::title(
+                            "bar-title",
+                            vm.title.clone(),
+                            vm.album.clone(),
+                            shell,
+                        )),
                 )
                 .child(
-                    div()
-                        .truncate()
+                    links::artists("bar-artists", &vm.artists, shell, t)
                         .text_size(m.text_small)
-                        .text_color(c.text_muted)
-                        .child(vm.artist.clone()),
+                        .text_color(c.text_muted),
                 ),
         )
         .when_some(like_id, |d, id| {

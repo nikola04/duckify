@@ -1,8 +1,9 @@
 //! Akcije: jedini način da se promeni `AppState`.
 
-use super::state::{CachedList, ListSource, SessionStatus};
-use duckify_domain::{CatalogError, Page, Playlist, SearchResults, Track};
+use super::state::{ArtistPage, CachedList, ListSource, SessionStatus};
+use duckify_domain::{Album, Artist, CatalogError, Page, Playlist, SearchResults, Track};
 use duckify_player::PlayerEvent;
+use std::sync::Arc;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
@@ -46,11 +47,16 @@ pub enum Action {
     },
     /// The server reports the list has not changed: the cached version stays.
     ListUnchanged(ListSource),
-    /// Naslov liste stigao posle otvaranja.
+    /// Naslov liste (i podaci o albumu) stigao posle otvaranja.
     ListTitle {
         source: ListSource,
         title: String,
+        album: Option<Album>,
     },
+    /// The artist page as it stands now (opened, or another part of it arrived).
+    ArtistPage(ArtistPage),
+    /// The artists the user listens to the most.
+    TopArtists(Arc<Vec<Artist>>),
     ListPage {
         source: ListSource,
         page: Result<Page<Track>, CatalogError>,

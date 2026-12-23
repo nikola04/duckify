@@ -17,7 +17,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 fn catalog() -> Arc<FakeCatalog> {
-    let c = FakeCatalog::with_tracks(vec![
+    let mut c = FakeCatalog::with_tracks(vec![
         fake_track("t1", "Prva pesma", "ar1", "al1"),
         fake_track("t2", "Druga pesma", "ar2", "al1"),
         fake_track("t3", "Nešto treće", "ar1", "al2"),
@@ -26,6 +26,13 @@ fn catalog() -> Arc<FakeCatalog> {
         fake_playlist("p1", "Moja lista"),
         vec![TrackId::new("t1"), TrackId::new("t3")],
     );
+    // Whose other songs go on after the queue.
+    c.artists = vec![duckify_domain::Artist {
+        id: "ar1".into(),
+        name: "ar1".into(),
+        images: vec![],
+        genres: vec![],
+    }];
     Arc::new(c)
 }
 
@@ -840,4 +847,167 @@ async fn saved_playlists_of_another_account_go_away_after_login() {
     })
     .await;
     assert!(!store.0.lock().unwrap().contains_key("playlists"));
+}
+
+mod artists {
+    use super::*;
+    use duckify_app::ArtistPage;
+    use duckify_domain::{Album, AlbumKind, Artist};
+
+    /// `ar1` has two songs and `albums` albums.
+    fn catalog(albums: usize) -> Arc<FakeCatalog> {
+        let artist = Artist {
+            id: "ar1".into(),
+            name: "Prvi".into(),
+            images: vec![],
+            genres: vec![],
+        };
+        let mut c = FakeCatalog::with_tracks(vec![
+            fake_track("t1", "Prva pesma", "ar1", "al0"),
+            fake_track("t2", "Druga pesma", "ar2", "al0"),
+            fake_track("t3", "Nešto treće", "ar1", "al1"),
+        ]);
+        c.albums = (0..albums)
+            .map(|i| Album {
+                id: format!("al{i}").into(),
+                name: format!("Album {i}"),
+                kind: AlbumKind::Album,
+                artists: c.tracks[0].artists.clone(),
+                images: vec![],
+                release_date: Some("2020-01-01".into()),
+                total_tracks: 2,
+            })
+            .collect();
+        c.artists = vec![artist];
+        Arc::new(c)
+    }
+
+    fn app(catalog: Arc<FakeCatalog>, store: Arc<MemKv>) -> App {
+        App::builder(
+            FakeTrackSource::new(),
+            FakeSink::new(AudioFormat::CD),
+            catalog,
+            Arc::new(FakeAuth::default()),
+        )
+        .store(store)
+        .build()
+        .unwrap()
+    }
+
+    fn albums(p: &ArtistPage) -> usize {
+        p.albums.loaded().map_or(0, |a| a.len())
+    }
+
+    fn whole(s: &AppState) -> bool {
+        let p = s.library.artist.as_ref();
+        p.is_some_and(|p| p.songs.loaded().is_some() && albums(p) > 0)
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn page_loads_and_more_albums_only_when_asked() {
+        let app = app(catalog(23), Arc::default());
+        let h = app.handle();
+        h.open_artist("ar1".into());
+        let page = until(&h, whole).await.library.artist.unwrap();
+        assert_eq!(page.artist.loaded().unwrap().name, "Prvi");
+        let songs = page.songs.loaded().unwrap();
+        assert_eq!(songs.len(), 2, "samo pesme tog izvođača");
+        assert_eq!((albums(&page), page.total_albums), (10, 23));
+
+        // A second click while the page loads asks for nothing.
+        h.more_artist_albums();
+        h.more_artist_albums();
+        let s = until(&h, |s| albums(s.library.artist.as_ref().unwrap()) == 20).await;
+        assert!(s.library.artist.unwrap().more_albums.is_some());
+        h.more_artist_albums();
+        let s = until(&h, |s| albums(s.library.artist.as_ref().unwrap()) == 23).await;
+        assert!(s.library.artist.unwrap().more_albums.is_none());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn saved_page_needs_no_server_after_a_restart() {
+        let store = Arc::new(MemKv::default());
+        {
+            let app = app(catalog(12), store.clone());
+            let h = app.handle();
+            h.open_artist("ar1".into());
+            until(&h, whole).await;
+            h.more_artist_albums();
+            until(&h, |s| albums(s.library.artist.as_ref().unwrap()) == 12).await;
+            // The page is written to disk right after its last part is shown.
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        // This catalog knows nobody: everything has to come from the disk.
+        let app = app(Arc::new(FakeCatalog::default()), store);
+        let h = app.handle();
+        h.open_artist("ar1".into());
+        let page = until(&h, whole).await.library.artist.unwrap();
+        assert_eq!(albums(&page), 12);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn unknown_artist_fails_with_a_notice() {
+        let app = app(catalog(1), Arc::default());
+        let h = app.handle();
+        h.open_artist("nobody".into());
+        let s = until(&h, |s| !s.notices.is_empty()).await;
+        let s = match &s.library.artist {
+            Some(p) if matches!(p.songs, duckify_app::Loadable::Failed(_)) => s,
+            _ => {
+                until(&h, |s| {
+                    let p = s.library.artist.as_ref();
+                    p.is_some_and(|p| matches!(p.songs, duckify_app::Loadable::Failed(_)))
+                })
+                .await
+            }
+        };
+        let page = s.library.artist.unwrap();
+        assert!(matches!(page.albums, duckify_app::Loadable::Failed(_)));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn top_artists_show_from_disk_and_go_away_after_logout() {
+        let store = Arc::new(MemKv::default());
+        {
+            let app = app(catalog(1), store.clone());
+            let h = app.handle();
+            h.login();
+            until(&h, |s| s.library.top_artists.len() == 1).await;
+        }
+        let app = app(Arc::new(FakeCatalog::default()), store.clone());
+        let h = app.handle();
+        until(&h, |s| s.library.top_artists.len() == 1).await;
+        h.login();
+        until(&h, |s| matches!(s.session, SessionStatus::LoggedIn(_))).await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(h.state().library.top_artists.len(), 1, "sveže, bez zahteva");
+
+        h.logout();
+        until(&h, |s| s.library.top_artists.is_empty()).await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(!store.0.lock().unwrap().contains_key("top-artists"));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn album_page_knows_its_artists_also_after_a_restart() {
+        let store = Arc::new(MemKv::default());
+        let loaded = |s: &AppState| {
+            let l = s.library.open.as_ref();
+            l.is_some_and(|l| l.complete && l.album.is_some())
+        };
+        {
+            let app = app(catalog(1), store.clone());
+            let h = app.handle();
+            h.open_album("al0".into());
+            let list = until(&h, loaded).await.library.open.unwrap();
+            assert_eq!(list.title.as_deref(), Some("Album 0"));
+            assert_eq!(list.tracks.len(), 2);
+        }
+        let app = app(Arc::new(FakeCatalog::default()), store);
+        let h = app.handle();
+        h.open_album("al0".into());
+        let list = until(&h, loaded).await.library.open.unwrap();
+        assert_eq!(list.album.unwrap().artists[0].name, "ar1");
+        assert_eq!(list.tracks.len(), 2);
+    }
 }

@@ -6,14 +6,14 @@ use duckify_domain::ports::{
     AlbumReader, ConnectDevices, KeyValueStore, PlaylistReader, PlaylistWriter, SavedTracks,
 };
 use duckify_domain::{
-    AlbumId, CatalogError, ConnectDevice, Page, PageReq, Playlist, PlaylistId, Track, TrackId,
-    UserId,
+    Album, AlbumId, CatalogError, ConnectDevice, Page, PageReq, Playlist, PlaylistId, Track,
+    TrackId, UserId,
 };
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, OnceCell};
 use tokio::task::JoinHandle;
 
 const PAGE: u32 = 50;
@@ -26,7 +26,8 @@ const PLAYLISTS_KEY: &str = "playlists";
 /// Zaštita od beskonačnih lista.
 const MAX_PAGES: usize = 400;
 /// Koliko dugo keširana lista važi na disku (posle toga se ne prikazuje).
-const LIST_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(30 * 24 * 3600);
+pub(super) const LIST_CACHE_TTL: std::time::Duration =
+    std::time::Duration::from_secs(30 * 24 * 3600);
 
 /// Ključ liste u kešu (memorija i disk).
 fn cache_key(source: &ListSource) -> String {
@@ -453,7 +454,10 @@ where
                 let name = self.playlist_names.get(&id).cloned();
                 // Plejliste iz biblioteke već imaju ime; ostale traže još jedan zahtev.
                 let title = name.is_none().then_some(async move {
-                    c2.playlist(&tid).await.ok().map(|p: Playlist| p.name)
+                    c2.playlist(&tid).await.ok().map(|p| Header {
+                        title: p.name,
+                        album: None,
+                    })
                 });
                 let probe = Probe::Known(self.snapshots.get(&id).cloned());
                 self.open(ListSource::Playlist(id), name, title, probe, move |p| {
@@ -463,15 +467,40 @@ where
                 });
             }
             LibraryRequest::OpenAlbum(id) => {
-                let (c, c2) = (self.catalog.clone(), self.catalog.clone());
-                let (aid, tid) = (id.clone(), id.clone());
-                let title = async move { c2.album(&tid).await.ok().map(|a| a.name) };
-                // An album's track list does not change once released.
-                let probe = Probe::Known(Some("album".into()));
-                self.open(ListSource::Album(id), None, Some(title), probe, move |p| {
-                    let c = c.clone();
-                    let id = aid.clone();
-                    async move { c.album_tracks(&id, p).await }
+                let source = ListSource::Album(id.clone());
+                // One request brings the album and its first tracks: the header and
+                // the first page share it. Later pages only need the album's name.
+                let details = Arc::new(OnceCell::new());
+                let known = self.cache.get(&source).and_then(|c| c.album);
+                let known = known.map(|a| a.to_ref());
+                let (c, d, aid) = (self.catalog.clone(), details.clone(), id.clone());
+                let title = async move {
+                    let a = d.get_or_try_init(|| c.album(&aid)).await.ok()?;
+                    Some(Header {
+                        title: a.album.name.clone(),
+                        album: Some(a.album.clone()),
+                    })
+                };
+                // An album's track list does not change once released. Lists saved
+                // before the album itself was kept (version "album") load once more.
+                let probe = Probe::Known(Some("album-2".into()));
+                let c = self.catalog.clone();
+                self.open(source, None, Some(title), probe, move |p| {
+                    let (c, d) = (c.clone(), details.clone());
+                    let (id, known) = (id.clone(), known.clone());
+                    async move {
+                        let album = match known.filter(|_| p.offset > 0) {
+                            Some(a) => a,
+                            None => {
+                                let a = d.get_or_try_init(|| c.album(&id)).await?;
+                                if p.offset == 0 {
+                                    return Ok(a.tracks.clone());
+                                }
+                                a.album.to_ref()
+                            }
+                        };
+                        c.album_tracks(&album, p).await
+                    }
                 });
             }
             LibraryRequest::OpenSaved => {
@@ -480,7 +509,7 @@ where
                 self.open(
                     ListSource::Saved,
                     None,
-                    None::<std::future::Ready<Option<String>>>,
+                    None::<std::future::Ready<Option<Header>>>,
                     probe,
                     move |p| {
                         let c = c.clone();
@@ -684,7 +713,7 @@ where
     ) where
         F: Fn(PageReq) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = Result<Page<Track>, CatalogError>> + Send + 'static,
-        T: Future<Output = Option<String>> + Send + 'static,
+        T: Future<Output = Option<Header>> + Send + 'static,
     {
         if let Some(t) = self.open_task.take() {
             t.abort();
@@ -723,6 +752,7 @@ where
                 title: title
                     .clone()
                     .or_else(|| cached.as_ref().and_then(|c| c.title.clone())),
+                album: cached.as_ref().and_then(|c| c.album.clone()),
                 tracks: Arc::default(),
                 total: 0,
                 next: Some(PageReq::first(PAGE)),
@@ -786,15 +816,17 @@ where
                 }
             }
             if let Some(f) = fetch_title {
-                if let Some(t) = f.await {
+                if let Some(h) = f.await {
                     if let Ok(mut c) = ctx.cursor.lock() {
                         if let Some(cur) = c.as_mut().filter(|c| c.gen == gen) {
-                            cur.title = Some(t.clone());
+                            cur.title = Some(h.title.clone());
+                            cur.album = h.album.clone();
                         }
                     }
                     ctx.bus.publish(Action::ListTitle {
                         source: source.clone(),
-                        title: t,
+                        title: h.title,
+                        album: h.album,
                     });
                 }
             }
@@ -848,12 +880,19 @@ type PageFetch = Arc<dyn Fn(PageReq) -> PageFuture + Send + Sync>;
 /// Back off after a failed page so scrolling does not retry every frame.
 const LOAD_MORE_BACKOFF: std::time::Duration = std::time::Duration::from_secs(10);
 
+/// What the page of a list shows above its tracks.
+struct Header {
+    title: String,
+    album: Option<Album>,
+}
+
 /// Where the open list stands: what is loaded and which page comes next.
 struct Cursor {
     /// Changes with every open; a page for an older open is dropped.
     gen: u64,
     source: ListSource,
     title: Option<String>,
+    album: Option<Album>,
     tracks: Arc<Vec<Track>>,
     total: u32,
     next: Option<PageReq>,
@@ -869,6 +908,7 @@ impl Cursor {
             gen,
             source,
             title: c.title.clone(),
+            album: c.album.clone(),
             tracks: c.tracks.clone(),
             total: c.total,
             next: (!c.is_complete()).then(|| PageReq::new(c.next_offset(), PAGE)),
@@ -931,6 +971,7 @@ async fn fetch_page(ctx: PageCtx, gen: u64, req: PageReq, fetch: PageFetch) {
                     &cur.source,
                     CachedList {
                         title: cur.title.clone(),
+                        album: cur.album.clone(),
                         tracks: cur.tracks.clone(),
                         total: p.total,
                         scanned: p.offset + p.items.len() as u32,
@@ -957,7 +998,7 @@ async fn fetch_page(ctx: PageCtx, gen: u64, req: PageReq, fetch: PageFetch) {
 /// Koliko dugo se keširana lista smatra svežom (bez ponovnog preuzimanja).
 const LIST_FRESH: std::time::Duration = std::time::Duration::from_secs(15 * 60);
 
-fn now_ms() -> u64 {
+pub(super) fn now_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as u64)
@@ -974,7 +1015,11 @@ async fn probe_saved<C: SavedTracks>(catalog: Arc<C>) -> Option<String> {
 }
 
 /// Proverava na serveru da li su pesme omiljene i javlja rezultat.
-fn check_liked<C: SavedTracks + 'static>(catalog: Arc<C>, bus: EventBus, ids: Vec<TrackId>) {
+pub(super) fn check_liked<C: SavedTracks + 'static>(
+    catalog: Arc<C>,
+    bus: EventBus,
+    ids: Vec<TrackId>,
+) {
     if ids.is_empty() {
         return;
     }
@@ -1014,6 +1059,7 @@ mod tests {
     fn cached(tracks: usize, scanned: u32, total: u32) -> CachedList {
         CachedList {
             title: None,
+            album: None,
             tracks: Arc::new(
                 (0..tracks)
                     .map(|i| fake_track(&format!("t{i}"), "a", "x", "y"))
