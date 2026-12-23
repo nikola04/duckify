@@ -8,11 +8,11 @@ use duckify_domain::ports::{AudioSink, OutputSelector, SecretStore};
 use duckify_domain::testing::{fake_playlist, fake_track, FakeAuth, FakeCatalog, FakeTrackSource};
 use duckify_domain::{AudioFormat, TrackId};
 use duckify_librespot::LibrespotConfig;
-use duckify_mixer::{EqControl, EqualPower, FadePolicy, Linear};
+use duckify_mixer::{EqControl, EqualPower, FadeControl, FadePolicy, Linear};
 use duckify_player::PlayerConfig;
 use duckify_storage::{
-    AccentPalette as ConfigAccentPalette, AppPaths, Backend, Config, ConfigStore, CrossfadeCurve,
-    KeyringSecretStore, RedbStore,
+    AccentPalette as ConfigAccentPalette, AppPaths, Backend, Config, ConfigStore, CrossfadeConfig,
+    CrossfadeCurve, KeyringSecretStore, RedbStore,
 };
 use duckify_webapi::{Cached, RateLimited, Retrying, WebApiCatalog};
 use std::sync::{Arc, Mutex};
@@ -289,20 +289,86 @@ impl duckify_views::EqualizerHook for EqHook {
     }
 }
 
-/// Konfiguracija plejera iz `config.toml`; `--crossfade` ima prednost.
-fn player_config(args: &Args, cfg: &Config, eq: &EqControl) -> PlayerConfig {
+/// Offered when crossfade is turned on for the first time.
+const DEFAULT_CROSSFADE: Duration = Duration::from_secs(5);
+
+/// Crossfade from `config.toml`, shared by the player and Settings; `--crossfade`
+/// has priority.
+pub fn fade_control(args: &Args, cfg: &Config) -> FadeControl {
+    if let Some(d) = args.crossfade {
+        return FadeControl::new(!d.is_zero(), d);
+    }
+    let saved = Duration::from_secs_f32(cfg.crossfade.seconds);
+    let duration = if saved.is_zero() {
+        DEFAULT_CROSSFADE
+    } else {
+        saved
+    };
+    FadeControl::new(cfg.crossfade.active(), duration)
+}
+
+/// Settings' view of crossfade; every change is written to `config.toml`.
+struct FadeHook(FadeControl);
+
+impl FadeHook {
+    fn save(&self) {
+        let (on, seconds) = (self.0.enabled(), self.0.duration().as_secs_f32());
+        let r = ConfigStore::system().and_then(|s| {
+            s.update(|c| {
+                c.crossfade.enabled = on;
+                c.crossfade.seconds = seconds;
+                // `none` in the file is another way to say "off".
+                if on && c.crossfade.curve == CrossfadeCurve::None {
+                    c.crossfade.curve = CrossfadeCurve::default();
+                }
+            })
+        });
+        if let Err(e) = r {
+            tracing::warn!(error = %e, "crossfade not saved");
+        }
+    }
+}
+
+impl duckify_views::CrossfadeHook for FadeHook {
+    fn enabled(&self) -> bool {
+        self.0.enabled()
+    }
+
+    fn set_enabled(&self, on: bool) {
+        if on && self.0.duration().is_zero() {
+            self.0.set_duration(DEFAULT_CROSSFADE);
+        }
+        self.0.set_enabled(on);
+        self.save();
+    }
+
+    fn seconds(&self) -> u32 {
+        (self.0.duration().as_secs_f32().round() as u32).clamp(1, self.max_seconds())
+    }
+
+    fn set_seconds(&self, seconds: u32) {
+        let duration = Duration::from_secs(u64::from(seconds.clamp(1, self.max_seconds())));
+        // A drag reports every pixel; only a new value is worth a write.
+        if duration != self.0.duration() {
+            self.0.set_duration(duration);
+            self.save();
+        }
+    }
+
+    fn max_seconds(&self) -> u32 {
+        CrossfadeConfig::MAX_SECONDS as u32
+    }
+}
+
+/// Konfiguracija plejera iz `config.toml`.
+fn player_config(cfg: &Config, eq: &EqControl, fade: &FadeControl) -> PlayerConfig {
     let mut player = PlayerConfig::default();
     player.mixer.eq = eq.clone();
-    if cfg.crossfade.enabled() {
-        let curve: Arc<dyn duckify_mixer::CrossfadeCurve> = match cfg.crossfade.curve {
-            CrossfadeCurve::Linear => Arc::new(Linear),
-            CrossfadeCurve::EqualPower | CrossfadeCurve::None => Arc::new(EqualPower),
-        };
-        player.fade = FadePolicy::new(Duration::from_secs_f32(cfg.crossfade.seconds), curve);
-    }
-    if let Some(d) = args.crossfade {
-        player.fade = FadePolicy::new(d, Arc::new(EqualPower));
-    }
+    let curve: Arc<dyn duckify_mixer::CrossfadeCurve> = match cfg.crossfade.curve {
+        CrossfadeCurve::Linear => Arc::new(Linear),
+        CrossfadeCurve::EqualPower | CrossfadeCurve::None => Arc::new(EqualPower),
+    };
+    player.fade = FadePolicy::controlled(fade.clone(), curve);
     player
 }
 
@@ -325,6 +391,7 @@ pub fn build(
     cfg: Config,
     paths: Option<AppPaths>,
     eq: &EqControl,
+    fade: &FadeControl,
 ) -> anyhow::Result<(App, Outputs, Engine)> {
     let soloist = start_soloist(args, &cfg, paths.as_ref())?;
     let engine = Engine {
@@ -344,7 +411,7 @@ pub fn build(
     } else {
         make_output(args, &cfg)?
     };
-    let player = player_config(args, &cfg, eq);
+    let player = player_config(&cfg, eq, fade);
     if args.demo {
         let app = App::builder(
             demo_source(),
@@ -402,11 +469,17 @@ pub fn ui_hooks(
     rt: tokio::runtime::Handle,
     outputs: Outputs,
     eq: EqControl,
+    fade: FadeControl,
     accent_palette: duckify_theme::AccentPalette,
     engine: Engine,
 ) -> duckify_views::Hooks {
     // Without capture the audio never passes through Duckify.
     let shaped = !args.no_audio && (engine.soloist.is_none() || engine.captures);
+    // Soloist plays one track at a time, so there is nothing to overlap.
+    let crossfade: Option<Arc<dyn duckify_views::CrossfadeHook>> = engine
+        .soloist
+        .is_none()
+        .then(|| Arc::new(FadeHook(fade)) as _);
     let (changed_tx, engine_changed) = tokio::sync::mpsc::unbounded_channel();
     if let Some(s) = &engine.soloist {
         s.on_change(move || {
@@ -450,6 +523,7 @@ pub fn ui_hooks(
         cache_dir: AppPaths::system().ok().map(|p| p.cache_dir),
         lyrics,
         equalizer,
+        crossfade,
         engine,
         engine_changed: Some(engine_changed),
         library_layout: (!args.demo)

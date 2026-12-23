@@ -169,6 +169,7 @@ pub fn render(
     eq_screen_open: bool,
     cache: Option<(std::path::PathBuf, Option<u64>)>,
     eq: Option<super::equalizer::EqView>,
+    crossfade: Option<std::sync::Arc<dyn crate::CrossfadeHook>>,
     engine: Option<std::sync::Arc<dyn crate::EngineHook>>,
 ) -> gpui::AnyElement {
     let (c, m) = (t.colors, t.metrics.clone());
@@ -361,6 +362,7 @@ pub fn render(
                     }),
             )
         })
+        .child(super::crossfade::render(crossfade.as_ref(), t))
         .when_some(engine, |d, engine| {
             d.child(super::engine::render(&engine, shell, t))
         })

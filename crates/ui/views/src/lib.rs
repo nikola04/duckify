@@ -48,6 +48,8 @@ pub struct Hooks {
     pub clear_cache: Option<std::sync::Arc<dyn Fn() -> Result<(), String> + Send + Sync>>,
     /// Equalizer in Settings (absent = no audio output to shape).
     pub equalizer: Option<std::sync::Arc<dyn EqualizerHook>>,
+    /// Crossfade in Settings (absent = the player in use cannot do it).
+    pub crossfade: Option<std::sync::Arc<dyn CrossfadeHook>>,
     /// Choice of the player and its setup (absent = no choice on this computer).
     pub engine: Option<std::sync::Arc<dyn EngineHook>>,
     /// The state behind `engine` changed; the window is then redrawn.
@@ -80,6 +82,18 @@ pub trait EqualizerHook: Send + Sync {
     fn set_gain(&self, band: usize, db: f32);
     /// Writes the settings to disk (after a drag ends, not on every step).
     fn save(&self);
+}
+
+/// Overlap between tracks as Settings sees it; changes apply from the next
+/// transition and are remembered.
+pub trait CrossfadeHook: Send + Sync {
+    fn enabled(&self) -> bool;
+    fn set_enabled(&self, on: bool);
+    /// Chosen duration in whole seconds, also while crossfade is off.
+    fn seconds(&self) -> u32;
+    fn set_seconds(&self, seconds: u32);
+    /// Longest duration offered; the shortest is one second.
+    fn max_seconds(&self) -> u32;
 }
 
 /// Spotify's own player (Soloist) as an alternative to the built-in one.

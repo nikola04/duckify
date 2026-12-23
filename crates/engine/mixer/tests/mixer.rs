@@ -159,7 +159,10 @@ fn gapless_sa_fake_track_source() {
                     events.push(ev.clone());
                     continue;
                 }
-                let plan = FadePolicy::default().decide(FadeContext { same_album: true });
+                let plan = FadePolicy::default().decide(FadeContext {
+                    same_album: true,
+                    ..FadeContext::default()
+                });
                 m.preload(id("b"), src.open(&id("b")).unwrap(), plan)
                     .unwrap();
             }

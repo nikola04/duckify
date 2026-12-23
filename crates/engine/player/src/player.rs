@@ -587,7 +587,14 @@ impl<O: AudioSink> Engine<O> {
                     (Some(a), Some(b)) => a == b,
                     _ => false,
                 };
-                let plan = self.fade.decide(FadeContext { same_album });
+                let shorter = [self.mixer.duration(), stream.duration()]
+                    .into_iter()
+                    .flatten()
+                    .min();
+                let plan = self.fade.decide(FadeContext {
+                    same_album,
+                    shorter,
+                });
                 if let Err(e) = self.mixer.preload(track.clone(), stream, plan) {
                     tracing::warn!(%track, error = %e, "preload rejected");
                 }

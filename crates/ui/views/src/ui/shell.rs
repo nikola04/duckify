@@ -538,6 +538,9 @@ impl Render for Shell {
                         gains: e.gains(),
                         max_db: e.max_db(),
                     });
+                let crossfade = cx
+                    .try_global::<crate::Hooks>()
+                    .and_then(|h| h.crossfade.clone());
                 let engine = cx
                     .try_global::<crate::Hooks>()
                     .and_then(|h| h.engine.clone());
@@ -550,6 +553,7 @@ impl Render for Shell {
                     eq_screen_open,
                     cache,
                     eq,
+                    crossfade,
                     engine,
                 )
             }
