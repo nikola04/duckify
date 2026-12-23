@@ -1,0 +1,44 @@
+name: DMG layout
+
+# The release job builds the DMG only on a tag. This runs the same script on the
+# same runner, with a stub app, when a pull request changes how the DMG is made.
+on:
+  pull_request:
+    paths:
+      - .github/workflows/dmg-layout.yml
+      - packaging/macos/dmg/**
+      - scripts/build-dmg.sh
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build DMG with a stub app
+    runs-on: macos-latest
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@v5
+
+      - name: Build
+        run: |
+          app="$RUNNER_TEMP/Duckify.app"
+          mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+          cp packaging/macos/Info.plist "$app/Contents/"
+          cp packaging/icons/Duckify.icns "$app/Contents/Resources/"
+          cp /usr/bin/true "$app/Contents/MacOS/Duckify"
+          codesign --force --deep --sign - "$app"
+          scripts/build-dmg.sh "$app" "$RUNNER_TEMP/Duckify.dmg"
+
+      - name: Check contents
+        run: |
+          mount="$RUNNER_TEMP/dmg"
+          mkdir "$mount"
+          hdiutil attach -nobrowse -readonly -mountpoint "$mount" "$RUNNER_TEMP/Duckify.dmg"
+          ls -la "$mount"
+          test -s "$mount/.DS_Store"
+          cmp packaging/macos/dmg/background.tiff "$mount/.background.tiff"
+          test "$(readlink "$mount/Applications")" = /Applications
+          codesign --verify --deep --strict "$mount/Duckify.app"
+          hdiutil detach "$mount"
