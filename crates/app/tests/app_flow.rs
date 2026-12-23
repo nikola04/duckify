@@ -29,7 +29,9 @@ fn catalog() -> Arc<FakeCatalog> {
 }
 
 fn app() -> App {
-    let src = FakeTrackSource::new().with_track("t1", 440.0, Duration::from_secs(30));
+    let src = FakeTrackSource::new()
+        .with_track("t1", 440.0, Duration::from_secs(30))
+        .with_track("t3", 440.0, Duration::from_secs(30));
     let mut sink = FakeSink::new(AudioFormat::CD);
     sink.capacity = Some(AudioFormat::CD.samples_for(Duration::from_millis(300)));
     App::builder(src, sink, catalog(), Arc::new(FakeAuth::default()))
@@ -224,12 +226,36 @@ async fn adding_to_queue_after_restart_keeps_the_saved_track() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_music_goes_on_after_the_last_track_and_back_again() {
+    let app = app();
+    let h = app.handle();
+    let plays = |id: &'static str| {
+        move |s: &AppState| {
+            s.playback.status == PlaybackStatus::Playing && s.playback.track == Some(id.into())
+        }
+    };
+    h.play(
+        &[fake_track("t1", "Prva pesma", "ar1", "al1")],
+        0,
+        PlayContext::None,
+    );
+    let s = until(&h, |s| !s.queue.suggested.is_empty()).await;
+    assert_eq!(s.queue.suggested, vec![TrackId::new("t3")]);
+    h.next();
+    let s = until(&h, |s| plays("t3")(s) && !s.queue.history.is_empty()).await;
+    assert_eq!(s.queue.history, vec![TrackId::new("t1")]);
+    h.back_to(1, "t1".into());
+    until(&h, plays("t1")).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn play_works_again_after_the_queue_ends() {
     let app = app();
     let h = app.handle();
     let playing = |s: &AppState| s.playback.status == PlaybackStatus::Playing;
     h.play(
-        &[fake_track("t1", "Prva pesma", "ar1", "al1")],
+        // Nothing else by this artist, so nothing to go on with.
+        &[fake_track("t1", "Prva pesma", "loner", "al1")],
         0,
         PlayContext::None,
     );
@@ -304,6 +330,7 @@ async fn connect_devices_are_loaded_on_request() {
         unreachable!()
     };
     assert_eq!(d[0].name, "Phone");
+    assert!(!d[0].own);
 }
 
 struct IdleRemote(std::sync::mpsc::Sender<RemoteCommand>);
@@ -319,7 +346,7 @@ impl RemotePlayer for IdleRemote {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn remote_player_gets_the_tracks_and_is_not_listed_as_a_device() {
+async fn remote_player_gets_the_tracks_and_is_listed_as_this_device() {
     let (tx, sent) = std::sync::mpsc::channel();
     let app = App::builder(
         FakeTrackSource::new(),
@@ -334,7 +361,9 @@ async fn remote_player_gets_the_tracks_and_is_not_listed_as_a_device() {
     let h = app.handle();
     h.load_devices();
     let s = until(&h, |s| s.library.connect.loaded().is_some()).await;
-    assert!(s.library.connect.loaded().unwrap().is_empty());
+    let devices = s.library.connect.loaded().unwrap();
+    assert_eq!(devices.len(), 1);
+    assert!(devices[0].own);
 
     h.play_ids(vec![TrackId::new("t1")], 0);
     let wanted = RemoteCommand::Play(TrackId::new("t1"));

@@ -4,6 +4,7 @@
 use crate::shell_vm::{DevicesMenu, DevicesTab, ShellVm};
 use duckify_app::Loadable;
 use duckify_components::{Icon, IconButton, IconName};
+use duckify_domain::ConnectDevice;
 use duckify_theme::Theme;
 use gpui::{div, prelude::*, px, AnyElement, Entity, FontWeight, Pixels, SharedString};
 
@@ -143,6 +144,48 @@ fn note(text: String, t: &Theme) -> AnyElement {
         .into_any_element()
 }
 
+/// One Spotify Connect device; `playing` is Duckify's own state, fresher than the API's.
+fn connect_row(
+    i: usize,
+    d: &ConnectDevice,
+    playing: bool,
+    shell: &Entity<ShellVm>,
+    t: &Theme,
+) -> AnyElement {
+    let active = if d.own { playing } else { d.active };
+    let target = d.target().map(str::to_owned);
+    let own = d.own;
+    let disabled = !own && target.is_none();
+    let mut detail = if own {
+        duckify_i18n::t("devices.this_device")
+    } else {
+        kind_label(&d.kind)
+    };
+    if active {
+        detail = format!("{detail} · {}", duckify_i18n::t("devices.active"));
+    }
+    if disabled {
+        detail = format!("{detail} · {}", duckify_i18n::t("devices.restricted"));
+    }
+    let pick = shell.clone();
+    device_row(
+        SharedString::from(format!("connect-{i}")),
+        d.name.clone(),
+        Some(detail),
+        active,
+        active,
+        disabled,
+        t,
+        move |_, cx| {
+            pick.update(cx, |s, cx| match &target {
+                _ if own => s.play_here(cx),
+                Some(id) => s.play_on_device(id.clone(), cx),
+                None => {}
+            })
+        },
+    )
+}
+
 pub fn render(menu: &DevicesMenu, shell: &Entity<ShellVm>, t: &Theme) -> impl IntoElement {
     let (c, m) = (t.colors, t.metrics.clone());
     let (close, refresh) = (shell.clone(), shell.clone());
@@ -188,33 +231,17 @@ pub fn render(menu: &DevicesMenu, shell: &Entity<ShellVm>, t: &Theme) -> impl In
                 vec![note(duckify_i18n::t("devices.loading"), t)]
             }
             Loadable::Failed(e) => vec![note(e.clone(), t)],
-            Loadable::Loaded(list) if list.is_empty() => {
-                vec![note(duckify_i18n::t("devices.none"), t)]
+            Loadable::Loaded(list) => {
+                let mut rows: Vec<AnyElement> = list
+                    .iter()
+                    .enumerate()
+                    .map(|(i, d)| connect_row(i, d, menu.playing, shell, t))
+                    .collect();
+                if list.iter().all(|d| d.own) {
+                    rows.push(note(duckify_i18n::t("devices.none"), t));
+                }
+                rows
             }
-            Loadable::Loaded(list) => list
-                .iter()
-                .map(|d| {
-                    let pick = shell.clone();
-                    let id = d.id.clone();
-                    let mut detail = kind_label(&d.kind);
-                    if d.active {
-                        detail = format!("{detail} · {}", duckify_i18n::t("devices.active"));
-                    }
-                    if d.restricted {
-                        detail = format!("{detail} · {}", duckify_i18n::t("devices.restricted"));
-                    }
-                    device_row(
-                        SharedString::from(format!("connect-{}", d.id)),
-                        d.name.clone(),
-                        Some(detail),
-                        d.active,
-                        d.active,
-                        d.restricted,
-                        t,
-                        move |_, cx| pick.update(cx, |s, cx| s.play_on_device(id.clone(), cx)),
-                    )
-                })
-                .collect(),
         },
     };
 

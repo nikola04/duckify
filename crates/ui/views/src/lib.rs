@@ -11,6 +11,7 @@
 //! NE radi: ne sastavlja aplikaciju, ne bira adaptere i ne pokreće tokio runtime
 //! (to radi `bin/duckify`). Ne menja stanje mimo `AppHandle`.
 
+mod cover_colors;
 mod shell_vm;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 mod tray;
@@ -25,8 +26,8 @@ pub use duckify_components::Covers;
 use duckify_components::IconAssets;
 use duckify_theme::{AccentPalette, Appearance, Metrics, Platform, PlatformChrome, Theme};
 use gpui::{
-    point, px, size, App, AppContext, Bounds, TaskExt, TitlebarOptions, WindowBackgroundAppearance,
-    WindowBounds, WindowOptions,
+    point, px, size, App, AppContext, BorrowAppContext, Bounds, TaskExt, TitlebarOptions,
+    WindowBackgroundAppearance, WindowBounds, WindowOptions,
 };
 use tokio::sync::mpsc;
 
@@ -216,7 +217,11 @@ pub fn run(app: AppHandle, mut hooks: Hooks) {
                         .timer(std::time::Duration::from_millis(100))
                         .await;
                     while ready.try_recv().is_ok() {}
-                    cx.update(|cx| cx.refresh_windows());
+                    cx.update(|cx| {
+                        // Tells whoever waits for a cover, not only the windows.
+                        cx.update_global::<Covers, _>(|_, _| ());
+                        cx.refresh_windows();
+                    });
                 }
             })
             .detach();

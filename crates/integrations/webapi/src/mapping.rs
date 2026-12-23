@@ -36,15 +36,13 @@ struct DevicesEnvelope {
 
 #[derive(Deserialize)]
 struct DeviceJson {
-    /// Spotify may omit the ID for some devices; those cannot be targeted.
+    // All optional: one device with a missing or null field must not hide the rest.
     id: Option<String>,
-    name: String,
-    #[serde(rename = "type", default)]
-    kind: String,
-    #[serde(default)]
-    is_active: bool,
-    #[serde(default)]
-    is_restricted: bool,
+    name: Option<String>,
+    #[serde(rename = "type")]
+    kind: Option<String>,
+    is_active: Option<bool>,
+    is_restricted: Option<bool>,
 }
 
 /// `GET /me/player/devices`.
@@ -54,14 +52,19 @@ pub(crate) fn devices(body: &str) -> Result<Vec<duckify_domain::ConnectDevice>, 
     Ok(env
         .devices
         .into_iter()
-        .filter_map(|d| {
-            Some(duckify_domain::ConnectDevice {
-                id: d.id?,
-                name: d.name,
-                kind: d.kind,
-                active: d.is_active,
-                restricted: d.is_restricted,
-            })
+        .map(|d| {
+            let kind = d.kind.unwrap_or_default();
+            duckify_domain::ConnectDevice {
+                id: d.id.filter(|id| !id.is_empty()),
+                name: d
+                    .name
+                    .filter(|n| !n.is_empty())
+                    .unwrap_or_else(|| kind.clone()),
+                kind,
+                active: d.is_active.unwrap_or_default(),
+                restricted: d.is_restricted.unwrap_or_default(),
+                own: false,
+            }
         })
         .collect())
 }
@@ -548,15 +551,20 @@ pub(crate) fn contains(body: &str, expected: usize) -> Result<Vec<bool>, Catalog
 mod tests {
 
     #[test]
-    fn devices_skip_entries_without_id() {
+    fn every_device_in_the_response_is_kept() {
         let body = r#"{"devices":[
             {"id":"a1","name":"Phone","type":"Smartphone","is_active":true,"is_restricted":false},
-            {"id":null,"name":"Ghost","type":"Speaker"}
+            {"id":null,"name":"Kitchen","type":"Speaker"},
+            {"id":"c3","name":"TV","type":"TV","is_active":false,"is_restricted":true},
+            {"id":"d4","name":null,"type":"Tablet","is_active":null,"is_restricted":null}
         ]}"#;
         let d = devices(body).unwrap();
-        assert_eq!(d.len(), 1);
-        assert_eq!(d[0].name, "Phone");
+        let names: Vec<_> = d.iter().map(|d| d.name.as_str()).collect();
+        assert_eq!(names, ["Phone", "Kitchen", "TV", "Tablet"]);
         assert!(d[0].active);
+        // Without an ID, or restricted: listed, but not a target.
+        let targets: Vec<_> = d.iter().map(|d| d.target()).collect();
+        assert_eq!(targets, [Some("a1"), None, None, Some("d4")]);
     }
     use super::*;
 

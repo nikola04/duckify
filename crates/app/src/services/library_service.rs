@@ -197,12 +197,16 @@ pub enum LibraryRequest {
     DeletePlaylist(PlaylistId),
 }
 
-async fn other_devices<C: ConnectDevices>(
+/// The account's devices, with Duckify's own one marked and put first.
+async fn connect_devices<C: ConnectDevices>(
     catalog: &C,
     own: Option<String>,
 ) -> Result<Vec<ConnectDevice>, CatalogError> {
     let mut devices = catalog.devices().await?;
-    devices.retain(|d| own.as_ref() != Some(&d.name));
+    for d in &mut devices {
+        d.own = own.as_ref() == Some(&d.name);
+    }
+    devices.sort_by_key(|d| !d.own);
     Ok(devices)
 }
 
@@ -491,7 +495,7 @@ where
                 let (c, bus) = (self.catalog.clone(), self.bus.clone());
                 let own = self.own_device.clone();
                 tokio::spawn(async move {
-                    bus.publish(Action::ConnectLoaded(other_devices(&*c, own).await));
+                    bus.publish(Action::ConnectLoaded(connect_devices(&*c, own).await));
                 });
             }
             LibraryRequest::PlayOn {
@@ -513,7 +517,7 @@ where
                         )));
                     }
                     // Refresh which device is active.
-                    bus.publish(Action::ConnectLoaded(other_devices(&*c, own).await));
+                    bus.publish(Action::ConnectLoaded(connect_devices(&*c, own).await));
                 });
             }
             LibraryRequest::Save(ids) => self.set_liked(ids, true).await,

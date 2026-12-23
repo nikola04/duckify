@@ -4,7 +4,8 @@
 
 use crate::ports::{
     AccessToken, AlbumReader, ArtistReader, AudioSink, AuthProvider, AuthState, CatalogSearch,
-    PcmStream, PlaylistReader, PlaylistWriter, SavedTracks, SinkEvent, TrackReader, TrackSource,
+    PcmStream, PlaylistReader, PlaylistWriter, RecommendationRequest, Recommendations,
+    RecommendationsFuture, SavedTracks, SinkEvent, TrackReader, TrackSource,
 };
 use crate::{
     Album, AlbumId, AlbumRef, Artist, ArtistId, ArtistRef, AudioFormat, AuthError, CatalogError,
@@ -501,11 +502,12 @@ impl PlaylistWriter for FakeCatalog {
 impl crate::ports::ConnectDevices for FakeCatalog {
     async fn devices(&self) -> Result<Vec<crate::ConnectDevice>, CatalogError> {
         Ok(vec![crate::ConnectDevice {
-            id: "fake-phone".into(),
+            id: Some("fake-phone".into()),
             name: "Phone".into(),
             kind: "Smartphone".into(),
             active: false,
             restricted: false,
+            own: false,
         }])
     }
 
@@ -546,6 +548,40 @@ impl SavedTracks for FakeCatalog {
     async fn contains(&self, ids: &[TrackId]) -> Result<Vec<bool>, CatalogError> {
         let g = self.saved.lock().expect("lock");
         Ok(ids.iter().map(|id| g.contains(id)).collect())
+    }
+}
+
+/// Suggests the given tracks in order; remembers what it was asked.
+#[derive(Debug, Default)]
+pub struct FakeRecommendations {
+    pub tracks: Vec<Track>,
+    pub fail: Option<CatalogError>,
+    pub requests: std::sync::Mutex<Vec<RecommendationRequest>>,
+}
+
+impl FakeRecommendations {
+    pub fn with_tracks(tracks: Vec<Track>) -> Self {
+        Self {
+            tracks,
+            ..Self::default()
+        }
+    }
+}
+
+impl Recommendations for FakeRecommendations {
+    fn recommend(&self, request: RecommendationRequest) -> RecommendationsFuture<'_> {
+        let result = match &self.fail {
+            Some(e) => Err(e.clone()),
+            None => Ok(self
+                .tracks
+                .iter()
+                .filter(|t| !request.exclude.contains(&t.id) && !request.seeds.contains(&t.id))
+                .take(request.limit)
+                .cloned()
+                .collect()),
+        };
+        self.requests.lock().expect("lock").push(request);
+        Box::pin(std::future::ready(result))
     }
 }
 

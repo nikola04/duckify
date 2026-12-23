@@ -553,6 +553,8 @@ impl<T: TrackReader + 'static> PlayerService<T> {
                 .iter()
                 .chain(q.up_next.iter())
                 .chain(q.next_in_context.iter().take(PREFETCH_CONTEXT))
+                .chain(q.suggested.iter())
+                .chain(q.history.iter())
                 .cloned()
                 .collect(),
             _ => Vec::new(),

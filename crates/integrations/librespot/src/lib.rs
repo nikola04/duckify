@@ -8,6 +8,8 @@
 //! - `session`: jedna deljena librespot `Session` (obe trake miksera je koriste),
 //!   automatski se ponovo pravi posle gubitka veze, uz eksponencijalni backoff.
 //! - `source` / `stream`: pesma → dešifrovan Ogg Vorbis → Symphonia → `f32` PCM.
+//! - `recommendations`: the songs Spotify itself continues with (autoplay, song radio).
+//!   The Web API no longer offers recommendations to apps like this one.
 //!
 //! NE radi: izlaz zvuka, mešanje, Spotify Connect, Web API katalog (to je `webapi`;
 //! on dobija token preko `AuthProvider::access_token`).
@@ -26,6 +28,7 @@ mod config;
 mod error;
 mod events;
 mod http;
+mod recommendations;
 mod session;
 mod source;
 mod stream;
@@ -35,17 +38,18 @@ mod token;
 pub use auth::LibrespotAuth;
 pub use config::{Bitrate, LibrespotConfig, DEFAULT_WEB_API_CLIENT_ID};
 pub use error::LibrespotError;
+pub use recommendations::LibrespotRecommendations;
 pub use session::SessionManager;
 pub use source::LibrespotSource;
 
 use duckify_domain::ports::SecretStore;
 use std::sync::Arc;
 
-/// Pravi deljenu sesiju i oba adaptera nad njom. Mora se zvati unutar tokio runtime-a.
+/// Pravi deljenu sesiju i adaptere nad njom. Mora se zvati unutar tokio runtime-a.
 pub fn connect(
     config: LibrespotConfig,
     secrets: Arc<dyn SecretStore>,
-) -> Result<(LibrespotAuth, LibrespotSource), LibrespotError> {
+) -> Result<(LibrespotAuth, LibrespotSource, LibrespotRecommendations), LibrespotError> {
     let runtime = tokio::runtime::Handle::try_current().map_err(|_| LibrespotError::NoRuntime)?;
     let events = Arc::new(events::Events::default());
     let tokens = Arc::new(token::TokenManager::for_session(
@@ -57,6 +61,7 @@ pub fn connect(
         token::TokenManager::for_web_api(&config, secrets, events.clone()).map(Arc::new);
     let sessions = Arc::new(SessionManager::new(config.clone(), tokens.clone())?);
     let auth = LibrespotAuth::new(sessions.clone(), tokens, web_tokens, events);
+    let recommendations = LibrespotRecommendations::new(sessions.clone());
     let source = LibrespotSource::new(sessions, config.bitrate, runtime);
-    Ok((auth, source))
+    Ok((auth, source, recommendations))
 }

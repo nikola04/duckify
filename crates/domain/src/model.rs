@@ -109,7 +109,9 @@ pub struct Playlist {
 /// A Spotify Connect device on the user's account (phone, watch, speaker...).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ConnectDevice {
-    pub id: String,
+    /// `None` when Spotify sends the device without an ID: it is shown, but playback
+    /// cannot be moved there.
+    pub id: Option<String>,
     pub name: String,
     /// Spotify's device type, e.g. `Smartphone`, `Computer`, `Speaker`, `Watch`.
     pub kind: String,
@@ -117,6 +119,15 @@ pub struct ConnectDevice {
     pub active: bool,
     /// Cannot be controlled through the Web API.
     pub restricted: bool,
+    /// Duckify itself, listed because its player is a Connect device too.
+    pub own: bool,
+}
+
+impl ConnectDevice {
+    /// The ID to play on, if this device takes commands.
+    pub fn target(&self) -> Option<&str> {
+        self.id.as_deref().filter(|_| !self.restricted)
+    }
 }
 
 /// Profil prijavljenog korisnika.
