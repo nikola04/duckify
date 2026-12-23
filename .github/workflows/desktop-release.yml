@@ -41,6 +41,9 @@ jobs:
       - name: Check formatting
         run: cargo fmt --all -- --check
 
+      - name: Check the macOS app icon
+        run: python3 scripts/check-icons.py
+
       - name: Run Clippy
         run: cargo clippy --workspace --all-targets
 
