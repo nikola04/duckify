@@ -565,7 +565,6 @@ fn another_device_is_followed_and_controlled() {
         ConnectCommand::Seek(Duration::ZERO),
     );
     told(PlayerCommand::Previous, ConnectCommand::Previous);
-    told(PlayerCommand::Next, ConnectCommand::Next);
     told(
         PlayerCommand::SetVolume(0.3),
         ConnectCommand::SetVolume(0.3),
@@ -584,7 +583,8 @@ fn own_queue_goes_on_after_another_device() {
         RemoteEvent::Inactive,
     ]);
     phone_plays(&r, "x");
-    // A track chosen in Duckify plays here, and the phone's late reports are ignored.
+    // Once the phone is gone a track plays here, and its late reports are ignored.
+    r.player.send(PlayerCommand::ForgetElsewhere);
     r.player.send(PlayerCommand::SkipTo(id("b")));
     r.wait(|e| *e == PlayerEvent::Elsewhere(None));
     r.expect(RemoteCommand::Play(id("b")));
@@ -680,4 +680,75 @@ fn next_without_an_own_queue_uses_the_one_of_the_other_app() {
     r.expect(RemoteCommand::SkipNext);
     r.track("y");
     r.changed_to("y");
+}
+
+/// The phone is told to play these, and Duckify shows the first one at once.
+fn sent(r: &Rig, tracks: &[&str]) {
+    let wanted = ConnectCommand::PlayTracks(tracks.iter().map(|t| id(t)).collect());
+    r.wait(|e| *e == PlayerEvent::ControlElsewhere(wanted.clone()));
+    elsewhere(r, |o| o.track == id(tracks[0]) && o.playing);
+}
+
+fn queue_at(r: &Rig, t: &str) {
+    r.wait(|e| matches!(e, PlayerEvent::QueueChanged(q) if q.current == Some(id(t))));
+}
+
+#[test]
+fn own_queue_plays_on_the_other_device() {
+    let r = rig();
+    r.play(&["a", "b", "c", "d"]);
+    r.start("a");
+    r.report([RemoteEvent::Inactive]);
+    // The phone has only a track of its own, so its "next" would lead nowhere.
+    phone_plays(&r, "x");
+    while r.commands.try_recv().is_ok() {}
+
+    r.player.send(PlayerCommand::Next);
+    sent(&r, &["b", "c", "d"]);
+    // The phone reports the old track once more before the new one.
+    let old = RemoteEvent::Track {
+        id: id("x"),
+        duration: Some(Duration::from_secs(100)),
+    };
+    r.report([RemoteEvent::Elsewhere(Box::new(old))]);
+    std::thread::sleep(Duration::from_millis(600));
+    while let Ok(e) = r.events.try_recv() {
+        assert!(!matches!(e, PlayerEvent::Elsewhere(Some(o)) if o.track == id("x")));
+    }
+    phone_plays(&r, "b");
+
+    // Chosen in the queue panel.
+    r.player.send(PlayerCommand::SkipTo(id("d")));
+    sent(&r, &["d"]);
+    r.player.send(PlayerCommand::Previous);
+    sent(&r, &["c", "d"]);
+    // Chosen in a list.
+    r.play(&["k", "l"]);
+    sent(&r, &["k", "l"]);
+    // All of it on the phone.
+    r.silent();
+}
+
+#[test]
+fn queue_follows_the_other_device_and_keeps_it_supplied() {
+    let r = rig();
+    r.play(&["a", "b", "c"]);
+    r.start("a");
+    r.player.send(PlayerCommand::Pause);
+    r.player.send(PlayerCommand::SentElsewhere(id("b")));
+    r.report([RemoteEvent::Inactive]);
+    phone_plays(&r, "a");
+    phone_plays(&r, "b");
+    queue_at(&r, "b");
+    // "b" was the last one it got: near its end it gets "c".
+    let end = RemoteEvent::Position(Duration::from_secs(90));
+    r.report([RemoteEvent::Elsewhere(Box::new(end))]);
+    r.wait(|e| *e == PlayerEvent::ControlElsewhere(ConnectCommand::Enqueue(id("c"))));
+    // It is there already, so "next" only skips to it.
+    r.player.send(PlayerCommand::Next);
+    r.wait(|e| *e == PlayerEvent::ControlElsewhere(ConnectCommand::Next));
+    queue_at(&r, "c");
+    r.player.send(PlayerCommand::ForgetElsewhere);
+    r.player.send(PlayerCommand::Resume);
+    r.expect(RemoteCommand::Play(id("c")));
 }

@@ -12,6 +12,9 @@ use std::time::Duration;
 
 /// UI dobija kopiju posle svake promene (dok pesma svira i 4 puta u sekundi), pa su
 /// velike kolekcije u `Arc`: kopija je tada jeftina bez obzira na broj pesama.
+/// Most tracks of the last session's queue sent to another device.
+const MAX_RESTORED: usize = 100;
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct AppState {
     pub session: SessionStatus,
@@ -38,16 +41,14 @@ impl AppState {
         self.local.is_some()
     }
 
-    /// Tracks that follow the current one in Duckify's queue.
-    pub(crate) fn upcoming(&self) -> impl Iterator<Item = &TrackId> {
-        let restored: &[TrackId] = if self.queue.current.is_none() {
-            &self.restored_next
-        } else {
-            &[]
-        };
-        let queue = &self.queue;
-        let queued = queue.up_next.iter().chain(&queue.next_in_context);
-        queued.chain(restored)
+    /// `track` and what follows it in Duckify's queue, for another device.
+    pub(crate) fn queue_from(&self, track: TrackId) -> Vec<TrackId> {
+        let mut tracks = self.queue.from_track(track);
+        if self.queue.current.is_none() {
+            tracks.extend(self.restored_next.iter().cloned());
+            tracks.truncate(MAX_RESTORED);
+        }
+        tracks
     }
 
     /// Playback of the player on this computer.

@@ -374,6 +374,18 @@ impl<A: AuthProvider, H: HttpTransport> duckify_domain::ports::ConnectDevices
 
     async fn control(&self, command: &ConnectCommand) -> Result<(), CatalogError> {
         let (method, path, query) = match command {
+            ConnectCommand::PlayTracks(tracks) => {
+                let uris: Vec<_> = tracks.iter().map(mapping::track_uri).collect();
+                let body = serde_json::json!({ "uris": uris }).to_string();
+                self.call(Method::Put, "me/player/play", &[], Some(body))
+                    .await?;
+                return Ok(());
+            }
+            ConnectCommand::Enqueue(track) => (
+                Method::Post,
+                "me/player/queue",
+                Some(("uri", mapping::track_uri(track))),
+            ),
             ConnectCommand::Play => (Method::Put, "me/player/play", None),
             ConnectCommand::Pause => (Method::Put, "me/player/pause", None),
             ConnectCommand::Next => (Method::Post, "me/player/next", None),

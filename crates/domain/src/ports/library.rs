@@ -71,12 +71,16 @@ pub enum ConnectCommand {
     Seek(std::time::Duration),
     /// 0.0 ..= 1.0
     SetVolume(f32),
+    /// Plays these in place of what it has, from the start of the first one.
+    PlayTracks(Vec<TrackId>),
+    /// Plays this one after the current one.
+    Enqueue(TrackId),
 }
 
 impl ConnectCommand {
     /// Whether sending it twice does the same as once.
     pub fn is_idempotent(&self) -> bool {
-        !matches!(self, Self::Next | Self::Previous)
+        !matches!(self, Self::Next | Self::Previous | Self::Enqueue(_))
     }
 }
 

@@ -17,7 +17,7 @@ const HISTORY_LIMIT: usize = 200;
 /// Songs of the list between two suggested ones.
 const MIX_GAP: std::ops::RangeInclusive<usize> = 2..=4;
 /// How much of each list a snapshot carries.
-const SNAPSHOT_LIMIT: usize = 50;
+pub(crate) const SNAPSHOT_LIMIT: usize = 50;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Origin {

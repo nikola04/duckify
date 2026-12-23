@@ -410,6 +410,29 @@ impl<T: TrackReader + 'static> PlayerService<T> {
         self.player.send(play)
     }
 
+    /// The saved queue goes to the player without playing: another device plays, and
+    /// that queue is what "next" plays there.
+    fn load_saved(&mut self) {
+        let Some(saved) = self.restore.take() else {
+            return;
+        };
+        if let Some(PlayerCommand::PlayTracks {
+            tracks,
+            start,
+            context,
+        }) = saved.resume_command()
+        {
+            self.restore_plays = false;
+            self.suggestions.list_changed();
+            self.player.send(PlayerCommand::Load {
+                tracks,
+                start,
+                context,
+                position: Duration::from_millis(saved.position_ms),
+            });
+        }
+    }
+
     /// Komanda korisnika; dok čeka sačuvana pesma, „Pusti“ nju nastavlja.
     fn command(&mut self, cmd: PlayerCommand) -> bool {
         if self.elsewhere.is_some() && cmd.controls_playback() {
@@ -544,12 +567,21 @@ impl<T: TrackReader + 'static> PlayerService<T> {
             }
             // Izabrana pesma koja ne uspe da se otvori i dalje je na traci: „Pusti“
             // treba nju da proba ponovo, a ne prethodnu.
-            PlayerEvent::StateChanged(PlayerState::Loading { track }) => {
-                if s.track.as_ref() != Some(track) {
+            PlayerEvent::StateChanged(
+                PlayerState::Loading { track } | PlayerState::Paused { track, .. },
+            ) => {
+                let changed = s.track.as_ref() != Some(track);
+                if changed {
                     s.track = Some(track.clone());
                     s.meta = self.metas.get(track).cloned();
                     s.position_ms = 0;
                     s.mixed_in = self.suggestions.offered(track) && !s.in_queue(track);
+                }
+                match e {
+                    PlayerEvent::StateChanged(PlayerState::Loading { .. }) => {}
+                    // Our queue went on while another device played it.
+                    _ if changed => self.save_session_soon(),
+                    _ => self.session.save_position(),
                 }
                 return;
             }
@@ -558,10 +590,6 @@ impl<T: TrackReader + 'static> PlayerService<T> {
                 if self.session.last_position.elapsed() >= SAVE_POSITION_EVERY {
                     self.session.save_position();
                 }
-                return;
-            }
-            PlayerEvent::StateChanged(PlayerState::Paused { .. }) => {
-                self.session.save_position();
                 return;
             }
             // Sledeći put kreće od početka, ne od poslednje sekunde.
@@ -693,6 +721,9 @@ impl<T: TrackReader + 'static> PlayerService<T> {
                     Vec::new()
                 } else {
                     self.elsewhere = track.clone();
+                    if track.is_some() {
+                        self.load_saved();
+                    }
                     track.into_iter().collect()
                 }
             }

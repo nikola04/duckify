@@ -225,6 +225,7 @@ async fn control_device<C: ConnectDevices>(
                 (&command, &c),
                 (ConnectCommand::SetVolume(_), ConnectCommand::SetVolume(_))
                     | (ConnectCommand::Seek(_), ConnectCommand::Seek(_))
+                    | (ConnectCommand::PlayTracks(_), ConnectCommand::PlayTracks(_))
             );
             if !replaces {
                 next = Some(c);
@@ -239,6 +240,7 @@ async fn control_device<C: ConnectDevices>(
             result = catalog.control(&start).await;
         }
         if let Err(e) = result {
+            tracing::warn!(error = %e, "the other device refused a command");
             if e == CatalogError::NotFound {
                 bus.publish(Action::ElsewhereGone);
             }

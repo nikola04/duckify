@@ -408,7 +408,9 @@ impl<O: AudioSink> Engine<O> {
                 self.emit_queue();
             }
             // Only a remote player knows about other devices.
-            PlayerCommand::ForgetElsewhere => {}
+            PlayerCommand::ForgetElsewhere
+            | PlayerCommand::SentElsewhere(_)
+            | PlayerCommand::Load { .. } => {}
             PlayerCommand::Pause => self.dispatch(Input::Pause),
             PlayerCommand::Resume => self.resume(),
             PlayerCommand::TogglePause => match self.state {

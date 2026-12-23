@@ -335,6 +335,13 @@ async fn active_device_is_controlled() {
             "volume",
             Some(("volume_percent", "51")),
         ),
+        (C::PlayTracks(vec![TrackId::new("a")]), Put, "play", None),
+        (
+            C::Enqueue(TrackId::new("a")),
+            Post,
+            "queue",
+            Some(("uri", "spotify:track:a")),
+        ),
     ];
     for (command, method, path, query) in calls {
         let http = FakeHttp::default().route(method, &format!("me/player/{path}"), ok(""));
@@ -343,6 +350,12 @@ async fn active_device_is_controlled() {
         assert_eq!(reqs.len(), 1);
         if let Some((key, value)) = query {
             assert_eq!(query_of(&reqs[0])[key], value);
+        }
+        if matches!(command, C::PlayTracks(_)) {
+            assert_eq!(
+                reqs[0].body.as_deref(),
+                Some(r#"{"uris":["spotify:track:a"]}"#)
+            );
         }
     }
 }
