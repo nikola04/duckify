@@ -1,11 +1,14 @@
-//! Settings: overlap between tracks, on/off and its duration.
+//! Settings: overlap between tracks. A row in Settings opens the screen, where the
+//! user picks a fixed length or smart crossfade.
 
-use super::settings::row;
+use super::settings::{nav_row, row};
+use crate::shell_vm::ShellVm;
+use crate::vm::Route;
 use crate::CrossfadeHook;
 use duckify_components::{Switch, ThinSlider};
 use duckify_i18n::{t as t_, tf};
 use duckify_theme::Theme;
-use gpui::{div, prelude::*, px, Div};
+use gpui::{div, prelude::*, px, AnyElement, Entity, FontWeight, Pixels};
 use std::sync::Arc;
 
 /// Whole seconds from 1 to `max` over the slider's 0..=1.
@@ -17,83 +20,162 @@ fn to_fraction(seconds: u32, max: u32) -> f32 {
     seconds.saturating_sub(1) as f32 / max.saturating_sub(1).max(1) as f32
 }
 
-/// `None` = the player in use cannot overlap tracks.
-pub fn render(crossfade: Option<&Arc<dyn CrossfadeHook>>, t: &Theme) -> Div {
-    let (c, m) = (t.colors, t.metrics.clone());
-    let muted = |s: String| {
-        div()
-            .text_color(c.text_muted)
-            .text_size(m.text_small)
-            .child(s)
-    };
+fn seconds_label(seconds: u32) -> String {
+    tf("crossfade.seconds", &[("n", &seconds.to_string())])
+}
+
+/// Row in Settings. `None` = the player in use cannot overlap tracks.
+pub fn entry(
+    crossfade: Option<&Arc<dyn CrossfadeHook>>,
+    shell: &Entity<ShellVm>,
+    t: &Theme,
+) -> AnyElement {
+    let title = t_("crossfade.title");
     let Some(hook) = crossfade else {
-        return row(
-            t,
-            &t_("settings.crossfade"),
-            muted(t_("settings.crossfade_unavailable")),
-        );
+        let note = div()
+            .text_size(t.metrics.text_small)
+            .text_color(t.colors.text_muted)
+            .child(t_("crossfade.unavailable"));
+        return row(t, &title, note).into_any_element();
     };
-    let (on, seconds, max) = (hook.enabled(), hook.seconds(), hook.max_seconds());
+    let value = if !hook.enabled() {
+        t_("crossfade.off")
+    } else if hook.smart() {
+        t_("crossfade.smart")
+    } else {
+        seconds_label(hook.seconds())
+    };
+    let route = Route::SettingsCrossfade;
+    nav_row("settings-crossfade", &title, Some(value), route, shell, t).into_any_element()
+}
+
+/// The screen: on/off, fixed or smart, and the length when it is fixed.
+pub fn render(hook: &Arc<dyn CrossfadeHook>, t: &Theme) -> AnyElement {
+    let (c, m) = (t.colors, t.metrics.clone());
+    let (on, smart) = (hook.enabled(), hook.smart());
     let toggle = hook.clone();
     let switch = Switch::new("crossfade-switch", on).on_toggle(move |on, _, cx| {
         toggle.set_enabled(on);
         cx.refresh_windows();
     });
-    let smart = hook.smart();
-    let fit = hook.clone();
-    let smart_switch = Switch::new("crossfade-smart-switch", smart).on_toggle(move |on, _, cx| {
-        fit.set_smart(on);
-        cx.refresh_windows();
-    });
-    let slide = hook.clone();
-    div()
-        .flex()
-        .flex_col()
-        .child(row(t, &t_("settings.crossfade"), switch))
-        .when(on, |d| {
-            d.child(row(t, &t_("settings.crossfade_smart"), smart_switch))
-        })
-        .when(on && !smart, |d| {
-            d.child(row(
-                t,
-                &t_("settings.crossfade_duration"),
+    let muted = |s: String| {
+        div()
+            .text_size(m.text_small)
+            .text_color(c.text_muted)
+            .child(s)
+    };
+
+    let option = |id: &'static str, title: &str, about: &str, value: bool| {
+        let chosen = smart == value;
+        let pick = hook.clone();
+        div()
+            .id(id)
+            .flex()
+            .flex_1()
+            .min_w(Pixels::ZERO)
+            .flex_col()
+            .gap(m.space_1)
+            .p(m.space_4)
+            .rounded(m.radius_lg)
+            .border_1()
+            .border_color(if chosen { c.accent } else { c.separator })
+            .when(chosen, |d| d.bg(c.selected))
+            .cursor_pointer()
+            .hover(|s| s.bg(c.hover))
+            .child(
+                div()
+                    .text_size(m.text_base)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(if chosen { c.accent_text } else { c.text })
+                    .child(t_(title)),
+            )
+            .child(muted(t_(about)))
+            .on_click(move |_, _, cx| {
+                pick.set_smart(value);
+                cx.refresh_windows();
+            })
+    };
+
+    let length = || {
+        let (seconds, max) = (hook.seconds(), hook.max_seconds());
+        let slide = hook.clone();
+        div()
+            .flex()
+            .flex_col()
+            .gap(m.space_3)
+            .p(m.space_4)
+            .rounded(m.radius_lg)
+            .bg(c.card)
+            .child(
+                div()
+                    .flex()
+                    .justify_between()
+                    .text_size(m.text_base)
+                    .text_color(c.text)
+                    .child(t_("crossfade.length"))
+                    .child(seconds_label(seconds)),
+            )
+            .child(
                 div()
                     .flex()
                     .items_center()
                     .gap(m.space_3)
+                    .child(muted(seconds_label(1)))
                     .child(
-                        ThinSlider::new("crossfade-seconds", to_fraction(seconds, max))
-                            .width(px(180.))
-                            .on_change(move |f, _, cx| {
+                        ThinSlider::new("crossfade-seconds", to_fraction(seconds, max)).on_change(
+                            move |f, _, cx| {
                                 slide.set_seconds(to_seconds(f, max));
                                 cx.refresh_windows();
-                            }),
+                            },
+                        ),
                     )
-                    .child(
-                        muted(tf(
-                            "settings.crossfade_seconds",
-                            &[("n", &seconds.to_string())],
-                        ))
-                        .w(px(40.))
-                        .flex()
-                        .justify_end(),
-                    ),
-            ))
-        })
+                    .child(muted(seconds_label(max))),
+            )
+    };
+
+    div()
+        .flex()
+        .flex_col()
+        .gap(m.space_4)
+        .p(m.space_8)
+        .max_w(px(720.))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .text_size(m.text_title)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(c.text)
+                        .child(t_("crossfade.title")),
+                )
+                .child(switch),
+        )
+        .when(!on, |d| d.child(muted(t_("crossfade.disabled_hint"))))
         .when(on, |d| {
             d.child(
                 div()
-                    .px(m.space_3)
-                    .pb(m.space_2)
-                    .text_size(m.text_small)
-                    .text_color(c.text_muted)
-                    .child(t_(if smart {
-                        "settings.crossfade_smart_about"
-                    } else {
-                        "settings.crossfade_about"
-                    })),
+                    .flex()
+                    .gap(m.space_3)
+                    .child(option(
+                        "crossfade-fixed",
+                        "crossfade.fixed",
+                        "crossfade.fixed_about",
+                        false,
+                    ))
+                    .child(option(
+                        "crossfade-smart",
+                        "crossfade.smart",
+                        "crossfade.smart_about",
+                        true,
+                    )),
             )
+            .when(!smart, |d| d.child(length()))
+            .child(muted(t_("crossfade.album_note")))
         })
+        .into_any_element()
 }
 
 #[cfg(test)]

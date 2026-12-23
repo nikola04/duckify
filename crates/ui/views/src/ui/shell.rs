@@ -520,10 +520,11 @@ impl Render for Shell {
             Route::Search => {
                 search::render(&SearchVm::from_state(state, liked), &self.vm, &t).into_any_element()
             }
-            Route::Settings | Route::SettingsEqualizer => {
+            Route::Settings | Route::SettingsEqualizer | Route::SettingsCrossfade => {
                 let lang_open = self.vm.read(cx).lang_menu_open();
                 let palette_open = self.vm.read(cx).palette_menu_open();
                 let eq_screen_open = route == Route::SettingsEqualizer;
+                let crossfade_screen_open = route == Route::SettingsCrossfade;
                 let cache = cx
                     .try_global::<crate::Hooks>()
                     .and_then(|h| h.cache_dir.clone())
@@ -551,6 +552,7 @@ impl Render for Shell {
                     lang_open,
                     palette_open,
                     eq_screen_open,
+                    crossfade_screen_open,
                     cache,
                     eq,
                     crossfade,

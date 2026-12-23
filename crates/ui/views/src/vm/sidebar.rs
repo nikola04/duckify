@@ -99,7 +99,8 @@ impl SidebarVm {
             .map(|section| NavEntry {
                 section,
                 selected: &section.route() == route
-                    || (section == NavSection::Settings && route == &Route::SettingsEqualizer),
+                    || (section == NavSection::Settings
+                        && matches!(route, Route::SettingsEqualizer | Route::SettingsCrossfade)),
             })
             .collect();
         let (playlists, loading, error) = match &s.library.playlists {
@@ -196,6 +197,7 @@ mod tests {
             Route::Playlist(PlaylistId::new("p2")),
             Route::Settings,
             Route::SettingsEqualizer,
+            Route::SettingsCrossfade,
         ] {
             let vm = SidebarVm::from_state(&s, &route, true, &LibraryLayout::default());
             assert_eq!(vm.selected_count(), 1, "{route:?}");
