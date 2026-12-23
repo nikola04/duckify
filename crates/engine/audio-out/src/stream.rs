@@ -279,7 +279,7 @@ where
             config,
             // Real-time nit: samo kopiranje iz bafera.
             move |data: &mut [T], _: &cpal::OutputCallbackInfo| render.render(data, channels),
-            move |err| on_error(stream_err(err)),
+            move |err| on_error(stream_err(err, ERRORS_END_STREAM)),
             None,
         )
         .map_err(|e| match e {
@@ -291,10 +291,20 @@ where
         })
 }
 
+/// cpal's WASAPI stream ends with its first error, whatever it is (e.g. the Windows
+/// audio service restarts). ALSA only reports an underrun and plays on.
 #[cfg(not(target_os = "macos"))]
-fn stream_err(err: cpal::StreamError) -> OutputError {
+const ERRORS_END_STREAM: bool = cfg!(target_os = "windows");
+
+/// `DeviceLost` makes the control thread open the output again.
+#[cfg(not(target_os = "macos"))]
+fn stream_err(err: cpal::StreamError, ends_stream: bool) -> OutputError {
     match err {
         cpal::StreamError::DeviceNotAvailable => OutputError::DeviceLost,
+        cpal::StreamError::BackendSpecific { err } if ends_stream => {
+            tracing::warn!(error = %err.description, "output stream ended");
+            OutputError::DeviceLost
+        }
         cpal::StreamError::BackendSpecific { err } => OutputError::Backend(err.description),
     }
 }
@@ -337,5 +347,26 @@ impl OpenStream for CpalStream {
             cpal::PlayStreamError::DeviceNotAvailable => OutputError::DeviceLost,
             other => OutputError::Backend(other.to_string()),
         })
+    }
+}
+
+#[cfg(all(test, not(target_os = "macos")))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_error_that_ends_the_stream_opens_the_output_again() {
+        let error = || cpal::StreamError::BackendSpecific {
+            err: cpal::BackendSpecificError {
+                description: "service stopped".into(),
+            },
+        };
+        assert_eq!(stream_err(error(), true), OutputError::DeviceLost);
+        assert_eq!(
+            stream_err(error(), false),
+            OutputError::Backend("service stopped".into())
+        );
+        let gone = cpal::StreamError::DeviceNotAvailable;
+        assert_eq!(stream_err(gone, false), OutputError::DeviceLost);
     }
 }
