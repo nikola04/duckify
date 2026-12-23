@@ -53,11 +53,6 @@ if command -v codesign >/dev/null 2>&1; then
 	fi
 fi
 
-hdiutil create \
-	-volname "Duckify" \
-	-srcfolder "$bundle" \
-	-ov \
-	-format UDZO \
-	"$dmg" >/dev/null
+"$root/scripts/build-dmg.sh" "$bundle" "$dmg"
 
 echo "$dmg"
