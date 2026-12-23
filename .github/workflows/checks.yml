@@ -36,5 +36,5 @@ jobs:
       - name: Check shell script syntax
         run: |
           for script in scripts/*.sh; do
-            sh -n "$script"
+            bash -n "$script"
           done
