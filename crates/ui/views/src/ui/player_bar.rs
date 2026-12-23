@@ -117,14 +117,15 @@ fn spotify_mark(t: &Theme) -> Div {
 }
 
 /// Devices button next to the volume: opens the devices panel on the right.
-fn devices_button(shell: &Entity<ShellVm>, open: bool, t: &Theme) -> impl IntoElement {
+/// `active`: the panel is open or another device plays.
+fn devices_button(shell: &Entity<ShellVm>, active: bool, t: &Theme) -> impl IntoElement {
     let m = t.metrics.clone();
     let toggle = shell.clone();
     div().flex_none().child(
         IconButton::new("bar-devices", IconName::Devices)
             .size(m.bar_button)
             .icon_size(m.bar_icon)
-            .pressed(open)
+            .pressed(active)
             .on_click(move |_, cx| toggle.update(cx, |s, cx| s.toggle_devices(cx))),
     )
 }
@@ -224,7 +225,7 @@ pub fn render(
     t: &Theme,
     queue_open: bool,
     available_width: Pixels,
-    devices_open: bool,
+    devices_active: bool,
     lyrics_open: bool,
     volume_open: f32,
 ) -> impl IntoElement {
@@ -525,7 +526,7 @@ pub fn render(
             )
         })
         .when(layout.devices, |d| {
-            d.child(devices_button(shell, devices_open, t))
+            d.child(devices_button(shell, devices_active, t))
         })
         .child(volume);
 

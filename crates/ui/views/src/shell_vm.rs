@@ -118,6 +118,8 @@ pub struct DevicesMenu {
     pub connect: duckify_app::Loadable<Vec<duckify_domain::ConnectDevice>>,
     /// Duckify is playing (filled from app state at render).
     pub playing: bool,
+    /// Another device of the account plays (filled from app state at render).
+    pub elsewhere: bool,
     /// Local outputs can be switched (false in demo mode).
     pub local: bool,
     pub tab: DevicesTab,
@@ -131,6 +133,7 @@ impl DevicesMenu {
             selected: o.selected(),
             connect: duckify_app::Loadable::Loading,
             playing: false,
+            elsewhere: false,
             local: true,
             tab,
         };
@@ -151,6 +154,16 @@ impl DevicesMenu {
             .clone()
             .filter(|_| self.selected.is_none())
     }
+
+    /// The other device that plays, once the account's devices are known.
+    pub fn active_elsewhere(&self) -> Option<&str> {
+        self.connect
+            .loaded()
+            .filter(|_| self.elsewhere)?
+            .iter()
+            .find(|d| d.active && !d.own)
+            .map(|d| d.name.as_str())
+    }
 }
 
 /// A panel that can be restored after another side panel is closed.
@@ -168,6 +181,17 @@ pub enum DevicesTab {
     Local,
     /// The account's other devices (phone, watch, speakers).
     Connect,
+}
+
+impl DevicesTab {
+    /// The tab the panel opens on: the one with the device that plays.
+    fn opening(elsewhere: bool) -> Self {
+        if elsewhere {
+            Self::Connect
+        } else {
+            Self::Local
+        }
+    }
 }
 
 /// Koliko dugo poruka stoji pre nego što se sama skloni.
@@ -747,7 +771,10 @@ impl ShellVm {
 
     /// Local outputs as the system reports them now.
     fn read_outputs(&self, cx: &Context<Self>) -> DevicesMenu {
-        let tab = self.devices.as_ref().map(|d| d.tab).unwrap_or_default();
+        let tab = self.devices.as_ref().map_or_else(
+            || DevicesTab::opening(self.state.plays_elsewhere()),
+            |d| d.tab,
+        );
         let Some(o) = cx
             .try_global::<crate::Hooks>()
             .and_then(|h| h.outputs.clone())
@@ -1136,5 +1163,35 @@ mod tests {
 
         *o.default.lock().unwrap() = "Headphones";
         assert_eq!(detail().as_deref(), Some("Headphones"));
+    }
+
+    #[test]
+    fn panel_opens_where_the_music_plays() {
+        assert_eq!(DevicesTab::opening(false), DevicesTab::Local);
+        assert_eq!(DevicesTab::opening(true), DevicesTab::Connect);
+    }
+
+    #[test]
+    fn active_device_is_named_only_while_it_plays() {
+        let device = |name: &str, own, active| duckify_domain::ConnectDevice {
+            id: Some(name.into()),
+            name: name.into(),
+            kind: "Smartphone".into(),
+            active,
+            restricted: false,
+            volume: None,
+            own,
+        };
+        let mut menu = DevicesMenu {
+            connect: duckify_app::Loadable::Loaded(vec![
+                device("Duckify", true, true),
+                device("TV", false, false),
+                device("iPhone", false, true),
+            ]),
+            ..DevicesMenu::default()
+        };
+        assert_eq!(menu.active_elsewhere(), None);
+        menu.elsewhere = true;
+        assert_eq!(menu.active_elsewhere(), Some("iPhone"));
     }
 }
