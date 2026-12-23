@@ -225,6 +225,11 @@ fn reduce_player(state: &mut AppState, e: PlayerEvent) {
             pb.duration = duration;
             pb.quality = quality;
         }
+        PlayerEvent::DurationChanged { track, duration } => {
+            if pb.track.as_ref() == Some(&track) {
+                pb.duration = Some(duration);
+            }
+        }
         PlayerEvent::QualityChanged { track, quality } => {
             if pb.track.as_ref() == Some(&track) {
                 pb.quality = quality;
@@ -481,6 +486,12 @@ mod tests {
         assert_eq!(s.playback.status, PlaybackStatus::Playing);
         assert_eq!(s.playback.position, Duration::from_secs(3));
         assert_eq!(s.playback.duration, Some(Duration::from_secs(10)));
+        let duration = Duration::from_secs(7);
+        reduce(
+            &mut s,
+            Action::Player(PlayerEvent::DurationChanged { track: t, duration }),
+        );
+        assert_eq!(s.playback.duration, Some(duration));
     }
 
     #[test]

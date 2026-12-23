@@ -453,3 +453,21 @@ fn substitute_for_the_handed_over_track_is_left_playing() {
     r.changed_to("b");
     r.silent();
 }
+
+#[test]
+fn length_corrected_after_the_start_is_passed_on() {
+    let r = rig();
+    r.play(&["a", "b"]);
+    r.start("a");
+    r.report([RemoteEvent::Track {
+        id: id("a"),
+        duration: Some(Duration::from_secs(93)),
+    }]);
+    r.wait(|e| {
+        matches!(e, PlayerEvent::DurationChanged { track, duration }
+            if *track == id("a") && *duration == Duration::from_secs(93))
+    });
+    // A seek past it goes to the end that the player knows.
+    r.player.send(PlayerCommand::Seek(Duration::from_secs(99)));
+    r.expect(RemoteCommand::Seek(Duration::from_secs(93)));
+}
