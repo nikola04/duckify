@@ -145,17 +145,20 @@ pub struct ProxySettings {
     pub user: String,
 }
 
-/// Why proxy settings were not saved.
+/// What is wrong with proxy settings.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ProxyProblem {
     Address,
     Login,
+    NotRead(String),
     NotSaved(String),
 }
 
 /// The network proxy as Settings sees it. Saved changes are used from the next start.
 pub trait ProxyHook: Send + Sync {
     fn saved(&self) -> ProxySettings;
+    /// The saved settings cannot be used, so nothing connects until they are fixed.
+    fn problem(&self) -> Option<ProxyProblem>;
     /// The saved password, empty if there is none. May wait for the system's keychain.
     fn password(&self) -> String;
     /// May wait for the system's keychain.

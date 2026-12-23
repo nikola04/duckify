@@ -89,6 +89,17 @@ impl Proxy {
         })
     }
 
+    /// A proxy that nothing can connect to (port 0 does not exist), so everything that
+    /// uses it stays offline. For when the real one is not known.
+    pub fn unreachable() -> Self {
+        Self {
+            kind: ProxyKind::Http,
+            host: "127.0.0.1".into(),
+            port: 0,
+            login: None,
+        }
+    }
+
     fn address(&self) -> String {
         format!("{}:{}", self.host, self.port)
     }

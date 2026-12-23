@@ -296,6 +296,9 @@ bad_host = "Enter only a server name or IP address, without http:// and without 
 bad_port = "The port is a number from 1 to 65535."
 bad_login = "This kind of proxy can't use that username or password."
 not_saved = "Not saved: {error}"
+not_read = "The settings file has a mistake: {error}"
+invalid = "Not valid"
+offline = "The saved proxy settings are not valid, so Duckify is not connecting to the internet. Fix them or turn the proxy off, then save."
 
 [about]
 title = "About"

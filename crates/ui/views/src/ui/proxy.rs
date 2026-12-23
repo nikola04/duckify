@@ -34,10 +34,31 @@ fn parse_port(text: &str) -> Option<u16> {
     text.trim().parse().ok().filter(|p| *p != 0)
 }
 
+fn problem_text(problem: &ProxyProblem) -> String {
+    match problem {
+        ProxyProblem::Address => t_("proxy.bad_host"),
+        ProxyProblem::Login => t_("proxy.bad_login"),
+        ProxyProblem::NotRead(e) => tf("proxy.not_read", &[("error", e)]),
+        ProxyProblem::NotSaved(e) => tf("proxy.not_saved", &[("error", e)]),
+    }
+}
+
+/// What is wrong with the saved settings, if they cannot be used.
+fn saved_problem(hook: &dyn ProxyHook) -> Option<String> {
+    let problem = hook.problem()?;
+    // The file can hold a zero, which the form would not save.
+    if problem == ProxyProblem::Address && hook.saved().port == 0 {
+        return Some(t_("proxy.bad_port"));
+    }
+    Some(problem_text(&problem))
+}
+
 /// Row in Settings.
 pub fn entry(hook: &Arc<dyn ProxyHook>, shell: &Entity<ShellVm>, t: &Theme) -> impl IntoElement {
     let saved = hook.saved();
-    let value = if saved.enabled {
+    let value = if hook.problem().is_some() {
+        t_("proxy.invalid")
+    } else if saved.enabled {
         kind_label(saved.kind)
     } else {
         t_("proxy.off")
@@ -149,6 +170,7 @@ impl ProxyForm {
             .as_ref()
             .is_some_and(|saved| self.password.read(cx).text() != saved)
             || self.settings(cx).as_ref() != Some(&self.hook.saved())
+            || self.hook.problem().is_some()
     }
 
     fn save(&mut self, cx: &mut Context<Self>) {
@@ -175,13 +197,7 @@ impl ProxyForm {
                 this.saving = false;
                 match result {
                     Ok(()) => this.saved_password = Some(password),
-                    Err(problem) => {
-                        this.problem = Some(match problem {
-                            ProxyProblem::Address => t_("proxy.bad_host"),
-                            ProxyProblem::Login => t_("proxy.bad_login"),
-                            ProxyProblem::NotSaved(e) => tf("proxy.not_saved", &[("error", &e)]),
-                        })
-                    }
+                    Err(problem) => this.problem = Some(problem_text(&problem)),
                 }
                 cx.notify();
             });
@@ -326,6 +342,9 @@ impl Render for ProxyForm {
             })
         });
         let changed = self.changed(cx);
+        let saved_problem = saved_problem(self.hook.as_ref());
+        let offline = saved_problem.is_some();
+        let problem = self.problem.clone().or(saved_problem);
         let restart = !changed && self.hook.restart_needed();
         let soloist = cx
             .try_global::<Hooks>()
@@ -354,6 +373,7 @@ impl Render for ProxyForm {
                     )
                     .child(switch),
             )
+            .when(offline, |d| d.child(warning(&t, t_("proxy.offline"))))
             .when(!on, |d| d.child(muted(&t, t_("proxy.disabled_hint"))))
             .when(on, |d| {
                 let http = self.option(ProxyKind::Http, "proxy-http", "proxy.http_about", &t, cx);
@@ -367,7 +387,7 @@ impl Render for ProxyForm {
                 d.child(div().flex().gap(m.space_3).child(http).child(socks))
                     .child(self.fields(&t))
             })
-            .when_some(self.problem.clone(), |d, p| d.child(warning(&t, p)))
+            .when_some(problem, |d, p| d.child(warning(&t, p)))
             .when(changed, |d| {
                 d.child(
                     div().flex().justify_end().child(

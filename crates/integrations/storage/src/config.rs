@@ -25,7 +25,8 @@
 //! ```
 //! Nepoznati ključevi se ignorišu, a polja koja fale dobijaju podrazumevane vrednosti.
 //! A value this build cannot read (e.g. written by a newer one) resets only its own
-//! field, and stays in the file until that field is changed.
+//! field, and stays in the file until that field is changed. The proxy is the exception:
+//! [`ConfigStore::proxy`] never turns a mistake into "no proxy".
 
 use crate::paths::AppPaths;
 use duckify_domain::StorageError;
@@ -188,6 +189,15 @@ pub struct ProxyConfig {
     pub user: String,
 }
 
+/// The proxy is turned on, or may be, but its settings cannot be read.
+#[derive(Clone, Debug, PartialEq, thiserror::Error)]
+#[error("proxy settings are not readable: {error}")]
+pub struct UnreadableProxy {
+    /// The part that can be read, always turned on.
+    pub readable: ProxyConfig,
+    pub error: StorageError,
+}
+
 /// Key of the proxy password in the `SecretStore`.
 pub const PROXY_PASSWORD_KEY: &str = "proxy-password";
 
@@ -283,6 +293,54 @@ impl ConfigStore {
         Ok(config)
     }
 
+    /// The proxy settings. Unlike in [`ConfigStore::load`], a value that cannot be read is
+    /// an error, unless the proxy is clearly turned off.
+    pub fn proxy(&self) -> Result<ProxyConfig, UnreadableProxy> {
+        let unreadable = |config: Config, error| UnreadableProxy {
+            readable: ProxyConfig {
+                enabled: true,
+                ..config.proxy
+            },
+            error,
+        };
+        let doc = match std::fs::read_to_string(&self.path) {
+            Ok(text) => match parse(&text) {
+                Ok((doc, _)) => doc,
+                Err(e) => proxy_section(&text).ok_or_else(|| unreadable(Config::default(), e))?,
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => toml::Table::new(),
+            Err(e) => return Err(unreadable(Config::default(), io(e))),
+        };
+        let config = to_config(&doc);
+        let Some(section) = doc.get("proxy") else {
+            return Ok(config.proxy);
+        };
+        let enabled = section.as_table().map(|t| t.get("enabled"));
+        if matches!(enabled, Some(None | Some(toml::Value::Boolean(false)))) {
+            return Ok(config.proxy);
+        }
+        section.clone().try_into().map_err(|e: toml::de::Error| {
+            // The second line says which field it is.
+            unreadable(config, corrupt(e.to_string().trim().replace('\n', " ")))
+        })
+    }
+
+    /// Saves the proxy settings, also over values that cannot be read.
+    pub fn set_proxy(&self, proxy: ProxyConfig) -> Result<(), StorageError> {
+        let mut doc = self.read()?.map(|(doc, _)| doc).unwrap_or_default();
+        if let Some(toml::Value::Table(section)) = doc.get_mut("proxy") {
+            section.retain(|field, value| field_readable("proxy", field, value));
+        } else {
+            doc.remove("proxy");
+        }
+        let before = to_config(&doc);
+        let after = Config {
+            proxy,
+            ..before.clone()
+        };
+        self.write(&merge(doc, &before, &after)?)
+    }
+
     /// The file as a table in the current format and the version it had; `None` = no file.
     fn read(&self) -> Result<Option<(toml::Table, u32)>, StorageError> {
         match std::fs::read_to_string(&self.path) {
@@ -372,10 +430,9 @@ fn to_config(doc: &toml::Table) -> Config {
     for (key, value) in doc {
         let value = match value {
             toml::Value::Table(section) => {
-                let fields = section.iter().filter(|(field, value)| {
-                    let one = toml::Table::from_iter([((*field).clone(), (*value).clone())]);
-                    readable(key, Some(field), toml::Value::Table(one))
-                });
+                let fields = section
+                    .iter()
+                    .filter(|(field, value)| field_readable(key, field, value));
                 toml::Value::Table(fields.map(|(f, v)| (f.clone(), v.clone())).collect())
             }
             other => other.clone(),
@@ -385,6 +442,26 @@ fn to_config(doc: &toml::Table) -> Config {
         }
     }
     good.try_into::<Config>().unwrap_or_default().sanitized()
+}
+
+fn field_readable(section: &str, field: &str, value: &toml::Value) -> bool {
+    let one = toml::Table::from_iter([(field.to_owned(), value.clone())]);
+    readable(section, Some(field), toml::Value::Table(one))
+}
+
+/// Only the `[proxy]` section of a file that cannot be read as a whole; empty if the file
+/// does not mention a proxy, `None` if it does but not in one readable section.
+fn proxy_section(text: &str) -> Option<toml::Table> {
+    if !text.contains("proxy") {
+        return Some(toml::Table::new());
+    }
+    let mut lines = text.lines().skip_while(|l| !l.starts_with("[proxy]"));
+    let header = lines.next()?;
+    let section: Vec<&str> = std::iter::once(header)
+        .chain(lines.take_while(|l| !l.trim_start().starts_with('[')))
+        .collect();
+    let twice = text.matches("[proxy]").count() > 1;
+    (!twice).then(|| section.join("\n").parse().ok()).flatten()
 }
 
 /// Whether a config with only this top-level key can be read.
@@ -468,6 +545,10 @@ fn migrate_v0_to_v1(doc: &mut toml::Table) {
     }
     move_into(doc, "crossfade_curve", "crossfade", "curve");
     move_into(doc, "theme", "ui", "theme");
+}
+
+fn corrupt(e: impl ToString) -> StorageError {
+    StorageError::Corrupt(e.to_string())
 }
 
 fn io(e: std::io::Error) -> StorageError {
@@ -624,6 +705,74 @@ mod tests {
 
         s.update(|c| c.ui.palette = AccentPalette::Teal).unwrap();
         assert_eq!(s.load().unwrap().ui.palette, AccentPalette::Teal);
+    }
+
+    fn proxy_in(text: &str) -> Result<ProxyConfig, UnreadableProxy> {
+        let (_d, s) = store();
+        std::fs::create_dir_all(s.path().parent().unwrap()).unwrap();
+        std::fs::write(s.path(), text).unwrap();
+        s.proxy()
+    }
+
+    #[test]
+    fn a_mistake_in_the_proxy_is_not_no_proxy() {
+        for bad in [
+            "[proxy]\nenabled = true\nhost = \"a.b\"\nport = 99999\n",
+            "[proxy]\nenabled = true\nhost = \"a.b\"\nport = \"1080\"\n",
+            "[proxy]\nenabled = true\nhost = \"a.b\"\nkind = \"socks4\"\n",
+            "[proxy]\nenabled = true\nhost = 5\n",
+            "[proxy]\nenabled = \"yes\"\nhost = \"a.b\"\n",
+            "proxy = \"http://a.b:8080\"\n",
+            // Not TOML at all, or from a newer version.
+            "[proxy]\nenabled = true\nhost = a.b\n",
+            "[proxy]\nenabled = false\n[proxy]\nenabled = true\n",
+            "version = 99\n[proxy]\nenabled = true\nport = \"new\"\n",
+        ] {
+            let e = proxy_in(bad).expect_err(bad);
+            assert!(e.readable.enabled, "{bad}");
+        }
+        let e = proxy_in("[proxy]\nenabled = true\nhost = \"a.b\"\nport = 0.5\n").unwrap_err();
+        assert_eq!(e.readable.host, "a.b", "the rest is kept for Settings");
+    }
+
+    #[test]
+    fn a_proxy_that_is_off_may_have_mistakes() {
+        for off in [
+            "",
+            "[ui]\ntheme = 5\n",
+            "[proxy]\nenabled = false\nport = 99999\n",
+            "[proxy]\nport = 99999\n",
+            // A mistake somewhere else in the file.
+            "[audio\n",
+            "[audio]\nbuffer_ms = \n[proxy]\nenabled = false\nport = 1\n[ui]\n",
+        ] {
+            assert!(!proxy_in(off).expect(off).enabled, "{off}");
+        }
+        let on = "[audio\n[proxy]\nenabled = true\nhost = \"a.b\"\n[ui]\n";
+        assert_eq!(proxy_in(on).unwrap().host, "a.b");
+        assert_eq!(store().1.proxy(), Ok(ProxyConfig::default()), "no file");
+    }
+
+    #[test]
+    fn saved_proxy_replaces_what_could_not_be_read() {
+        for bad in [
+            "proxy = 5\n[audio]\nbuffer_ms = \"a\"\n",
+            "[audio]\nbuffer_ms = \"a\"\n[proxy]\nenabled = \"yes\"\nport = \"a\"\nnew_key = 1\n",
+        ] {
+            let (_d, s) = store();
+            std::fs::create_dir_all(s.path().parent().unwrap()).unwrap();
+            std::fs::write(s.path(), bad).unwrap();
+            // Saving something else does not hide the mistake.
+            s.update(|c| c.ui.theme = Theme::Dark).unwrap();
+            assert!(s.proxy().is_err());
+
+            // Also when the new values are the default ones.
+            s.set_proxy(ProxyConfig::default()).unwrap();
+            assert_eq!(s.proxy(), Ok(ProxyConfig::default()));
+            let text = std::fs::read_to_string(s.path()).unwrap();
+            assert!(text.contains("buffer_ms = \"a\""), "{text}");
+            assert_eq!(text.contains("new_key"), bad.contains("new_key"), "{text}");
+        }
     }
 
     #[test]

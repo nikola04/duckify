@@ -297,6 +297,9 @@ bad_host = "Upiši samo ime servera ili IP adresu, bez http:// i bez porta."
 bad_port = "Port je broj od 1 do 65535."
 bad_login = "Ova vrsta proxy-ja ne prihvata takvo korisničko ime ili lozinku."
 not_saved = "Nije sačuvano: {error}"
+not_read = "U fajlu sa podešavanjima je greška: {error}"
+invalid = "Neispravan"
+offline = "Sačuvana podešavanja proxy-ja nisu ispravna, pa se Duckify ne povezuje na internet. Ispravi ih ili isključi proxy, pa sačuvaj."
 
 [about]
 title = "O aplikaciji"

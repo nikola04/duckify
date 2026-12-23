@@ -410,14 +410,13 @@ pub fn secrets() -> Arc<dyn SecretStore> {
 }
 
 /// The network proxy from `config.toml`; the demo does not use the network.
-pub fn proxy_control(args: &Args, cfg: &Config, secrets: &Arc<dyn SecretStore>) -> ProxyControl {
-    let config = if args.demo {
-        ProxyConfig::default()
-    } else {
-        cfg.proxy.clone()
-    };
+pub fn proxy_control(args: &Args, secrets: &Arc<dyn SecretStore>) -> ProxyControl {
     let store = ConfigStore::system().ok();
-    ProxyControl::new(&config, store, secrets.clone())
+    let config = match &store {
+        Some(s) if !args.demo => s.proxy(),
+        _ => Ok(ProxyConfig::default()),
+    };
+    ProxyControl::new(config, store, secrets.clone())
 }
 
 /// The app, plus the output device switch (none with `--no-audio`, or when the player

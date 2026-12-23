@@ -54,7 +54,7 @@ fn main() -> anyhow::Result<()> {
     let eq = wiring::eq_control(&cfg);
     let fade = wiring::fade_control(&args, &cfg);
     let secrets = wiring::secrets();
-    let proxy = std::sync::Arc::new(wiring::proxy_control(&args, &cfg, &secrets));
+    let proxy = std::sync::Arc::new(wiring::proxy_control(&args, &secrets));
     let (app, outputs, engine) = wiring::build(&args, cfg, paths, &eq, &fade, secrets, &proxy)?;
     let handle = app.handle();
 
