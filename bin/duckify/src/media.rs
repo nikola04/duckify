@@ -22,6 +22,11 @@ pub fn spawn(app: AppHandle, hwnd: Option<usize>) -> tokio::task::JoinHandle<()>
 }
 
 fn on_key(app: &AppHandle, key: MediaKey) {
+    let key = if cfg!(target_os = "macos") {
+        headset_key(key, &app.subscribe().borrow().playback.status)
+    } else {
+        key
+    };
     match key {
         MediaKey::Play => app.resume(),
         MediaKey::Pause => app.pause(),
@@ -31,6 +36,16 @@ fn on_key(app: &AppHandle, key: MediaKey) {
         MediaKey::Previous => app.previous(),
         MediaKey::SeekBy { forward, by } => app.seek_by(by, forward),
         MediaKey::SetPosition(p) => app.seek(p),
+    }
+}
+
+/// While another app uses the AirPods' microphone (a Discord call, for example), they
+/// are in call mode and do not know that music plays: every press sends `Play`, never
+/// `Pause`. So `Play` while a track already plays means pause.
+fn headset_key(key: MediaKey, status: &PlaybackStatus) -> MediaKey {
+    match (key, status) {
+        (MediaKey::Play, PlaybackStatus::Playing | PlaybackStatus::Buffering) => MediaKey::Pause,
+        _ => key,
     }
 }
 
@@ -100,6 +115,22 @@ async fn follow_state(app: AppHandle, mut controls: Box<dyn MediaControls>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn play_from_a_headset_in_a_call_pauses_what_already_plays() {
+        let key = |k, s| headset_key(k, &s);
+        assert_eq!(
+            key(MediaKey::Play, PlaybackStatus::Playing),
+            MediaKey::Pause
+        );
+        assert_eq!(key(MediaKey::Play, PlaybackStatus::Paused), MediaKey::Play);
+        assert_eq!(key(MediaKey::Play, PlaybackStatus::Loading), MediaKey::Play);
+        assert_eq!(
+            key(MediaKey::Pause, PlaybackStatus::Playing),
+            MediaKey::Pause
+        );
+        assert_eq!(key(MediaKey::Next, PlaybackStatus::Playing), MediaKey::Next);
+    }
 
     #[test]
     fn os_gets_a_new_position_only_after_a_jump() {
