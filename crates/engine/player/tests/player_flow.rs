@@ -472,6 +472,8 @@ fn smart_crossfade_leaves_out_silence_between_tracks() {
         pos: usize,
         from: usize,
         to: usize,
+        /// Runs when the player takes the stream over.
+        taken: Option<Box<dyn Fn() + Send>>,
     }
     impl PcmStream for Padded {
         fn read(&mut self, out: &mut [f32]) -> Result<usize, SourceError> {
@@ -494,23 +496,36 @@ fn smart_crossfade_leaves_out_silence_between_tracks() {
         fn duration(&self) -> Option<Duration> {
             self.inner.duration()
         }
+        /// Asked for only on the player's own thread, right before the stream goes to
+        /// the mixer, so nothing is played in between.
+        fn quality(&self) -> Option<String> {
+            if let Some(taken) = &self.taken {
+                taken();
+            }
+            None
+        }
     }
-    struct Source;
+    struct Source(SharedSink);
     impl TrackSource for Source {
         fn open(&self, id: &TrackId) -> Result<Box<dyn PcmStream>, SourceError> {
             let (from, to) = if id.as_str() == "a" { (0, 4) } else { (1, 6) };
             let at = |s| AudioFormat::CD.samples_for(Duration::from_secs(s));
+            let sink = self.0.clone();
+            let start: Box<dyn Fn() + Send> = Box::new(move || sink.start_device());
             Ok(Box::new(Padded {
                 inner: SineStream::new(AudioFormat::CD, 440.0, Duration::from_secs(6)),
                 pos: 0,
                 from: at(from),
                 to: at(to),
+                taken: (id.as_str() == "b").then_some(start),
             }))
         }
     }
 
+    // The device starts only when "b" is measured. It takes the 2.5 s up to the overlap
+    // in about 0.1 s, and on a busy computer the measurement is not done by then. The
+    // app starts to measure 40 s before the end, in real time.
     let sink = SharedSink::new(AudioFormat::CD.samples_for(Duration::from_millis(300)));
-    sink.start_device();
     let fade = FadeControl::new(true, Duration::from_secs(5));
     fade.set_smart(true);
     let mut cfg = PlayerConfig {
@@ -518,7 +533,7 @@ fn smart_crossfade_leaves_out_silence_between_tracks() {
         ..Default::default()
     };
     cfg.mixer.preload_ahead = Duration::from_secs(6);
-    let (p, rx) = Player::spawn(Source, sink.clone(), cfg).unwrap();
+    let (p, rx) = Player::spawn(Source(sink.clone()), sink.clone(), cfg).unwrap();
     p.send(PlayerCommand::PlayTracks {
         tracks: items(&["a", "b"]),
         start: 0,
