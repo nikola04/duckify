@@ -446,6 +446,7 @@ impl Render for Shell {
         let queue_open = vm.queue_open();
         let devices_panel = vm.devices_menu().cloned().map(|mut m| {
             m.connect = state.library.connect.clone();
+            m.elsewhere = state.plays_elsewhere();
             m.playing = !state.plays_elsewhere()
                 && state.playback.status == duckify_app::PlaybackStatus::Playing;
             m
@@ -826,7 +827,7 @@ impl Render for Shell {
                     } else {
                         Pixels::ZERO
                     },
-                devices_panel.is_some(),
+                devices_panel.is_some() || state.plays_elsewhere(),
                 lyrics_on,
                 self.vm.read(cx).volume_openness(),
             ));

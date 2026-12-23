@@ -24,6 +24,7 @@ fn kind_label(kind: &str) -> String {
     duckify_i18n::t(key)
 }
 
+/// `chosen` has the check mark; the row is highlighted only while sound goes there.
 #[allow(clippy::too_many_arguments)]
 fn device_row(
     id: SharedString,
@@ -37,6 +38,11 @@ fn device_row(
 ) -> AnyElement {
     let (c, m) = (t.colors, t.metrics.clone());
     let hover = c.hover;
+    let mark = if playing_here {
+        c.accent_text
+    } else {
+        c.text_muted
+    };
     div()
         .id(id)
         .flex()
@@ -49,7 +55,7 @@ fn device_row(
             d.cursor_pointer().hover(move |s| s.bg(hover))
         })
         .when(disabled, |d| d.opacity(0.5))
-        .when(chosen, |d| d.bg(c.selected))
+        .when(playing_here, |d| d.bg(c.selected))
         .child(
             div()
                 .flex_none()
@@ -66,7 +72,7 @@ fn device_row(
                         IconName::Devices
                     })
                     .size(m.icon_md)
-                    .color(if chosen { c.accent_text } else { c.text_muted }),
+                    .color(mark),
                 ),
         )
         .child(
@@ -80,7 +86,7 @@ fn device_row(
                     div()
                         .truncate()
                         .text_size(m.text_base - px(1.))
-                        .text_color(if chosen { c.accent_text } else { c.text })
+                        .text_color(if playing_here { c.accent_text } else { c.text })
                         .child(name),
                 )
                 .when_some(detail, |d, s| {
@@ -94,11 +100,7 @@ fn device_row(
                 }),
         )
         .when(chosen, |d| {
-            d.child(
-                Icon::new(IconName::Check)
-                    .size(m.icon_sm)
-                    .color(c.accent_text),
-            )
+            d.child(Icon::new(IconName::Check).size(m.icon_sm).color(mark))
         })
         .when(!disabled, |d| d.on_click(move |_, w, cx| on_pick(w, cx)))
         .into_any_element()
@@ -196,19 +198,27 @@ pub fn render(menu: &DevicesMenu, shell: &Entity<ShellVm>, t: &Theme) -> impl In
             vec![note(duckify_i18n::t("devices.no_local"), t)]
         }
         DevicesTab::Local => {
-            let mut rows = vec![{
+            let mut rows = Vec::new();
+            if menu.elsewhere {
+                let text = match menu.active_elsewhere() {
+                    Some(name) => duckify_i18n::tf("devices.plays_on", &[("name", &name)]),
+                    None => duckify_i18n::t("devices.plays_elsewhere"),
+                };
+                rows.push(note(text, t));
+            }
+            rows.push({
                 let pick = shell.clone();
                 device_row(
                     "dev-default".into(),
                     duckify_i18n::t("devices.system_default"),
                     menu.default_detail(),
                     menu.selected.is_none(),
-                    menu.selected.is_none(),
+                    menu.selected.is_none() && !menu.elsewhere,
                     false,
                     t,
                     move |_, cx| pick.update(cx, |s, cx| s.select_output(None, cx)),
                 )
-            }];
+            });
             rows.extend(menu.outputs.iter().enumerate().map(|(i, name)| {
                 let pick = shell.clone();
                 let device = name.clone();
@@ -218,7 +228,7 @@ pub fn render(menu: &DevicesMenu, shell: &Entity<ShellVm>, t: &Theme) -> impl In
                     name.clone(),
                     None,
                     chosen,
-                    chosen,
+                    chosen && !menu.elsewhere,
                     false,
                     t,
                     move |_, cx| pick.update(cx, |s, cx| s.select_output(Some(device.clone()), cx)),
