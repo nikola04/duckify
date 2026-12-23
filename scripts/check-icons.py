@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Check that every size inside Duckify.icns is stored the way macOS reads it.
+"""Check that Duckify.icns holds the images that macOS draws correctly.
 
-macOS shows a PNG in the 16 and 32 px slots `icp4` and `icp5` as colored noise in
-Finder lists, while the larger sizes still look fine. `iconutil` writes those two
-sizes as ARGB in `ic04` and `ic05`, which is what this check asks for.
+In our tests macOS showed 16 and 32 px PNGs in the slots `icp4` and `icp5` as
+colored noise in app icons on non-Retina displays. With those sizes as ARGB in
+`ic04` and `ic05` it drew the icon on a grey plate. Without these slots it scales
+down a larger image, which looks right.
 
 Usage: scripts/check-icons.py [Duckify.icns]
 """
@@ -14,7 +15,6 @@ from pathlib import Path
 
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 # Slot -> pixel size.
-ARGB_SLOTS = {b"ic04": 16, b"ic05": 32}
 PNG_SLOTS = {
     b"ic07": 128,
     b"ic08": 256,
@@ -48,30 +48,6 @@ def read_slots(data):
     return slots
 
 
-def unpacked_length(packed):
-    """Number of bytes that the run-length encoded ARGB data expands to."""
-    total = offset = 0
-    while offset < len(packed):
-        control = packed[offset]
-        if control < 0x80:
-            count, step = control + 1, control + 2
-        else:
-            count, step = control - 0x80 + 3, 2
-        if offset + step > len(packed):
-            raise ValueError("the ARGB data is cut off")
-        total += count
-        offset += step
-    return total
-
-
-def check_argb(data, size):
-    if data[:4] != b"ARGB":
-        raise ValueError("expected ARGB data")
-    pixels = unpacked_length(data[4:])
-    if pixels != size * size * 4:
-        raise ValueError(f"ARGB data does not hold {size}x{size} pixels")
-
-
 def check_png(data, size):
     if data[:8] != PNG_MAGIC or len(data) < 24:
         raise ValueError("expected a PNG")
@@ -86,16 +62,15 @@ def problems(path):
     except (OSError, ValueError) as error:
         return [str(error)]
     found = []
-    for expected, check in ((ARGB_SLOTS, check_argb), (PNG_SLOTS, check_png)):
-        for name, size in expected.items():
-            if name not in slots:
-                found.append(f"{name.decode()} ({size} px) is missing")
-                continue
-            try:
-                check(slots[name], size)
-            except ValueError as error:
-                found.append(f"{name.decode()} ({size} px): {error}")
-    for name in slots.keys() - ARGB_SLOTS.keys() - PNG_SLOTS.keys() - IGNORED_SLOTS:
+    for name, size in PNG_SLOTS.items():
+        if name not in slots:
+            found.append(f"{name.decode()} ({size} px) is missing")
+            continue
+        try:
+            check_png(slots[name], size)
+        except ValueError as error:
+            found.append(f"{name.decode()} ({size} px): {error}")
+    for name in slots.keys() - PNG_SLOTS.keys() - IGNORED_SLOTS:
         found.append(f"unexpected slot {name.decode('latin-1')}")
     return sorted(found)
 
@@ -107,7 +82,11 @@ def main():
     for problem in found:
         print(f"{path.name}: {problem}", file=sys.stderr)
     if found:
-        print("Build the file with: iconutil -c icns Duckify.iconset", file=sys.stderr)
+        print(
+            "Build the file with iconutil, from an iconset without "
+            "icon_16x16.png and icon_32x32.png",
+            file=sys.stderr,
+        )
         return 1
     print(f"{path.name}: all sizes are fine")
     return 0
