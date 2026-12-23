@@ -201,7 +201,7 @@ where
             state,
             bus,
             suggests: self.recommendations.is_some(),
-            mute_volume: Arc::new(std::sync::Mutex::new(None)),
+            mute_volume: Arc::default(),
         };
         Ok(App {
             handle,

@@ -235,6 +235,10 @@ pub struct FakeCatalog {
     pub moved: std::sync::Mutex<Vec<Vec<TrackId>>>,
     /// What the active Connect device was told.
     pub controlled: std::sync::Mutex<Vec<crate::ports::ConnectCommand>>,
+    /// The active Connect device answers every command with this.
+    pub control_fails: std::sync::Mutex<Option<CatalogError>>,
+    /// Connect devices of the account; `None` = one idle phone.
+    pub connect: std::sync::Mutex<Option<Vec<crate::ConnectDevice>>>,
     pub tracks: Vec<Track>,
     pub albums: Vec<Album>,
     pub artists: Vec<Artist>,
@@ -291,6 +295,18 @@ fn paginate<T: Clone>(all: &[T], page: PageReq) -> Page<T> {
         offset: page.offset,
         limit: page.limit,
         total: all.len() as u32,
+    }
+}
+
+pub fn fake_device(name: &str, active: bool, volume: Option<f32>) -> crate::ConnectDevice {
+    crate::ConnectDevice {
+        id: Some(name.to_lowercase()),
+        name: name.into(),
+        kind: "Smartphone".into(),
+        active,
+        restricted: false,
+        volume,
+        own: false,
     }
 }
 
@@ -517,15 +533,8 @@ impl PlaylistWriter for FakeCatalog {
 
 impl crate::ports::ConnectDevices for FakeCatalog {
     async fn devices(&self) -> Result<Vec<crate::ConnectDevice>, CatalogError> {
-        Ok(vec![crate::ConnectDevice {
-            id: Some("fake-phone".into()),
-            name: "Phone".into(),
-            kind: "Smartphone".into(),
-            active: false,
-            restricted: false,
-            volume: None,
-            own: false,
-        }])
+        let set = self.connect.lock().expect("lock").clone();
+        Ok(set.unwrap_or_else(|| vec![fake_device("Phone", false, None)]))
     }
 
     async fn play_on(
@@ -540,7 +549,10 @@ impl crate::ports::ConnectDevices for FakeCatalog {
 
     async fn control(&self, command: &crate::ports::ConnectCommand) -> Result<(), CatalogError> {
         self.controlled.lock().expect("lock").push(command.clone());
-        Ok(())
+        match self.control_fails.lock().expect("lock").clone() {
+            Some(e) => Err(e),
+            None => Ok(()),
+        }
     }
 }
 

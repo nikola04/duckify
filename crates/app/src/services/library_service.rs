@@ -205,11 +205,12 @@ const DEVICES_SETTLE: Duration = Duration::from_secs(1);
 const VOLUME_EVERY: Duration = Duration::from_millis(300);
 
 /// Tells the active device what the user wants. Of several volumes or seeks that
-/// wait in a row only the last one is sent.
+/// wait in a row only the last one is sent. `own` is Duckify's own device.
 async fn control_device<C: ConnectDevices>(
     mut commands: mpsc::UnboundedReceiver<ConnectCommand>,
     catalog: Arc<C>,
     bus: EventBus,
+    own: Option<String>,
 ) {
     let mut next = None;
     loop {
@@ -239,6 +240,7 @@ async fn control_device<C: ConnectDevices>(
             let start = ConnectCommand::Seek(Duration::ZERO);
             result = catalog.control(&start).await;
         }
+        let refused = result.is_err();
         if let Err(e) = result {
             tracing::warn!(error = %e, "the other device refused a command");
             if e == CatalogError::NotFound {
@@ -254,6 +256,10 @@ async fn control_device<C: ConnectDevices>(
         }
         if matches!(command, ConnectCommand::SetVolume(_)) {
             tokio::time::sleep(VOLUME_EVERY).await;
+            if refused && commands.is_empty() {
+                // The slider already shows it: back to what the device has.
+                refresh_devices(&*catalog, &bus, own.clone()).await;
+            }
         }
     }
 }
@@ -269,6 +275,14 @@ async fn connect_devices<C: ConnectDevices>(
     }
     devices.sort_by_key(|d| !d.own);
     Ok(devices)
+}
+
+/// The list on screen stays if it cannot be read again.
+async fn refresh_devices<C: ConnectDevices>(catalog: &C, bus: &EventBus, own: Option<String>) {
+    match connect_devices(catalog, own).await {
+        Ok(list) => bus.publish(Action::ConnectLoaded(Ok(list))),
+        Err(e) => tracing::debug!(error = %e, "devices not refreshed"),
+    }
 }
 
 pub struct LibraryService<C> {
@@ -303,8 +317,6 @@ pub struct LibraryService<C> {
     elsewhere: Option<TrackId>,
     /// Quiet refresh of the device list under way.
     devices_task: Option<JoinHandle<()>>,
-    /// Commands for the active device, sent one at a time.
-    control: mpsc::UnboundedSender<ConnectCommand>,
 }
 
 impl<C> LibraryService<C>
@@ -318,8 +330,6 @@ where
         cache: ListCache,
     ) -> Self {
         let events = bus.subscribe();
-        let (control, commands) = mpsc::unbounded_channel();
-        tokio::spawn(control_device(commands, catalog.clone(), bus.clone()));
         Self {
             inbox,
             catalog,
@@ -340,7 +350,6 @@ where
             own_device: None,
             elsewhere: None,
             devices_task: None,
-            control,
         }
     }
 
@@ -352,6 +361,14 @@ where
 
     pub async fn run(mut self) {
         self.show_saved();
+        // Commands for the active device, sent one at a time.
+        let (control, commands) = mpsc::unbounded_channel();
+        tokio::spawn(control_device(
+            commands,
+            self.catalog.clone(),
+            self.bus.clone(),
+            self.own_device.clone(),
+        ));
         loop {
             let again = self.playlists_again;
             tokio::select! {
@@ -388,7 +405,7 @@ where
                         self.follow_elsewhere(e.map(|e| e.track));
                     }
                     Ok(Action::Player(duckify_player::PlayerEvent::ControlElsewhere(c))) => {
-                        let _ = self.control.send(c);
+                        let _ = control.send(c);
                     }
                     Ok(Action::PlaylistsLoaded(result)) => self.playlists_loaded(result),
                     // Odgovor za prethodni nalog ne sme da stigne posle odjave.
@@ -623,7 +640,11 @@ where
                         )));
                     }
                     // Refresh which device is active.
-                    bus.publish(Action::ConnectLoaded(connect_devices(&*c, own).await));
+                    bus.publish(Action::ConnectLoaded(
+                        connect_devices(&*c, own.clone()).await,
+                    ));
+                    tokio::time::sleep(DEVICES_SETTLE).await;
+                    refresh_devices(&*c, &bus, own).await;
                 });
             }
             LibraryRequest::Save(ids) => self.set_liked(ids, true).await,
@@ -792,10 +813,7 @@ where
         let own = self.own_device.clone();
         self.devices_task = Some(tokio::spawn(async move {
             tokio::time::sleep(DEVICES_SETTLE).await;
-            match connect_devices(&*c, own).await {
-                Ok(list) => bus.publish(Action::ConnectLoaded(Ok(list))),
-                Err(e) => tracing::debug!(error = %e, "devices not refreshed"),
-            }
+            refresh_devices(&*c, &bus, own).await;
         }));
     }
 
