@@ -922,6 +922,45 @@ impl ShellVm {
         cx.notify();
     }
 
+    /// "Add" on a song suggested by smart shuffle: into the playlist (or liked songs)
+    /// that plays; if that is not possible, asks which playlist.
+    pub fn add_suggested(&mut self, id: TrackId, at: Point<Pixels>, cx: &mut Context<Self>) {
+        match self.state().queue.context.clone() {
+            PlayContext::Playlist(p) if self.can_edit(&p) => {
+                self.app.add_to_playlist(p, vec![id.clone()]);
+                self.app.keep_suggested(id);
+            }
+            PlayContext::SavedTracks => {
+                self.app.save_tracks(vec![id.clone()]);
+                self.app.keep_suggested(id);
+            }
+            _ => {
+                let Some(track) = self.state().tracks.get(&id).cloned() else {
+                    return;
+                };
+                let kind = MenuKind::Track {
+                    track: Box::new(track),
+                    from_playlist: None,
+                    queue_location: None,
+                    picking: true,
+                };
+                self.open_menu(kind, at, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    /// Whether the user may add songs to the playlist.
+    pub fn can_edit(&self, id: &PlaylistId) -> bool {
+        let SessionStatus::LoggedIn(me) = &self.state().session else {
+            return false;
+        };
+        let playlists = self.state().library.playlists.loaded();
+        playlists
+            .and_then(|all| all.iter().find(|p| &p.id == id))
+            .is_some_and(|p| p.collaborative || p.owner.id == me.id)
+    }
+
     /// Turns the open playlist menu into the "Delete playlist?" question.
     pub fn ask_delete_playlist(&mut self, id: PlaylistId, cx: &mut Context<Self>) {
         if let Some(m) = self.menu.as_mut() {

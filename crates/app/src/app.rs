@@ -141,7 +141,8 @@ where
             self.catalog.clone(),
             bus.clone(),
             self.store.clone(),
-        )?;
+        )?
+        .recommendations(self.recommendations.clone());
         // Before the player's events start to flow.
         let autoplay = AutoplayService::new(
             player_tx.clone(),

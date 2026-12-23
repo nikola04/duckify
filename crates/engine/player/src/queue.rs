@@ -7,12 +7,15 @@
 use crate::command::{PlayContext, QueueItem, QueueLocation};
 use crate::event::QueueSnapshot;
 use crate::policy::repeat::RepeatMode;
-use crate::policy::shuffle::ShuffleStrategy;
+use crate::policy::shuffle::{ShuffleMode, ShuffleStrategy};
 use duckify_domain::TrackId;
-use std::collections::VecDeque;
+use rand::Rng;
+use std::collections::{HashSet, VecDeque};
 use std::sync::Arc;
 
 const HISTORY_LIMIT: usize = 200;
+/// Songs of the list between two suggested ones.
+const MIX_GAP: std::ops::RangeInclusive<usize> = 2..=4;
 /// How much of each list a snapshot carries.
 const SNAPSHOT_LIMIT: usize = 50;
 
@@ -47,7 +50,7 @@ pub struct Queue {
     current: Option<Entry>,
     history: Vec<Entry>,
     repeat: RepeatMode,
-    shuffle: bool,
+    shuffle: ShuffleMode,
     strategy: Arc<dyn ShuffleStrategy>,
     rng: rand::rngs::StdRng,
 }
@@ -71,7 +74,7 @@ impl Queue {
             current: None,
             history: Vec::new(),
             repeat: RepeatMode::Off,
-            shuffle: false,
+            shuffle: ShuffleMode::Off,
             strategy,
             rng,
         }
@@ -89,7 +92,7 @@ impl Queue {
         self.repeat
     }
 
-    pub fn shuffle(&self) -> bool {
+    pub fn shuffle(&self) -> ShuffleMode {
         self.shuffle
     }
 
@@ -303,11 +306,18 @@ impl Queue {
     }
 
     /// Uključuje/isključuje mešanje; trenutna pesma ostaje, menja se šta sledi.
-    pub fn set_shuffle(&mut self, on: bool) {
-        if self.shuffle == on {
+    /// Between plain and smart shuffle the order stays, only suggested songs go.
+    pub fn set_shuffle(&mut self, mode: ShuffleMode) {
+        let before = std::mem::replace(&mut self.shuffle, mode);
+        if before == mode {
             return;
         }
-        self.shuffle = on;
+        if before == ShuffleMode::Smart {
+            self.drop_mixed_in();
+        }
+        if before.is_on() == mode.is_on() {
+            return;
+        }
         if self.items.is_empty() {
             return;
         }
@@ -332,7 +342,55 @@ impl Queue {
         self.detach_history();
     }
 
+    /// Spreads suggested songs between the upcoming ones, after those already mixed in.
+    /// The next song stays the next one. Songs without a place are left out; `false`
+    /// if nothing changed.
+    pub fn mix_in(&mut self, items: Vec<QueueItem>) -> bool {
+        if self.shuffle != ShuffleMode::Smart {
+            return false;
+        }
+        let start = self.upcoming_start();
+        let last = (start..self.order.len()).rfind(|&p| self.items[self.order[p]].mixed_in);
+        let mut place = last.map_or(start, |p| p + 1);
+        let mut present: HashSet<TrackId> = self.items.iter().map(|i| i.id.clone()).collect();
+        let mut changed = false;
+        for mut item in items {
+            if !present.insert(item.id.clone()) {
+                continue;
+            }
+            place += self.rng.gen_range(MIX_GAP);
+            if place > self.order.len() {
+                break;
+            }
+            item.mixed_in = true;
+            self.order.insert(place, self.items.len());
+            self.items.push(item);
+            place += 1;
+            changed = true;
+        }
+        changed
+    }
+
+    /// The suggested song now belongs to the list, so it stays without smart shuffle.
+    pub fn keep_mixed_in(&mut self, id: &TrackId) -> bool {
+        let current = self.current.as_mut().map(|e| &mut e.item);
+        let history = self.history.iter_mut().map(|e| &mut e.item);
+        let mut changed = false;
+        for item in self.items.iter_mut().chain(current).chain(history) {
+            if item.mixed_in && item.id == *id {
+                item.mixed_in = false;
+                changed = true;
+            }
+        }
+        changed
+    }
+
     pub fn snapshot(&self) -> QueueSnapshot {
+        let upcoming = self
+            .order
+            .iter()
+            .skip(self.upcoming_start())
+            .take(SNAPSHOT_LIMIT);
         // Repeating the context never gets to them.
         let repeats = self.repeat == RepeatMode::All && !self.order.is_empty();
         let suggested = if repeats { 0 } else { SNAPSHOT_LIMIT };
@@ -342,12 +400,16 @@ impl Queue {
             context: self.context.clone(),
             current: self.current().map(|i| i.id.clone()),
             up_next: self.up_next.iter().map(|i| i.id.clone()).collect(),
-            next_in_context: self
-                .order
-                .iter()
-                .skip(self.upcoming_start())
-                .take(SNAPSHOT_LIMIT)
+            next_in_context: upcoming
+                .clone()
                 .map(|&i| self.items[i].id.clone())
+                .collect(),
+            mixed_in: self
+                .current()
+                .into_iter()
+                .chain(upcoming.map(|&i| &self.items[i]))
+                .filter(|i| i.mixed_in)
+                .map(|i| i.id.clone())
                 .collect(),
             suggested: self
                 .suggested
@@ -367,6 +429,38 @@ impl Queue {
     /// Pozicija u `order` prve pesme koja tek dolazi iz konteksta.
     fn upcoming_start(&self) -> usize {
         self.cursor.map_or(0, |c| c + 1)
+    }
+
+    /// Takes suggested songs out of the list; the rest keeps its order. One that plays
+    /// now goes on, and the list continues after it.
+    fn drop_mixed_in(&mut self) {
+        if !self.items.iter().any(|i| i.mixed_in) {
+            return;
+        }
+        let kept_until = |end: usize| {
+            let before = self.order[..end].iter();
+            before.filter(|&&i| !self.items[i].mixed_in).count()
+        };
+        let cursor = kept_until(self.upcoming_start()).checked_sub(1);
+        let origin = self.current.as_ref().map(|e| match &e.origin {
+            Origin::Context(_) if e.item.mixed_in => Origin::Manual,
+            Origin::Context(p) => Origin::Context(kept_until(*p)),
+            other => other.clone(),
+        });
+        // New index of every song that stays.
+        let mut next = 0..;
+        let moved: Vec<Option<usize>> = self
+            .items
+            .iter()
+            .map(|i| if i.mixed_in { None } else { next.next() })
+            .collect();
+        self.order = self.order.iter().filter_map(|&i| moved[i]).collect();
+        self.items.retain(|i| !i.mixed_in);
+        self.cursor = cursor;
+        if let (Some(entry), Some(origin)) = (&mut self.current, origin) {
+            entry.origin = origin;
+        }
+        self.detach_history();
     }
 
     /// Istorija ostaje, ali više ne pokazuje na pozicije u `order`.
@@ -410,7 +504,7 @@ impl Queue {
     /// Pravi `order`; kad je mešanje uključeno, `first` (ako je dat) ide prvi.
     fn rebuild_order(&mut self, first: Option<usize>) {
         self.order = (0..self.items.len()).collect();
-        if !self.shuffle {
+        if !self.shuffle.is_on() {
             return;
         }
         if let Some(f) = first {
@@ -508,7 +602,7 @@ mod tests {
     fn shuffle_keeps_current_first_and_covers_all() {
         let mut q = q();
         q.set_context(items(10), 4, PlayContext::None);
-        q.set_shuffle(true);
+        q.set_shuffle(ShuffleMode::On);
         assert_eq!(id(q.current()), Some("t4".into()));
         let mut seen = vec![q.current().unwrap().id.clone()];
         while let Some(i) = q.advance(false) {
@@ -524,10 +618,10 @@ mod tests {
     fn unshuffle_continues_after_current_in_original_order() {
         let mut q = q();
         q.set_context(items(10), 0, PlayContext::None);
-        q.set_shuffle(true);
+        q.set_shuffle(ShuffleMode::On);
         q.advance(false);
         let cur = q.current().unwrap().id.clone();
-        q.set_shuffle(false);
+        q.set_shuffle(ShuffleMode::Off);
         let n: usize = cur.as_str()[1..].parse().unwrap();
         let expected = (n + 1 < 10).then(|| format!("t{}", n + 1));
         assert_eq!(id(q.peek_next()), expected);
@@ -547,8 +641,8 @@ mod tests {
             q.snapshot().next_in_context,
             vec![TrackId::new("n0"), TrackId::new("n1")]
         );
-        q.set_shuffle(true);
-        q.set_shuffle(false);
+        q.set_shuffle(ShuffleMode::On);
+        q.set_shuffle(ShuffleMode::Off);
         assert_eq!(id(q.advance(true)), Some("n0".into()));
         assert_eq!(id(q.advance(true)), Some("n1".into()));
     }
@@ -574,8 +668,8 @@ mod tests {
         let mut q = q();
         q.set_context(items(2), 0, PlayContext::None);
         suggest(&mut q, &["s0", "s1", "s2"]);
-        q.set_shuffle(true);
-        q.set_shuffle(false);
+        q.set_shuffle(ShuffleMode::On);
+        q.set_shuffle(ShuffleMode::Off);
         assert_eq!(q.snapshot().next_in_context, vec![TrackId::new("t1")]);
         assert_eq!(id(q.advance(false)), Some("t1".into()));
         assert_eq!(id(q.peek_next()), Some("s0".into()));
@@ -653,11 +747,146 @@ mod tests {
             track_id: "t1".into(),
         }));
         assert_eq!(id(q.previous()), Some("t2".into()));
-        q.set_shuffle(true);
+        q.set_shuffle(ShuffleMode::On);
         assert_eq!(id(q.current()), Some("t2".into()));
         // t1 je uklonjen iz konteksta, ali ostaje u istoriji.
         assert_eq!(id(q.previous()), Some("t1".into()));
         assert_eq!(id(q.advance(true)), Some("t2".into()));
         assert_eq!(id(q.advance(true)), Some("t0".into()));
+    }
+
+    fn suggested(n: usize) -> Vec<QueueItem> {
+        (0..n)
+            .map(|i| QueueItem::new(TrackId::new(format!("s{i}"))))
+            .collect()
+    }
+
+    fn smart(n: usize) -> Queue {
+        let mut q = q();
+        q.set_shuffle(ShuffleMode::Smart);
+        q.set_context(items(n), 0, PlayContext::SavedTracks);
+        q
+    }
+
+    fn is_suggested(id: &TrackId) -> bool {
+        id.as_str().starts_with('s')
+    }
+
+    #[test]
+    fn suggested_songs_are_spread_and_marked() {
+        let mut q = smart(41);
+        let next = id(q.peek_next());
+        assert!(q.mix_in(suggested(5)));
+        assert_eq!(id(q.peek_next()), next, "the next song may be handed over");
+        let s = q.snapshot();
+        assert_eq!(
+            s.mixed_in,
+            suggested(5).into_iter().map(|i| i.id).collect::<Vec<_>>()
+        );
+        assert_eq!(s.next_in_context.len(), 45);
+        let places: Vec<_> = (0..45)
+            .filter(|&p| is_suggested(&s.next_in_context[p]))
+            .collect();
+        assert!(MIX_GAP.contains(&places[0]));
+        assert!(places
+            .windows(2)
+            .all(|w| MIX_GAP.contains(&(w[1] - w[0] - 1))));
+
+        // More of them go after the earlier ones, without repeating any.
+        assert!(q.mix_in(suggested(8)));
+        let s = q.snapshot();
+        assert_eq!(s.mixed_in.len(), 8);
+        assert_eq!(
+            (0..45)
+                .filter(|&p| is_suggested(&s.next_in_context[p]))
+                .take(5)
+                .collect::<Vec<_>>(),
+            places
+        );
+    }
+
+    #[test]
+    fn late_or_unwanted_suggestions_change_nothing() {
+        let mut q = smart(10);
+        assert!(!q.mix_in(items(10)), "in the list");
+        q.set_shuffle(ShuffleMode::On);
+        assert!(!q.mix_in(suggested(3)));
+        let mut q = smart(2);
+        assert!(!q.mix_in(suggested(3)), "no room");
+    }
+
+    #[test]
+    fn plain_shuffle_keeps_the_order_without_suggested_songs() {
+        for steps in 0..12 {
+            let mut q = smart(20);
+            q.mix_in(suggested(6));
+            for _ in 0..steps {
+                q.advance(true);
+            }
+            let playing = id(q.current());
+            let mut expected = q.snapshot().next_in_context;
+            expected.retain(|t| !is_suggested(t));
+            q.set_shuffle(ShuffleMode::On);
+            assert_eq!(id(q.current()), playing);
+            assert_eq!(q.snapshot().next_in_context, expected, "after {steps}");
+            assert_eq!(id(q.advance(true)), Some(expected[0].to_string()));
+        }
+    }
+
+    #[test]
+    fn turning_shuffle_off_on_a_suggested_song_goes_on_in_the_list() {
+        let mut q = smart(20);
+        q.mix_in(suggested(6));
+        let mut last = q.current().unwrap().id.clone();
+        while !is_suggested(&q.advance(true).unwrap().id) {
+            last = q.current().unwrap().id.clone();
+        }
+        let playing = id(q.current());
+        q.set_shuffle(ShuffleMode::Off);
+        assert_eq!(id(q.current()), playing);
+        let n: usize = last.as_str()[1..].parse().unwrap();
+        let rest: Vec<_> = items(20).into_iter().skip(n + 1).map(|i| i.id).collect();
+        assert_eq!(q.snapshot().next_in_context, rest);
+        assert_eq!(id(q.previous()), Some(last.to_string()));
+    }
+
+    #[test]
+    fn a_kept_song_stays_and_a_removed_one_does_not() {
+        let mut q = smart(20);
+        q.mix_in(suggested(3));
+        let index = q
+            .snapshot()
+            .next_in_context
+            .iter()
+            .position(|t| t.as_str() == "s1")
+            .unwrap();
+        assert!(q.remove(QueueLocation::Context {
+            index,
+            track_id: "s1".into(),
+        }));
+        assert!(q.keep_mixed_in(&"s0".into()));
+        assert!(!q.keep_mixed_in(&"s0".into()));
+        assert_eq!(q.snapshot().mixed_in, vec![TrackId::new("s2")]);
+        q.set_shuffle(ShuffleMode::Off);
+        let next = q.snapshot().next_in_context;
+        assert_eq!(next.iter().filter(|t| is_suggested(t)).count(), 1);
+        assert_eq!(next.last(), Some(&TrackId::new("s0")));
+    }
+
+    #[test]
+    fn leaving_smart_shuffle_after_the_list_ended_goes_on_with_similar_songs() {
+        let mut q = smart(5);
+        q.mix_in(suggested(1));
+        let list = q.snapshot().context_id;
+        q.suggest(
+            list,
+            vec![QueueItem::new("x0".into()), QueueItem::new("x1".into())],
+        );
+        while id(q.advance(true)) != Some("x0".into()) {}
+        q.set_shuffle(ShuffleMode::On);
+        assert_eq!(id(q.current()), Some("x0".into()));
+        assert_eq!(q.snapshot().suggested, vec![TrackId::new("x1")]);
+        assert!(id(q.previous()).is_some());
+        assert_eq!(id(q.advance(true)), Some("x0".into()));
     }
 }

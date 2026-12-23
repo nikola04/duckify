@@ -282,10 +282,20 @@ impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
                 }
             }
             PlayerCommand::SetVolume(v) => self.set_volume(v.clamp(0.0, 1.0)),
-            PlayerCommand::SetShuffle(on) => {
-                self.queue.set_shuffle(on);
-                self.emit(PlayerEvent::ShuffleChanged(on));
+            PlayerCommand::SetShuffle(mode) => {
+                self.queue.set_shuffle(mode);
+                self.emit(PlayerEvent::ShuffleChanged(mode));
                 self.emit_queue();
+            }
+            PlayerCommand::MixIn(items) => {
+                if self.queue.mix_in(items) {
+                    self.emit_queue();
+                }
+            }
+            PlayerCommand::KeepMixedIn(id) => {
+                if self.queue.keep_mixed_in(&id) {
+                    self.emit_queue();
+                }
             }
             PlayerCommand::SetRepeat(mode) => {
                 self.queue.set_repeat(mode);
