@@ -1,6 +1,7 @@
 //! Komande plejera (Command pattern).
 
 use crate::policy::repeat::RepeatMode;
+use crate::policy::shuffle::ShuffleMode;
 use duckify_domain::{AlbumId, ArtistId, PlaylistId, TrackId};
 use std::time::Duration;
 
@@ -10,6 +11,8 @@ pub struct QueueItem {
     pub id: TrackId,
     pub album: Option<AlbumId>,
     pub artist: Option<ArtistId>,
+    /// Suggested by smart shuffle: not a part of the album or playlist.
+    pub mixed_in: bool,
 }
 
 impl QueueItem {
@@ -18,6 +21,7 @@ impl QueueItem {
             id,
             album: None,
             artist: None,
+            mixed_in: false,
         }
     }
 }
@@ -34,6 +38,7 @@ impl From<&duckify_domain::Track> for QueueItem {
             id: t.id.clone(),
             album: t.album.as_ref().map(|a| a.id.clone()),
             artist: t.artists.first().map(|a| a.id.clone()),
+            mixed_in: false,
         }
     }
 }
@@ -45,6 +50,8 @@ pub enum QueueLocation {
     Manual { index: usize, track_id: TrackId },
     /// Position in the upcoming items from the current album or playlist.
     Context { index: usize, track_id: TrackId },
+    /// Position in the tracks that follow the context.
+    Suggested { index: usize, track_id: TrackId },
 }
 
 /// Odakle dolaze pesme koje se puštaju.
@@ -73,15 +80,30 @@ pub enum PlayerCommand {
     Next,
     /// Na početak pesme ako je prošlo više od 3 s, inače prethodna.
     Previous,
+    /// Povratak na pesmu iz istorije, `back`-tu unazad (1 = poslednja puštena).
+    BackTo {
+        back: usize,
+        track_id: TrackId,
+    },
     Seek(Duration),
     /// 0.0 ..= 1.0
     SetVolume(f32),
-    SetShuffle(bool),
+    SetShuffle(ShuffleMode),
+    /// Suggested songs to spread between the upcoming ones (only in smart shuffle).
+    MixIn(Vec<QueueItem>),
+    /// The suggested song became a part of the playlist.
+    KeepMixedIn(TrackId),
     SetRepeat(RepeatMode),
     /// Na kraj ručnog reda.
     Enqueue(Vec<QueueItem>),
     /// Odmah posle trenutne pesme.
     PlayNext(Vec<QueueItem>),
+    /// Pesme za posle konteksta; važe samo za `QueueSnapshot::context_id` za koji su
+    /// nađene.
+    Suggest {
+        context_id: u64,
+        tracks: Vec<QueueItem>,
+    },
     /// Briše ručni red.
     ClearQueue,
     /// Uklanja jednu stavku iz ručnog reda ili trenutnog konteksta.

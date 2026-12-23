@@ -1,6 +1,6 @@
 //! Tanka donja traka: šta svira i kontrole.
 
-use duckify_app::{AppState, PlaybackStatus, RepeatMode};
+use duckify_app::{AppState, PlaybackStatus, RepeatMode, ShuffleMode};
 use duckify_components::format_duration;
 use duckify_domain::{AudioQuality, QualityTier, TrackId};
 use std::collections::HashSet;
@@ -15,7 +15,7 @@ pub struct NowPlayingVm {
     pub cover_url: Option<String>,
     pub playing: bool,
     pub liked: bool,
-    pub shuffle: bool,
+    pub shuffle: ShuffleMode,
     pub repeat: RepeatMode,
     /// 0..=1
     pub progress: f32,

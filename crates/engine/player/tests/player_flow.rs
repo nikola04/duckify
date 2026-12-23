@@ -195,6 +195,7 @@ fn crossfade_overlaps_tracks_and_same_album_is_gapless() {
                 id: TrackId::new(*i),
                 album: album.clone(),
                 artist: None,
+                mixed_in: false,
             })
             .collect();
         p.send(PlayerCommand::PlayTracks {

@@ -4,12 +4,14 @@
 //! za pesme koje se pojave u redu. Pamti i sesiju (poslednja pesma, pozicija,
 //! jačina, shuffle, repeat) da se posle pokretanja nastavi gde se stalo.
 
+use super::smart_shuffle::{Suggested, Suggestions};
 use crate::bus::EventBus;
 use crate::store::Action;
-use duckify_domain::ports::{KeyValueStore, TrackReader};
+use duckify_domain::ports::{KeyValueStore, Recommendations, TrackReader};
 use duckify_domain::{AlbumId, ArtistId, CatalogError, PlaylistId, Track, TrackId};
 use duckify_player::{
     PlayContext, PlayerCommand, PlayerEvent, PlayerHandle, PlayerState, QueueItem, RepeatMode,
+    ShuffleMode,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -35,6 +37,16 @@ struct SavedItem {
     id: TrackId,
     album: Option<AlbumId>,
     artist: Option<ArtistId>,
+}
+
+impl From<&QueueItem> for SavedItem {
+    fn from(i: &QueueItem) -> Self {
+        Self {
+            id: i.id.clone(),
+            album: i.album.clone(),
+            artist: i.artist.clone(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -63,6 +75,12 @@ struct SavedSession {
     context: SavedContext,
     volume: f32,
     shuffle: bool,
+    /// Together with `shuffle`; apart from it, so older versions can read the file.
+    #[serde(default)]
+    smart_shuffle: bool,
+    /// `track` was suggested by smart shuffle, so it is not in `queue`.
+    #[serde(default)]
+    mixed_in: bool,
     /// 0 = isključeno, 1 = sve, 2 = jedna.
     repeat: u8,
 }
@@ -78,6 +96,8 @@ impl Default for SavedSession {
             context: SavedContext::None,
             volume: 1.0,
             shuffle: false,
+            smart_shuffle: false,
+            mixed_in: false,
             repeat: 0,
         }
     }
@@ -104,6 +124,24 @@ impl SavedSession {
         }
     }
 
+    fn shuffle_mode(&self) -> ShuffleMode {
+        match (self.shuffle, self.smart_shuffle) {
+            (false, _) => ShuffleMode::Off,
+            (true, false) => ShuffleMode::On,
+            (true, true) => ShuffleMode::Smart,
+        }
+    }
+
+    fn set_shuffle(&mut self, mode: ShuffleMode) {
+        self.shuffle = mode.is_on();
+        self.smart_shuffle = mode == ShuffleMode::Smart;
+        self.mixed_in &= self.smart_shuffle;
+    }
+
+    fn in_queue(&self, track: &TrackId) -> bool {
+        self.queue.iter().any(|i| &i.id == track)
+    }
+
     fn repeat_mode(&self) -> RepeatMode {
         match self.repeat {
             1 => RepeatMode::All,
@@ -124,20 +162,22 @@ impl SavedSession {
     fn resume_command(&self) -> Option<PlayerCommand> {
         let track = self.track.as_ref()?;
         let start = self.queue.iter().position(|i| &i.id == track);
-        let (tracks, start) = match start {
-            Some(s) => (
-                self.queue
-                    .iter()
-                    .map(|i| QueueItem {
-                        id: i.id.clone(),
-                        album: i.album.clone(),
-                        artist: i.artist.clone(),
-                    })
-                    .collect(),
-                s,
-            ),
-            None => (vec![QueueItem::new(track.clone())], 0),
-        };
+        let mut tracks: Vec<QueueItem> = Vec::new();
+        if start.is_some() || self.mixed_in {
+            tracks.extend(self.queue.iter().map(|i| QueueItem {
+                id: i.id.clone(),
+                album: i.album.clone(),
+                artist: i.artist.clone(),
+                mixed_in: false,
+            }));
+        }
+        let start = start.unwrap_or_else(|| {
+            tracks.push(QueueItem {
+                mixed_in: self.mixed_in,
+                ..QueueItem::new(track.clone())
+            });
+            tracks.len() - 1
+        });
         Some(PlayerCommand::PlayTracks {
             tracks,
             start,
@@ -237,6 +277,7 @@ pub struct PlayerService<T: TrackReader> {
     /// App actions: tracks other parts already loaded (lists, search) are reused.
     actions: tokio::sync::broadcast::Receiver<Action>,
     session: SessionStore,
+    suggestions: Suggestions,
     /// Promena sesije čeka upis.
     save_at: Option<tokio::time::Instant>,
     /// Plejer je stao (kraj reda ili greška), a pesma je i dalje prikazana.
@@ -304,6 +345,7 @@ impl<T: TrackReader + 'static> PlayerService<T> {
             metas: HashMap::new(),
             actions,
             session,
+            suggestions: Suggestions::new(None),
             save_at: None,
             // Nothing is loaded yet.
             stopped: true,
@@ -315,13 +357,20 @@ impl<T: TrackReader + 'static> PlayerService<T> {
         })
     }
 
+    /// Where smart shuffle gets its songs.
+    pub fn recommendations(mut self, source: Option<Arc<dyn Recommendations>>) -> Self {
+        self.suggestions = Suggestions::new(source);
+        self
+    }
+
     /// Vraća jačinu, shuffle i repeat, i prikazuje poslednju pesmu (bez puštanja).
     fn restore_session(&mut self) {
         let Some(s) = self.restore.clone() else {
             return;
         };
         self.player.send(PlayerCommand::SetVolume(s.volume));
-        self.player.send(PlayerCommand::SetShuffle(s.shuffle));
+        self.player
+            .send(PlayerCommand::SetShuffle(s.shuffle_mode()));
         self.player.send(PlayerCommand::SetRepeat(s.repeat_mode()));
         match s.track.clone() {
             Some(track) => {
@@ -356,6 +405,7 @@ impl<T: TrackReader + 'static> PlayerService<T> {
             return false;
         };
         self.stopped = false;
+        self.suggestions.list_changed();
         self.pending_seek = (!at.is_zero()).then_some((track, at));
         self.player.send(play)
     }
@@ -406,18 +456,61 @@ impl<T: TrackReader + 'static> PlayerService<T> {
             tracks, context, ..
         } = &cmd
         {
-            self.session.session.queue = tracks
-                .iter()
-                .map(|i| SavedItem {
-                    id: i.id.clone(),
-                    album: i.album.clone(),
-                    artist: i.artist.clone(),
-                })
-                .collect();
+            self.session.session.queue = tracks.iter().map(SavedItem::from).collect();
             self.session.session.set_context(context);
             self.stopped = false;
+            self.suggestions.list_changed();
+        }
+        if let PlayerCommand::KeepMixedIn(id) = &cmd {
+            self.keep(id);
         }
         self.player.send(cmd)
+    }
+
+    /// A suggested song became a part of the list, so the saved list has it too.
+    fn keep(&mut self, id: &TrackId) {
+        let s = &mut self.session.session;
+        if s.in_queue(id) {
+            return;
+        }
+        let item = self
+            .metas
+            .get(id)
+            .map_or_else(|| QueueItem::new(id.clone()), QueueItem::from);
+        s.queue.push(SavedItem::from(&item));
+        s.mixed_in &= s.track.as_ref() != Some(id);
+        self.save_session_soon();
+    }
+
+    /// Hands suggested songs over to the queue.
+    fn suggested(&mut self, answer: Suggested) {
+        let mut tracks = answer.unwrap_or_else(|e| {
+            tracing::warn!(error = %e, "no suggested songs");
+            Vec::new()
+        });
+        // The same song from another release has a different ID.
+        let title = |t: &Track| Some((t.name.to_lowercase(), t.artists.first()?.id.clone()));
+        let queue = self.session.session.queue.iter();
+        let mut present: HashSet<_> = queue
+            .filter_map(|i| self.metas.get(&i.id).and_then(title))
+            .collect();
+        tracks.retain(|t| title(t).map_or(true, |k| present.insert(k)));
+        let mut items: Vec<QueueItem> = tracks.iter().map(QueueItem::from).collect();
+        if items.is_empty() {
+            let spare = self.suggestions.spare();
+            items.extend(spare.into_iter().map(QueueItem::new));
+        }
+        let ids: Vec<TrackId> = items.iter().map(|i| i.id.clone()).collect();
+        if self.suggestions.answered(&ids) {
+            let text = duckify_i18n::t("notice.no_suggestions");
+            self.bus.publish(Action::Notice(text));
+        }
+        if items.is_empty() {
+            return;
+        }
+        self.learn(tracks.clone());
+        self.bus.publish(Action::TracksKnown(tracks));
+        self.player.send(PlayerCommand::MixIn(items));
     }
 
     /// Upisuje promenu odmah, a brze uzastopne promene spaja u jedan upis.
@@ -447,6 +540,7 @@ impl<T: TrackReader + 'static> PlayerService<T> {
                 s.track = Some(track.clone());
                 s.meta = self.metas.get(track).cloned();
                 s.position_ms = 0;
+                s.mixed_in = self.suggestions.offered(track) && !s.in_queue(track);
             }
             // Izabrana pesma koja ne uspe da se otvori i dalje je na traci: „Pusti“
             // treba nju da proba ponovo, a ne prethodnu.
@@ -455,6 +549,7 @@ impl<T: TrackReader + 'static> PlayerService<T> {
                     s.track = Some(track.clone());
                     s.meta = self.metas.get(track).cloned();
                     s.position_ms = 0;
+                    s.mixed_in = self.suggestions.offered(track) && !s.in_queue(track);
                 }
                 return;
             }
@@ -476,7 +571,7 @@ impl<T: TrackReader + 'static> PlayerService<T> {
                 return;
             }
             PlayerEvent::VolumeChanged(v) => s.volume = *v,
-            PlayerEvent::ShuffleChanged(on) => s.shuffle = *on,
+            PlayerEvent::ShuffleChanged(mode) => s.set_shuffle(*mode),
             PlayerEvent::RepeatChanged(r) => s.set_repeat(*r),
             _ => return,
         }
@@ -505,6 +600,7 @@ impl<T: TrackReader + 'static> PlayerService<T> {
         s.meta = None;
         s.position_ms = 0;
         s.queue.clear();
+        s.mixed_in = false;
         s.set_context(&PlayContext::None);
         self.save_session();
     }
@@ -530,6 +626,7 @@ impl<T: TrackReader + 'static> PlayerService<T> {
                     Ok(fetched) => self.fetched(fetched),
                     Err(e) => tracing::debug!(error = %e, "metadata task failed"),
                 },
+                answer = self.suggestions.next() => self.suggested(answer),
                 () = wait_until(self.save_at) => self.save_session(),
                 a = self.actions.recv() => match a {
                     Ok(Action::TracksKnown(ts)) => self.learn(ts),
@@ -579,6 +676,15 @@ impl<T: TrackReader + 'static> PlayerService<T> {
         if self.restore.is_none() || !matches!(e, PlayerEvent::TrackChanged { .. }) {
             self.remember(&e);
         }
+        match &e {
+            PlayerEvent::ShuffleChanged(mode) => self.suggestions.set_mode(*mode),
+            PlayerEvent::Suggestions(tracks) => self.suggestions.player_suggests(tracks.clone()),
+            PlayerEvent::QueueChanged(q) => {
+                let list = self.session.session.queue.iter().map(|i| i.id.clone());
+                self.suggestions.follow(q, list);
+            }
+            _ => {}
+        }
         let wanted: Vec<TrackId> = match &e {
             PlayerEvent::TrackChanged { track, .. } => vec![track.clone()],
             PlayerEvent::Elsewhere(e) => {
@@ -595,6 +701,8 @@ impl<T: TrackReader + 'static> PlayerService<T> {
                 .iter()
                 .chain(q.up_next.iter())
                 .chain(q.next_in_context.iter().take(PREFETCH_CONTEXT))
+                .chain(q.suggested.iter())
+                .chain(q.history.iter())
                 .cloned()
                 .collect(),
             _ => Vec::new(),

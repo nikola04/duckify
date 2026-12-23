@@ -17,6 +17,8 @@
 //! theme = "system"                    # system | dark | light
 //! ```
 //! Nepoznati ključevi se ignorišu, a polja koja fale dobijaju podrazumevane vrednosti.
+//! A value this build cannot read (e.g. written by a newer one) resets only its own
+//! field, and stays in the file until that field is changed.
 
 use crate::paths::AppPaths;
 use duckify_domain::StorageError;
@@ -68,6 +70,8 @@ pub enum AccentPalette {
     Teal,
     Orange,
     Doomsday,
+    /// Follows the cover of the current song.
+    Cover,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -223,22 +227,33 @@ impl ConfigStore {
     /// Učitava konfiguraciju. Ako fajl ne postoji, vraća podrazumevanu (ne pravi fajl).
     /// Ako je fajl starije verzije, migrira ga i odmah upisuje novu verziju.
     pub fn load(&self) -> Result<Config, StorageError> {
-        let text = match std::fs::read_to_string(&self.path) {
-            Ok(t) => t,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Config::default()),
-            Err(e) => return Err(StorageError::Io(e.to_string())),
+        let Some((doc, version)) = self.read()? else {
+            return Ok(Config::default());
         };
-        let (config, migrated_from) = parse(&text)?;
-        if let Some(from) = migrated_from {
-            tracing::info!(from, to = CONFIG_VERSION, "config migrated");
-            self.save(&config)?;
+        let config = to_config(&doc);
+        if version != CONFIG_VERSION {
+            tracing::info!(from = version, to = CONFIG_VERSION, "config migrated");
+            self.write(&merge(doc, &config, &config)?)?;
         }
         Ok(config)
     }
 
+    /// The file as a table in the current format and the version it had; `None` = no file.
+    fn read(&self) -> Result<Option<(toml::Table, u32)>, StorageError> {
+        match std::fs::read_to_string(&self.path) {
+            Ok(text) => parse(&text).map(Some),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(io(e)),
+        }
+    }
+
     /// Upisuje konfiguraciju atomično (privremeni fajl pa `rename`).
     pub fn save(&self, config: &Config) -> Result<(), StorageError> {
-        let text = to_toml(config)?;
+        self.write(&to_table(config)?)
+    }
+
+    fn write(&self, doc: &toml::Table) -> Result<(), StorageError> {
+        let text = to_toml(doc)?;
         if let Some(dir) = self.path.parent() {
             std::fs::create_dir_all(dir).map_err(io)?;
         }
@@ -247,12 +262,15 @@ impl ConfigStore {
         std::fs::rename(&tmp, &self.path).map_err(io)
     }
 
-    /// Učita, izmeni i sačuva u jednom koraku.
+    /// Učita, izmeni i sačuva u jednom koraku. Only the changed fields are replaced, so
+    /// values this build cannot read survive.
     pub fn update(&self, f: impl FnOnce(&mut Config)) -> Result<Config, StorageError> {
-        let mut config = self.load()?;
+        let doc = self.read()?.map(|(doc, _)| doc).unwrap_or_default();
+        let before = to_config(&doc);
+        let mut config = before.clone();
         f(&mut config);
         let config = config.sanitized();
-        self.save(&config)?;
+        self.write(&merge(doc, &before, &config)?)?;
         Ok(config)
     }
 }
@@ -261,19 +279,83 @@ impl ConfigStore {
 struct Versioned<'a> {
     version: u32,
     #[serde(flatten)]
-    config: &'a Config,
+    doc: &'a toml::Table,
 }
 
-fn to_toml(config: &Config) -> Result<String, StorageError> {
+fn to_toml(doc: &toml::Table) -> Result<String, StorageError> {
     toml::to_string_pretty(&Versioned {
         version: CONFIG_VERSION,
-        config,
+        doc,
     })
     .map_err(|e| StorageError::Corrupt(e.to_string()))
 }
 
-/// Parsira tekst; vraća konfiguraciju i, ako je migrirana, verziju sa koje je krenula.
-fn parse(text: &str) -> Result<(Config, Option<u32>), StorageError> {
+fn to_table(config: &Config) -> Result<toml::Table, StorageError> {
+    toml::Table::try_from(config).map_err(|e| StorageError::Corrupt(e.to_string()))
+}
+
+/// `doc` with the fields that differ between `before` and `after`, and those it lacks.
+fn merge(
+    mut doc: toml::Table,
+    before: &Config,
+    after: &Config,
+) -> Result<toml::Table, StorageError> {
+    merge_table(&mut doc, &to_table(before)?, to_table(after)?);
+    Ok(doc)
+}
+
+fn merge_table(doc: &mut toml::Table, before: &toml::Table, after: toml::Table) {
+    for key in before.keys().filter(|k| !after.contains_key(*k)) {
+        doc.remove(key);
+    }
+    for (key, value) in after {
+        match (doc.get_mut(&key), before.get(&key), value) {
+            (Some(toml::Value::Table(d)), Some(toml::Value::Table(b)), toml::Value::Table(a)) => {
+                merge_table(d, b, a);
+            }
+            (Some(_), Some(b), value) if *b == value => {}
+            (_, _, value) => {
+                doc.insert(key, value);
+            }
+        }
+    }
+}
+
+/// Reads every field on its own: one that cannot be read gets its default value.
+fn to_config(doc: &toml::Table) -> Config {
+    let mut good = toml::Table::new();
+    for (key, value) in doc {
+        let value = match value {
+            toml::Value::Table(section) => {
+                let fields = section.iter().filter(|(field, value)| {
+                    let one = toml::Table::from_iter([((*field).clone(), (*value).clone())]);
+                    readable(key, Some(field), toml::Value::Table(one))
+                });
+                toml::Value::Table(fields.map(|(f, v)| (f.clone(), v.clone())).collect())
+            }
+            other => other.clone(),
+        };
+        if readable(key, None, value.clone()) {
+            good.insert(key.clone(), value);
+        }
+    }
+    good.try_into::<Config>().unwrap_or_default().sanitized()
+}
+
+/// Whether a config with only this top-level key can be read.
+fn readable(key: &str, field: Option<&str>, value: toml::Value) -> bool {
+    match toml::Table::from_iter([(key.to_owned(), value)]).try_into::<Config>() {
+        Ok(_) => true,
+        Err(e) => {
+            let e = e.to_string();
+            tracing::warn!(key, field, error = %e.trim(), "setting not readable, using its default");
+            false
+        }
+    }
+}
+
+/// Parses the text into a table in the current format; also returns the version it had.
+fn parse(text: &str) -> Result<(toml::Table, u32), StorageError> {
     let mut doc: toml::Table = text
         .parse()
         .map_err(|e: toml::de::Error| StorageError::Corrupt(e.to_string()))?;
@@ -297,11 +379,7 @@ fn parse(text: &str) -> Result<(Config, Option<u32>), StorageError> {
         migrate_step(v, &mut doc);
         v += 1;
     }
-    let config: Config = toml::Value::Table(doc)
-        .try_into()
-        .map_err(|e: toml::de::Error| StorageError::Corrupt(e.to_string()))?;
-    let migrated = (version != CONFIG_VERSION).then_some(version);
-    Ok((config.sanitized(), migrated))
+    Ok((doc, version))
 }
 
 /// Jedan korak migracije: `from` → `from + 1`.
@@ -361,6 +439,10 @@ mod tests {
         (dir, s)
     }
 
+    fn config(text: &str) -> Config {
+        to_config(&parse(text).unwrap().0)
+    }
+
     #[test]
     fn nema_fajla_daje_podrazumevano_bez_pisanja() {
         let (_d, s) = store();
@@ -409,8 +491,7 @@ mod tests {
 
     #[test]
     fn delimican_fajl_dobija_podrazumevane_vrednosti() {
-        let (c, m) = parse("version = 1\n[crossfade]\nseconds = 3\nnepoznato = true\n").unwrap();
-        assert_eq!(m, None);
+        let c = config("version = 1\n[crossfade]\nseconds = 3\nnepoznato = true\n");
         assert_eq!(c.crossfade.seconds, 3.0);
         assert_eq!(c.crossfade.curve, CrossfadeCurve::EqualPower);
         assert!(c.crossfade.active());
@@ -449,18 +530,72 @@ mod tests {
     #[test]
     fn neispravan_toml_je_greska() {
         assert!(matches!(parse("[audio"), Err(StorageError::Corrupt(_))));
-        assert!(matches!(
-            parse("version = 1\n[ui]\ntheme = \"ljubicasta\"\n"),
-            Err(StorageError::Corrupt(_))
-        ));
+    }
+
+    const FROM_NEWER: &str = "version = 1\nbackend = \"soloist\"\n[audio]\nbuffer_ms = 350\n\
+        [ui]\ntheme = \"dark\"\npalette = \"from_the_future\"\nnew_key = 1\n";
+
+    #[test]
+    fn unreadable_value_resets_only_its_field() {
+        let c = config(FROM_NEWER);
+        assert_eq!(c.backend, Backend::Soloist);
+        assert_eq!(c.audio.buffer_ms, 350);
+        assert_eq!(c.ui.theme, Theme::Dark);
+        assert_eq!(c.ui.palette, AccentPalette::default());
+
+        // Wrong types, also where a section or a plain value is expected.
+        let c = config(
+            "version = 1\nui = 5\n[backend]\nx = 1\n[audio]\nbuffer_ms = \"a\"\neq_enabled = true\n",
+        );
+        assert_eq!(c.backend, Backend::default());
+        assert_eq!(c.ui, UiConfig::default());
+        assert_eq!(c.audio.buffer_ms, AudioConfig::default().buffer_ms);
+        assert!(c.audio.eq_enabled);
+    }
+
+    #[test]
+    fn update_keeps_values_it_cannot_read() {
+        let (_d, s) = store();
+        std::fs::create_dir_all(s.path().parent().unwrap()).unwrap();
+        std::fs::write(s.path(), FROM_NEWER).unwrap();
+
+        s.load().unwrap();
+        assert_eq!(std::fs::read_to_string(s.path()).unwrap(), FROM_NEWER);
+
+        s.update(|c| c.audio.eq_enabled = true).unwrap();
+        let text = std::fs::read_to_string(s.path()).unwrap();
+        assert!(text.contains("palette = \"from_the_future\""), "{text}");
+        assert!(text.contains("new_key = 1"), "{text}");
+        let c = s.load().unwrap();
+        assert!(c.audio.eq_enabled);
+        assert_eq!(c.backend, Backend::Soloist);
+
+        s.update(|c| c.ui.palette = AccentPalette::Teal).unwrap();
+        assert_eq!(s.load().unwrap().ui.palette, AccentPalette::Teal);
+    }
+
+    #[test]
+    fn update_can_clear_an_optional_value() {
+        let (_d, s) = store();
+        s.update(|c| c.audio.device = Some("DAC".into())).unwrap();
+        s.update(|c| c.audio.device = None).unwrap();
+        assert_eq!(s.load().unwrap().audio.device, None);
+    }
+
+    #[test]
+    fn update_does_not_touch_a_broken_file() {
+        let (_d, s) = store();
+        std::fs::create_dir_all(s.path().parent().unwrap()).unwrap();
+        std::fs::write(s.path(), "[audio").unwrap();
+        assert!(s.update(|c| c.ui.theme = Theme::Dark).is_err());
+        assert_eq!(std::fs::read_to_string(s.path()).unwrap(), "[audio");
     }
 
     #[test]
     fn vrednosti_se_vracaju_u_opseg() {
-        let (c, _) = parse(
+        let c = config(
             "version = 1\n[audio]\nbuffer_ms = 1\ndevice = \"  \"\n[crossfade]\nseconds = 99.0\n",
-        )
-        .unwrap();
+        );
         assert_eq!(c.audio.buffer_ms, AudioConfig::MIN_BUFFER_MS);
         assert_eq!(c.audio.device, None);
         assert_eq!(c.crossfade.seconds, CrossfadeConfig::MAX_SECONDS);

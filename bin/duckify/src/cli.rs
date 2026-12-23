@@ -2,7 +2,7 @@
 
 use duckify_app::{
     AppHandle, AppState, ListSource, Loadable, PlayContext, PlaybackStatus, RepeatMode,
-    SessionStatus,
+    SessionStatus, ShuffleMode,
 };
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, BufReader};
@@ -20,7 +20,7 @@ Commands:
   next | prev | stop
   seek <seconds>            e.g. seek 30
   vol <0-100>
-  shuffle on|off
+  shuffle on|smart|off
   repeat off|all|one
   queue                     playback queue
   status
@@ -139,10 +139,12 @@ fn command(app: &AppHandle, line: &str) -> Result<(), String> {
             app.set_volume((v / 100.0).clamp(0.0, 1.0));
         }
         "shuffle" => match rest {
-            "on" => app.set_shuffle(true),
-            "off" => app.set_shuffle(false),
-            "" => app.toggle_shuffle(),
-            _ => return Err("shuffle on|off".into()),
+            "on" => app.set_shuffle(ShuffleMode::On),
+            "smart" if !app.can_suggest() => return Err("no source of suggested songs".into()),
+            "smart" => app.set_shuffle(ShuffleMode::Smart),
+            "off" => app.set_shuffle(ShuffleMode::Off),
+            "" => app.cycle_shuffle(),
+            _ => return Err("shuffle on|smart|off".into()),
         },
         "repeat" => match rest {
             "off" => app.set_repeat(RepeatMode::Off),
@@ -178,11 +180,11 @@ fn print_status(state: &AppState) {
         .map_or_else(|| "nothing".to_string(), |t| name(state, t));
     let dur = pb.duration.map_or_else(|| "?".into(), fmt_time);
     println!(
-        "{:?}: {what}  {}/{dur}  volume {:.0}%  shuffle {}  repeat {:?}",
+        "{:?}: {what}  {}/{dur}  volume {:.0}%  shuffle {:?}  repeat {:?}",
         pb.status,
         fmt_time(pb.position),
         pb.volume * 100.0,
-        if pb.shuffle { "on" } else { "off" },
+        pb.shuffle,
         pb.repeat
     );
 }
@@ -220,7 +222,8 @@ fn print_queue(state: &AppState) {
     for (i, id) in q.up_next.iter().enumerate() {
         println!("  R{}. {}", i + 1, name(state, id));
     }
-    for (i, id) in q.next_in_context.iter().take(10).enumerate() {
+    let next = q.next_in_context.iter().chain(&q.suggested);
+    for (i, id) in next.take(10).enumerate() {
         println!("  {:>2}. {}", i + 1, name(state, id));
     }
 }

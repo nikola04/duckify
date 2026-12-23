@@ -6,7 +6,9 @@ use crate::bus::EventBus;
 use crate::services::{LibraryRequest, SessionRequest};
 use crate::store::{Action, AppState};
 use duckify_domain::{AlbumId, PlaylistId, Track, TrackId};
-use duckify_player::{PlayContext, PlayerCommand, QueueItem, QueueLocation, RepeatMode};
+use duckify_player::{
+    PlayContext, PlayerCommand, QueueItem, QueueLocation, RepeatMode, ShuffleMode,
+};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::{mpsc, watch};
@@ -22,6 +24,7 @@ pub struct AppHandle {
     pub(crate) session: mpsc::UnboundedSender<SessionRequest>,
     pub(crate) state: watch::Receiver<AppState>,
     pub(crate) bus: EventBus,
+    pub(crate) suggests: bool,
     pub(crate) mute_volume: Arc<Mutex<Option<f32>>>,
 }
 
@@ -36,6 +39,11 @@ impl AppHandle {
     /// Kopija trenutnog stanja.
     pub fn state(&self) -> AppState {
         self.state.borrow().clone()
+    }
+
+    /// Whether there is a source of suggested songs.
+    pub fn can_suggest(&self) -> bool {
+        self.suggests
     }
 
     // --- puštanje ---
@@ -105,6 +113,11 @@ impl AppHandle {
         self.seek(target);
     }
 
+    /// Goes back to a played track: `back` counts from the last one (1).
+    pub fn back_to(&self, back: usize, track_id: TrackId) {
+        self.cmd(PlayerCommand::BackTo { back, track_id });
+    }
+
     pub fn set_volume(&self, volume: f32) {
         self.cmd(PlayerCommand::SetVolume(volume));
     }
@@ -127,13 +140,31 @@ impl AppHandle {
         }
     }
 
-    pub fn set_shuffle(&self, on: bool) {
-        self.cmd(PlayerCommand::SetShuffle(on));
+    pub fn set_shuffle(&self, mode: ShuffleMode) {
+        self.cmd(PlayerCommand::SetShuffle(mode));
     }
 
-    pub fn toggle_shuffle(&self) {
-        let on = self.state.borrow().playback.shuffle;
-        self.set_shuffle(!on);
+    /// Shuffles what plays next; smart shuffle stays if it is already on.
+    pub fn shuffle_on(&self) {
+        if !self.state.borrow().playback.shuffle.is_on() {
+            self.set_shuffle(ShuffleMode::On);
+        }
+    }
+
+    /// Off → on → smart → off.
+    pub fn cycle_shuffle(&self) {
+        let mode = self.state.borrow().playback.shuffle;
+        let next = mode.cycle(self.can_suggest());
+        if next == ShuffleMode::Smart {
+            let text = duckify_i18n::t("notice.smart_shuffle_on");
+            self.bus.publish(Action::Toast(text));
+        }
+        self.set_shuffle(next);
+    }
+
+    /// The song suggested by smart shuffle was added to the list that plays.
+    pub fn keep_suggested(&self, id: TrackId) {
+        self.cmd(PlayerCommand::KeepMixedIn(id));
     }
 
     pub fn set_repeat(&self, mode: RepeatMode) {

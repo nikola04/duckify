@@ -1,6 +1,8 @@
 //! Događaji plejera (Observer: app sloj ih prosleđuje na EventBus).
 
+use crate::command::PlayContext;
 use crate::policy::repeat::RepeatMode;
+use crate::policy::shuffle::ShuffleMode;
 use crate::state::{PlaybackError, PlayerState};
 use duckify_domain::ports::ConnectCommand;
 use duckify_domain::{AudioQuality, TrackId};
@@ -14,7 +16,15 @@ pub struct QueueSnapshot {
     pub up_next: Vec<TrackId>,
     /// Sledeće iz konteksta (najviše 50), već u redosledu puštanja.
     pub next_in_context: Vec<TrackId>,
-    pub history_len: usize,
+    /// Predlozi koji dolaze posle konteksta (najviše 50).
+    pub suggested: Vec<TrackId>,
+    /// Puštene pesme (najviše 50), od najstarije do poslednje.
+    pub history: Vec<TrackId>,
+    /// Drugačiji za svaki novi kontekst.
+    pub context_id: u64,
+    pub context: PlayContext,
+    /// Those of `current` and `next_in_context` that smart shuffle suggested.
+    pub mixed_in: Vec<TrackId>,
 }
 
 /// What another device of the account plays while it is the active one.
@@ -52,8 +62,10 @@ pub enum PlayerEvent {
         position: Duration,
     },
     QueueChanged(QueueSnapshot),
+    /// What the player itself would go on with, best first (only from a remote player).
+    Suggestions(Vec<TrackId>),
     VolumeChanged(f32),
-    ShuffleChanged(bool),
+    ShuffleChanged(ShuffleMode),
     RepeatChanged(RepeatMode),
     /// Pesma nije mogla da se otvori ili dekodira; pri grešci dekodiranja plejer staje.
     TrackFailed {

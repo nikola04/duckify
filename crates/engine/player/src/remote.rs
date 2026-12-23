@@ -295,11 +295,36 @@ impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
                 }
                 self.emit_queue();
             }
+            PlayerCommand::BackTo { back, track_id } => {
+                match self.queue.back_to(back, &track_id).cloned() {
+                    Some(item) => {
+                        self.failures = 0;
+                        self.play(item.id);
+                        self.emit_queue();
+                    }
+                    None => tracing::warn!(%track_id, "track not in history"),
+                }
+            }
+            PlayerCommand::Suggest { context_id, tracks } => {
+                if self.queue.suggest(context_id, tracks) {
+                    self.emit_queue();
+                }
+            }
             PlayerCommand::SetVolume(v) => self.set_volume(v.clamp(0.0, 1.0)),
-            PlayerCommand::SetShuffle(on) => {
-                self.queue.set_shuffle(on);
-                self.emit(PlayerEvent::ShuffleChanged(on));
+            PlayerCommand::SetShuffle(mode) => {
+                self.queue.set_shuffle(mode);
+                self.emit(PlayerEvent::ShuffleChanged(mode));
                 self.emit_queue();
+            }
+            PlayerCommand::MixIn(items) => {
+                if self.queue.mix_in(items) {
+                    self.emit_queue();
+                }
+            }
+            PlayerCommand::KeepMixedIn(id) => {
+                if self.queue.keep_mixed_in(&id) {
+                    self.emit_queue();
+                }
             }
             PlayerCommand::SetRepeat(mode) => {
                 self.queue.set_repeat(mode);
@@ -495,6 +520,12 @@ impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
                 }
             }
             RemoteEvent::Waiting(tracks) => self.on_waiting(&tracks),
+            RemoteEvent::Suggestions(tracks) => {
+                // While another track starts these still follow from the old one.
+                if self.pending.is_none() && !self.away {
+                    self.emit(PlayerEvent::Suggestions(tracks));
+                }
+            }
             RemoteEvent::PlayFailed(error) => {
                 if self.pending.is_some() {
                     self.play_failed(error);

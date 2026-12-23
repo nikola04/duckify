@@ -78,10 +78,10 @@ impl Palette {
 
     pub fn with_accent(mut self, palette: AccentPalette, appearance: Appearance) -> Self {
         let (accent, accent_text, selected, header_tint, on_accent) = match (palette, appearance) {
-            (AccentPalette::Indigo, Appearance::Dark) => {
+            (AccentPalette::Indigo | AccentPalette::Cover, Appearance::Dark) => {
                 (0x5e5ce6, 0xa5a3ff, 0x5e5ce6, 0x1f1e3a, 0xffffff)
             }
-            (AccentPalette::Indigo, Appearance::Light) => {
+            (AccentPalette::Indigo | AccentPalette::Cover, Appearance::Light) => {
                 (0x5856d6, 0x4240b8, 0x5856d6, 0xeeeeff, 0xffffff)
             }
             (AccentPalette::Green, Appearance::Dark) => {
@@ -124,7 +124,7 @@ impl Palette {
                 0x24
             });
         self.header_tint = c((header_tint << 8) | 0xff);
-        if palette != AccentPalette::Indigo {
+        if !matches!(palette, AccentPalette::Indigo | AccentPalette::Cover) {
             let surface_accent = accent;
             self.window_bg = tint(self.window_bg, surface_accent, 0.025);
             self.panel = tint(self.panel, surface_accent, 0.02);
@@ -225,28 +225,7 @@ pub fn cover_gradient(seed: &str) -> (Hsla, Hsla) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Relativna osvetljenost po WCAG-u (alfa se meša sa pozadinom).
-    fn luminance(fg: Hsla, bg: Hsla) -> f32 {
-        let f = fg.to_rgb();
-        let b = bg.to_rgb();
-        let mix = |x: f32, y: f32| x * f.a + y * (1.0 - f.a);
-        let lin = |v: f32| {
-            if v <= 0.03928 {
-                v / 12.92
-            } else {
-                ((v + 0.055) / 1.055).powf(2.4)
-            }
-        };
-        0.2126 * lin(mix(f.r, b.r)) + 0.7152 * lin(mix(f.g, b.g)) + 0.0722 * lin(mix(f.b, b.b))
-    }
-
-    fn contrast(fg: Hsla, bg: Hsla) -> f32 {
-        let a = luminance(fg, bg);
-        let b = luminance(bg, bg);
-        let (hi, lo) = if a > b { (a, b) } else { (b, a) };
-        (hi + 0.05) / (lo + 0.05)
-    }
+    use crate::cover::contrast;
 
     #[test]
     fn text_contrast_is_readable() {

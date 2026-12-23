@@ -255,6 +255,7 @@ fn reduce_player(state: &mut AppState, e: PlayerEvent) {
             }
         }
         PlayerEvent::QueueChanged(q) => state.queue = q,
+        PlayerEvent::Suggestions(_) => {}
         PlayerEvent::VolumeChanged(v) => pb.volume = v,
         // These belong to Duckify's own queue, whatever is shown.
         PlayerEvent::ShuffleChanged(s) => {
@@ -603,15 +604,20 @@ mod tests {
         assert_eq!(s.playback.status, PlaybackStatus::Paused);
         // Our own player's events and settings stay behind it.
         reduce(&mut s, Action::Player(PlayerEvent::VolumeChanged(0.4)));
-        reduce(&mut s, Action::Player(PlayerEvent::ShuffleChanged(true)));
+        reduce(
+            &mut s,
+            Action::Player(PlayerEvent::ShuffleChanged(
+                duckify_player::ShuffleMode::Smart,
+            )),
+        );
         assert_eq!(s.playback.volume, 0.9);
-        assert!(s.playback.shuffle);
+        assert!(s.playback.shuffle.is_on());
 
         reduce(&mut s, Action::Player(PlayerEvent::Elsewhere(None)));
         assert_eq!(s.playback.track, Some("mine".into()));
         assert_eq!(s.playback.position, Duration::from_secs(5));
         assert_eq!(s.playback.volume, 0.4);
-        assert!(s.playback.shuffle && !s.plays_elsewhere());
+        assert!(s.playback.shuffle.is_on() && !s.plays_elsewhere());
     }
 
     #[test]

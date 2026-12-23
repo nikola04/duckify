@@ -50,6 +50,8 @@ pub enum RemoteEvent {
     /// Tracks waiting in the player's own queue; follows every `Track` that changes
     /// what plays. Some may be from an earlier run or another Spotify app.
     Waiting(Vec<TrackId>),
+    /// What the player would go on with by itself, best first.
+    Suggestions(Vec<TrackId>),
     PlayFailed(SourceError),
     /// Playback moved to another device of the account.
     Inactive,
