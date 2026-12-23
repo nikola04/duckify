@@ -454,7 +454,7 @@ pub fn build(
             .and_then(|p| p.cache_file().parent().map(|d| d.join("audio"))),
         ..LibrespotConfig::default()
     };
-    let (auth, source) = duckify_librespot::connect(ls_cfg, secrets)?;
+    let (auth, source, recommendations) = duckify_librespot::connect(ls_cfg, secrets)?;
     let auth = Arc::new(auth);
     let catalog = Cached::new(RateLimited::new(Retrying::new(WebApiCatalog::new(
         auth.clone(),
@@ -463,6 +463,7 @@ pub fn build(
     let account_cache = catalog.clone();
     let mut builder = App::builder(source, output, catalog, auth)
         .player_config(player)
+        .recommendations(Arc::new(recommendations))
         .on_sign_out(Arc::new(move || account_cache.clear()));
     // Keš na disku: liste za trenutni prikaz i sesija plejera (bez tajni).
     if let Some(p) = &paths {

@@ -9,8 +9,8 @@ use crate::services::{
 use crate::store::spawn_store;
 use duckify_domain::ports::{
     AlbumReader, ArtistReader, AudioCapture, AudioSink, AuthProvider, CatalogSearch,
-    ConnectDevices, KeyValueStore, PlaylistReader, PlaylistWriter, RemotePlayer, SavedTracks,
-    TrackReader, TrackSource,
+    ConnectDevices, KeyValueStore, PlaylistReader, PlaylistWriter, Recommendations, RemotePlayer,
+    SavedTracks, TrackReader, TrackSource,
 };
 use duckify_player::{Player, PlayerConfig};
 use std::sync::Arc;
@@ -54,6 +54,7 @@ pub struct AppBuilder<S, O, C, A> {
     search_debounce: Duration,
     store: Option<Arc<dyn KeyValueStore>>,
     remote: Option<Remote>,
+    recommendations: Option<Arc<dyn Recommendations>>,
     on_sign_out: Option<SignOutHook>,
 }
 
@@ -101,6 +102,12 @@ where
             capture,
             device_name: device_name.into(),
         });
+        self
+    }
+
+    /// Where suggested songs come from; without it nothing is suggested.
+    pub fn recommendations(mut self, source: Arc<dyn Recommendations>) -> Self {
+        self.recommendations = Some(source);
         self
     }
 
@@ -168,6 +175,7 @@ where
             session: session_tx,
             state,
             bus,
+            suggests: self.recommendations.is_some(),
             mute_volume: Arc::new(std::sync::Mutex::new(None)),
         };
         Ok(App {
@@ -201,6 +209,7 @@ impl App {
             search_debounce: Duration::from_millis(450),
             store: None,
             remote: None,
+            recommendations: None,
             on_sign_out: None,
         }
     }

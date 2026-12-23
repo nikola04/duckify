@@ -19,6 +19,7 @@ pub struct AppHandle {
     pub(crate) session: mpsc::UnboundedSender<SessionRequest>,
     pub(crate) state: watch::Receiver<AppState>,
     pub(crate) bus: EventBus,
+    pub(crate) suggests: bool,
     pub(crate) mute_volume: Arc<Mutex<Option<f32>>>,
 }
 
@@ -33,6 +34,11 @@ impl AppHandle {
     /// Kopija trenutnog stanja.
     pub fn state(&self) -> AppState {
         self.state.borrow().clone()
+    }
+
+    /// Whether there is a source of suggested songs.
+    pub fn can_suggest(&self) -> bool {
+        self.suggests
     }
 
     // --- puštanje ---
