@@ -11,6 +11,7 @@ mod instance;
 mod logging;
 mod media;
 mod null_sink;
+mod proxy;
 mod wiring;
 
 #[cfg(not(target_os = "windows"))]
@@ -52,7 +53,9 @@ fn main() -> anyhow::Result<()> {
     }
     let eq = wiring::eq_control(&cfg);
     let fade = wiring::fade_control(&args, &cfg);
-    let (app, outputs, engine) = wiring::build(&args, cfg, paths, &eq, &fade)?;
+    let secrets = wiring::secrets();
+    let proxy = std::sync::Arc::new(wiring::proxy_control(&args, &cfg, &secrets));
+    let (app, outputs, engine) = wiring::build(&args, cfg, paths, &eq, &fade, secrets, &proxy)?;
     let handle = app.handle();
 
     if args.cli {
@@ -71,7 +74,8 @@ fn main() -> anyhow::Result<()> {
         fade,
         accent_palette,
         engine,
-    );
+        proxy,
+    )?;
     #[cfg(target_os = "windows")]
     {
         let mut hooks = hooks;

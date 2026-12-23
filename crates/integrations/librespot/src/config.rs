@@ -31,6 +31,10 @@ pub struct LibrespotConfig {
     pub audio_cache: Option<PathBuf>,
     /// Gornja granica keša u bajtovima.
     pub audio_cache_limit: Option<u64>,
+    /// HTTP proxy for everything here: login, session and audio. librespot can only use
+    /// one that asks for no login (`http://host:port`). `None` = direct playback, and
+    /// the system's proxy, if it has one, for the login.
+    pub proxy: Option<String>,
 }
 
 impl Default for LibrespotConfig {
@@ -42,6 +46,7 @@ impl Default for LibrespotConfig {
             bitrate: Bitrate::B320,
             audio_cache: None,
             audio_cache_limit: Some(2 * 1024 * 1024 * 1024),
+            proxy: None,
         }
     }
 }

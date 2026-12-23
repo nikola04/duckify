@@ -90,7 +90,12 @@ impl SessionManager {
     pub(crate) async fn start(&self, token: &OAuthToken) -> Result<Session, AuthError> {
         let _guard = self.connecting.lock().await;
         let cache = Self::make_cache(&self.config).map_err(|e| AuthError::Other(e.to_string()))?;
-        let session = Session::new(SessionConfig::default(), cache);
+        let proxy = self.config.proxy.as_deref().map(str::parse).transpose();
+        let session_config = SessionConfig {
+            proxy: proxy.map_err(|_| AuthError::Other("not a valid proxy address".into()))?,
+            ..SessionConfig::default()
+        };
+        let session = Session::new(session_config, cache);
         let connect = session.connect(
             Credentials::with_access_token(token.access_token.clone()),
             false,
@@ -201,5 +206,60 @@ mod tests {
         b.succeeded();
         assert!(b.wait_left().is_none());
         assert_eq!(b.delay, BACKOFF_START);
+    }
+
+    struct NoSecrets;
+
+    impl duckify_domain::ports::SecretStore for NoSecrets {
+        fn get(&self, _: &str) -> Result<Option<String>, duckify_domain::StorageError> {
+            Ok(None)
+        }
+        fn set(&self, _: &str, _: &str) -> Result<(), duckify_domain::StorageError> {
+            Ok(())
+        }
+        fn delete(&self, _: &str) -> Result<(), duckify_domain::StorageError> {
+            Ok(())
+        }
+    }
+
+    /// Both ways out of librespot, HTTP and the access point, go through the proxy.
+    #[tokio::test]
+    async fn session_uses_the_proxy() {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        // The program does the same at its start.
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+        let proxy = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let config = LibrespotConfig {
+            proxy: Some(format!("http://{}", proxy.local_addr().unwrap())),
+            ..LibrespotConfig::default()
+        };
+        let tokens = TokenManager::for_session(&config, Arc::new(NoSecrets), Arc::default());
+        let sessions = SessionManager::new(config, Arc::new(tokens)).unwrap();
+        let token = OAuthToken {
+            access_token: "a".into(),
+            refresh_token: "r".into(),
+            expires_at: Instant::now() + Duration::from_secs(3600),
+            token_type: "Bearer".into(),
+            scopes: vec![],
+        };
+        let asked = async {
+            loop {
+                let (stream, _) = proxy.accept().await.unwrap();
+                let mut stream = BufReader::new(stream);
+                let mut line = String::new();
+                stream.read_line(&mut line).await.unwrap();
+                assert!(line.starts_with("CONNECT "), "{line}");
+                if line.starts_with("CONNECT ap.") {
+                    return;
+                }
+                assert!(line.starts_with("CONNECT apresolve."), "{line}");
+                let refusal = b"HTTP/1.1 502 Bad Gateway\r\n\r\n";
+                stream.get_mut().write_all(refusal).await.unwrap();
+            }
+        };
+        tokio::select! {
+            () = asked => {}
+            r = sessions.start(&token) => panic!("ended early: {:?}", r.err()),
+        }
     }
 }

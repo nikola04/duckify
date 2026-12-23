@@ -1,6 +1,7 @@
 //! `AuthProvider` nad librespot sesijom i OAuth tokenima.
 
 use crate::events::Events;
+use crate::http;
 use crate::session::SessionManager;
 use crate::token::{to_access_token, TokenManager};
 use duckify_domain::ports::{AccessToken, AuthObserver, AuthProvider, AuthState};
@@ -94,7 +95,7 @@ impl LibrespotAuth {
             return Ok(false);
         }
         let token = web.obtain().await?;
-        match probe(&token.access_token).await {
+        match probe(&token.access_token, web.proxy()).await {
             Some((403, _)) => {
                 tracing::warn!(
                     "Web API app answered 403: the account is not on the app's user list; \
@@ -255,13 +256,15 @@ impl AuthProvider for LibrespotAuth {
 }
 
 /// HTTP status and, when available, account ID from `GET /v1/me`.
-async fn probe(access_token: &str) -> Option<(u16, Option<String>)> {
-    let resp = reqwest::Client::new()
-        .get(PROBE_URL)
-        .bearer_auth(access_token)
-        .timeout(Duration::from_secs(10))
-        .send()
-        .await;
+async fn probe(access_token: &str, proxy: Option<&str>) -> Option<(u16, Option<String>)> {
+    let request = async {
+        let get = http::client(proxy)?.get(PROBE_URL);
+        get.bearer_auth(access_token)
+            .timeout(Duration::from_secs(10))
+            .send()
+            .await
+    };
+    let resp = request.await;
     match resp {
         Ok(r) => {
             let status = r.status().as_u16();

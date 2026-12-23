@@ -162,6 +162,8 @@ pub struct Shell {
     /// Name field of the folder being renamed in the sidebar.
     rename_field: Option<(u64, Entity<TextField>)>,
     _rename_sub: Option<Subscription>,
+    /// The proxy screen, while it is open.
+    proxy_form: Option<Entity<super::proxy::ProxyForm>>,
     /// Scroll of the lyrics view and the line it last scrolled to.
     lyrics_scroll: gpui::ScrollHandle,
     /// Song, line and full-window state the lyrics last scrolled for.
@@ -208,6 +210,7 @@ impl Shell {
             list_cache: None,
             rename_field: None,
             _rename_sub: None,
+            proxy_form: None,
             lyrics_scroll: gpui::ScrollHandle::new(),
             lyrics_line: None,
             lyrics_glide: None,
@@ -389,6 +392,18 @@ impl Shell {
         }
     }
 
+    /// The proxy screen starts from the saved settings every time it opens.
+    fn sync_proxy_form(&mut self, cx: &mut Context<Self>) {
+        if *self.vm.read(cx).route() != Route::SettingsProxy {
+            self.proxy_form = None;
+        } else if self.proxy_form.is_none() {
+            let hook = cx
+                .try_global::<crate::Hooks>()
+                .and_then(|h| h.proxy.clone());
+            self.proxy_form = hook.map(|h| cx.new(|cx| super::proxy::ProxyForm::new(h, cx)));
+        }
+    }
+
     /// Enter or Escape in the login or logout dialog; without one the key goes on.
     fn dialog_key(&mut self, confirm: bool, cx: &mut Context<Self>) {
         let Some(d) = self.vm.read(cx).auth_dialog() else {
@@ -409,6 +424,7 @@ impl Shell {
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_rename(window, cx);
+        self.sync_proxy_form(cx);
         if self.vm.read(cx).auth_dialog().is_some() && !matches!(self.last_auth, Some((_, None))) {
             // Enter and Escape belong to the dialog, not to the search field.
             self.focus.focus(window, cx);
@@ -557,8 +573,11 @@ impl Render for Shell {
                     eq,
                     crossfade,
                     engine,
+                    cx.try_global::<crate::Hooks>()
+                        .and_then(|h| h.proxy.clone()),
                 )
             }
+            Route::SettingsProxy => div().children(self.proxy_form.clone()).into_any_element(),
             Route::Saved | Route::Playlist(_) | Route::Album(_) | Route::Lyrics => {
                 div().into_any_element()
             }

@@ -5,7 +5,7 @@ use crate::config::LibrespotConfig;
 use crate::events::Events;
 use duckify_domain::ports::{AccessToken, AuthEvent, SecretStore};
 use duckify_domain::AuthError;
-use librespot_oauth::{OAuthClient, OAuthClientBuilder, OAuthError, OAuthToken};
+use librespot_oauth::OAuthToken;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
@@ -51,6 +51,7 @@ pub(crate) struct TokenManager {
     /// parallel refreshes with the same token can revoke the login.
     flight: Mutex<()>,
     port: u16,
+    proxy: Option<String>,
     events: Arc<Events>,
     /// "Login not saved" was already reported in this run.
     save_warned: AtomicBool,
@@ -104,17 +105,15 @@ impl TokenManager {
             current: Mutex::new(None),
             flight: Mutex::new(()),
             port: config.redirect_port,
+            proxy: config.proxy.clone(),
             events,
             save_warned: AtomicBool::new(false),
             cleared: AtomicU64::new(0),
         }
     }
 
-    /// Client for refreshing; the browser login is in `browser`.
-    fn client(&self) -> Result<OAuthClient, AuthError> {
-        OAuthClientBuilder::new(&self.client_id, &self.redirect_uri, SCOPES.to_vec())
-            .build()
-            .map_err(|e| AuthError::Other(e.to_string()))
+    pub(crate) fn proxy(&self) -> Option<&str> {
+        self.proxy.as_deref()
     }
 
     /// The current token, else the saved refresh token, else a browser login.
@@ -146,6 +145,7 @@ impl TokenManager {
             redirect_uri: &self.redirect_uri,
             scopes: SCOPES,
             second_step: self.secret_key == WEB_REFRESH_TOKEN_KEY,
+            proxy: self.proxy(),
         };
         let token = browser::login(&request, &self.events).await?;
         tracing::info!(key = self.secret_key, "browser login done");
@@ -177,12 +177,10 @@ impl TokenManager {
 
     async fn refresh(&self, refresh_token: &str) -> Result<OAuthToken, AuthError> {
         let cleared = self.cleared.load(Ordering::SeqCst);
-        let client = self.client()?;
-        let request = client.refresh_token_async(refresh_token);
+        let request = browser::refresh(&self.client_id, refresh_token, SCOPES, self.proxy());
         let token = tokio::time::timeout(browser::REQUEST_TIMEOUT, request)
             .await
-            .map_err(|_| AuthError::Network("no answer from Spotify".into()))?
-            .map_err(map_refresh)?;
+            .map_err(|_| AuthError::Network("no answer from Spotify".into()))??;
         if cleared != self.cleared.load(Ordering::SeqCst) {
             return Err(AuthError::Cancelled);
         }
@@ -265,19 +263,6 @@ pub(crate) fn to_access_token(t: &OAuthToken) -> AccessToken {
     }
 }
 
-/// A refresh error: Spotify's answer means the login is no longer valid; anything
-/// else (no network, timeout) is a network error and the saved login stays.
-fn map_refresh(e: OAuthError) -> AuthError {
-    match e {
-        OAuthError::ExchangeCode { e } if e.starts_with("Server returned error response") => {
-            tracing::warn!(error = %e, "Spotify rejected the refresh token");
-            AuthError::InvalidCredentials
-        }
-        OAuthError::ExchangeCode { e } => AuthError::Network(e),
-        other => AuthError::Other(other.to_string()),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -329,18 +314,6 @@ mod tests {
         web.clear().await.unwrap();
         assert_eq!(store.get(REFRESH_TOKEN_KEY).unwrap().as_deref(), Some("s"));
         assert_eq!(store.get(WEB_REFRESH_TOKEN_KEY).unwrap(), None);
-    }
-
-    #[test]
-    fn refresh_errors_keep_the_login_when_offline() {
-        let rejected = OAuthError::ExchangeCode {
-            e: "Server returned error response: invalid_grant: Refresh token revoked".into(),
-        };
-        assert_eq!(map_refresh(rejected), AuthError::InvalidCredentials);
-        let offline = OAuthError::ExchangeCode {
-            e: "Request failed".into(),
-        };
-        assert!(matches!(map_refresh(offline), AuthError::Network(_)));
     }
 
     #[tokio::test]

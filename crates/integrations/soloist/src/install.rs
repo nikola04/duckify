@@ -53,11 +53,15 @@ pub(crate) fn private_dir(dir: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-pub(crate) async fn download(dir: &Path) -> Result<(), String> {
+pub(crate) async fn download(dir: &Path, proxy: Option<reqwest::Proxy>) -> Result<(), String> {
     let archive = archive().ok_or("Spotify has no Soloist build for this computer")?;
     let url = format!("{SERVER}/{archive}");
     tracing::info!(%url, "downloading Soloist");
-    let client = reqwest::Client::builder()
+    let mut client = reqwest::Client::builder();
+    if let Some(proxy) = proxy {
+        client = client.proxy(proxy);
+    }
+    let client = client
         .https_only(true)
         .connect_timeout(Duration::from_secs(15))
         .timeout(Duration::from_secs(300))

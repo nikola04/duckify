@@ -15,6 +15,13 @@
 //!
 //! [ui]
 //! theme = "system"                    # system | dark | light
+//!
+//! [proxy]
+//! enabled = false
+//! kind = "http"                       # http | socks5
+//! host = "proxy.example.com"
+//! port = 8080
+//! # user = "name"                     # the password is in the keyring, never here
 //! ```
 //! Nepoznati ključevi se ignorišu, a polja koja fale dobijaju podrazumevane vrednosti.
 
@@ -155,6 +162,43 @@ pub struct UiConfig {
     pub language: Option<String>,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProxyKind {
+    #[default]
+    Http,
+    Socks5,
+}
+
+/// Network proxy. Its password is a secret ([`PROXY_PASSWORD_KEY`]), not a setting.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ProxyConfig {
+    /// `false` keeps the address for when it is turned on again.
+    pub enabled: bool,
+    pub kind: ProxyKind,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub host: String,
+    pub port: u16,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub user: String,
+}
+
+/// Key of the proxy password in the `SecretStore`.
+pub const PROXY_PASSWORD_KEY: &str = "proxy-password";
+
+impl Default for ProxyConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            kind: ProxyKind::default(),
+            host: String::new(),
+            port: 8080,
+            user: String::new(),
+        }
+    }
+}
+
 /// Cela konfiguracija. `version` se ne čuva ovde: dodaje ga [`ConfigStore`] pri upisu.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -164,6 +208,7 @@ pub struct Config {
     pub crossfade: CrossfadeConfig,
     pub spotify: SpotifyConfig,
     pub ui: UiConfig,
+    pub proxy: ProxyConfig,
 }
 
 impl Config {
@@ -393,6 +438,13 @@ mod tests {
                 language: Some("sr".into()),
             },
             backend: Backend::Librespot,
+            proxy: ProxyConfig {
+                enabled: true,
+                kind: ProxyKind::Socks5,
+                host: "proxy.example.com".into(),
+                port: 1080,
+                user: "nikola".into(),
+            },
         };
         s.save(&c).unwrap();
         let text = std::fs::read_to_string(s.path()).unwrap();

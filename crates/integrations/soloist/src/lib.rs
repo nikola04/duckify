@@ -43,12 +43,16 @@ pub fn can_capture() -> bool {
     capture::available()
 }
 
-#[derive(Clone, Debug)]
+// No `Debug`: the proxy holds a password.
+#[derive(Clone)]
 pub struct SoloistConfig {
     /// Program, pairing and settings.
     pub dir: PathBuf,
     /// Streamed audio.
     pub cache_dir: PathBuf,
+    /// For downloading Soloist; `None` = the system's, if it has one. Soloist has no
+    /// proxy setting, so its own connections do not use it.
+    pub proxy: Option<reqwest::Proxy>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

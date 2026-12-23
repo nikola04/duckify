@@ -25,6 +25,7 @@ mod browser;
 mod config;
 mod error;
 mod events;
+mod http;
 mod session;
 mod source;
 mod stream;

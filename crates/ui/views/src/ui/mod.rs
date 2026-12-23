@@ -11,6 +11,7 @@ pub mod lyrics;
 pub mod menu;
 pub mod notices;
 pub mod player_bar;
+pub mod proxy;
 pub mod queue;
 pub mod search;
 pub mod settings;

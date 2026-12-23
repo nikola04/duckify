@@ -223,6 +223,7 @@ pub fn render(
     eq: Option<super::equalizer::EqView>,
     crossfade: Option<std::sync::Arc<dyn crate::CrossfadeHook>>,
     engine: Option<std::sync::Arc<dyn crate::EngineHook>>,
+    proxy: Option<std::sync::Arc<dyn crate::ProxyHook>>,
 ) -> gpui::AnyElement {
     let (c, m) = (t.colors, t.metrics.clone());
     let muted = |s: String| div().text_color(c.text_muted).child(s);
@@ -403,6 +404,14 @@ pub fn render(
         .child(super::crossfade::entry(crossfade.as_ref(), shell, t))
         .when_some(engine, |d, engine| {
             d.child(super::engine::render(&engine, shell, t))
+        })
+        .when_some(proxy, |d, proxy| {
+            d.child(
+                section_label(t, t_("settings.network"))
+                    .mt(m.space_8)
+                    .px(m.space_3),
+            )
+            .child(super::proxy::entry(&proxy, shell, t))
         })
         .child(
             section_label(t, t_("settings.storage"))

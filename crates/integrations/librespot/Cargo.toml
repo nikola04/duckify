@@ -31,3 +31,4 @@ serde_json.workspace = true
 [dev-dependencies]
 duckify-domain = { workspace = true, features = ["fakes"] }
 tokio = { workspace = true, features = ["macros", "rt"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs"] }
