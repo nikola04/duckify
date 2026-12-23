@@ -19,7 +19,7 @@ pub struct ShellVm {
     history: History,
     queue_open: bool,
     /// Fresh for every opening of the queue, so it opens at what comes next.
-    queue_scroll: gpui::ScrollHandle,
+    queue_scroll: crate::ui::queue_scroll::QueueScroll,
     /// Side panels covered by the currently open panel, newest last.
     side_panel_stack: Vec<SidePanel>,
     /// Language dropdown in Settings is open.
@@ -233,7 +233,7 @@ impl ShellVm {
             state: AppState::default(),
             history: History::default(),
             queue_open: true,
-            queue_scroll: gpui::ScrollHandle::new(),
+            queue_scroll: Default::default(),
             side_panel_stack: Vec::new(),
             lang_menu_open: false,
             palette_menu_open: false,
@@ -382,7 +382,7 @@ impl ShellVm {
         self.queue_open
     }
 
-    pub fn queue_scroll(&self) -> &gpui::ScrollHandle {
+    pub fn queue_scroll(&self) -> &crate::ui::queue_scroll::QueueScroll {
         &self.queue_scroll
     }
 
@@ -650,7 +650,7 @@ impl ShellVm {
 
     fn show_queue(&mut self) {
         self.queue_open = true;
-        self.queue_scroll = gpui::ScrollHandle::new();
+        self.queue_scroll = Default::default();
     }
 
     /// Restore the panel below the active one, or close the side panel area.
