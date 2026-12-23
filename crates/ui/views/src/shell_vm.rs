@@ -400,8 +400,6 @@ impl ShellVm {
     pub fn navigate(&mut self, route: Route, cx: &mut Context<Self>) {
         if self.history.push(route) {
             self.enter_current(cx);
-            self.retry_lyrics();
-            self.ensure_lyrics(cx);
             cx.notify();
         }
     }
@@ -608,6 +606,8 @@ impl ShellVm {
 
     /// Učitava podatke za ekran na koji smo upravo stigli.
     fn enter_current(&mut self, cx: &mut Context<Self>) {
+        self.retry_lyrics();
+        self.ensure_lyrics(cx);
         match self.history.current() {
             Route::Saved => self.app.open_saved_tracks(),
             Route::Playlist(id) => self.app.open_playlist(id.clone()),
@@ -659,6 +659,8 @@ impl ShellVm {
                 self.devices = Some(self.read_outputs(cx));
             }
         } else {
+            // Only the panel closed now can lie under this one.
+            self.side_panel_stack.clear();
             if let Some(devices) = self.devices.take() {
                 self.side_panel_stack.push(SidePanel::Devices(devices));
             }
@@ -735,6 +737,7 @@ impl ShellVm {
             cx.notify();
             return;
         }
+        self.side_panel_stack.clear();
         if self.queue_open {
             self.side_panel_stack.push(SidePanel::Queue);
         }
