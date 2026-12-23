@@ -21,12 +21,14 @@ duckify-webapi.workspace = true
 duckify-storage.workspace = true
 duckify-images.workspace = true
 duckify-lyrics.workspace = true
+duckify-net.workspace = true
 duckify-media-keys.workspace = true
 # GPUI interfejs.
 duckify-views.workspace = true
 duckify-theme.workspace = true
 duckify-i18n.workspace = true
 anyhow.workspace = true
+reqwest = "0.13"
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs"] }
 tracing.workspace = true
 tracing-subscriber.workspace = true
@@ -34,6 +36,9 @@ tokio = { workspace = true, features = ["io-std", "io-util"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Threading"] }
+
+[dev-dependencies]
+tempfile = "3"
 
 [build-dependencies]
 embed-resource = "3.0.12"

@@ -180,9 +180,10 @@ impl Runner {
         self.shared.set(Status::Downloading);
         install::private_dir(&self.config.dir)?;
         let dir = self.config.dir.clone();
+        let proxy = self.config.proxy.clone();
         let (tx, done) = std::sync::mpsc::channel();
         let task = self.runtime.spawn(async move {
-            let _ = tx.send(install::download(&dir).await);
+            let _ = tx.send(install::download(&dir, proxy).await);
         });
         loop {
             match done.recv_timeout(Duration::from_millis(100)) {
@@ -432,6 +433,7 @@ exec sleep 600
         let config = SoloistConfig {
             dir: root.clone(),
             cache_dir: dir.path().join("cache"),
+            proxy: None,
         };
         let Soloist {
             mut player,

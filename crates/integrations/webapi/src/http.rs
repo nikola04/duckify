@@ -61,7 +61,16 @@ pub struct ReqwestTransport {
 
 impl ReqwestTransport {
     pub fn new() -> Result<Self, CatalogError> {
-        let client = reqwest::Client::builder()
+        Self::through(None)
+    }
+
+    /// Through this proxy; `None` = the system's, if it has one.
+    pub fn through(proxy: Option<reqwest::Proxy>) -> Result<Self, CatalogError> {
+        let mut builder = reqwest::Client::builder();
+        if let Some(proxy) = proxy {
+            builder = builder.proxy(proxy);
+        }
+        let client = builder
             .timeout(Duration::from_secs(20))
             .connect_timeout(Duration::from_secs(10))
             .user_agent(concat!("duckify/", env!("CARGO_PKG_VERSION")))

@@ -96,15 +96,14 @@ pub struct LyricsClient {
     http: reqwest::Client,
 }
 
-impl Default for LyricsClient {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl LyricsClient {
-    pub fn new() -> Self {
-        let http = reqwest::Client::builder()
+    /// `proxy`: `None` = the system's, if it has one.
+    pub fn new(proxy: Option<reqwest::Proxy>) -> Self {
+        let mut builder = reqwest::Client::builder();
+        if let Some(proxy) = proxy {
+            builder = builder.proxy(proxy);
+        }
+        let http = builder
             // LRCLIB asks clients to name themselves.
             .user_agent(concat!("Duckify/", env!("CARGO_PKG_VERSION")))
             .timeout(Duration::from_secs(12))

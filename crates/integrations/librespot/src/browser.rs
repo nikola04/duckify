@@ -7,12 +7,13 @@
 //! dropping the future frees the port at once.
 
 use crate::events::Events;
+use crate::http;
 use duckify_domain::ports::{AuthEvent, BrowserPrompt};
 use duckify_domain::AuthError;
 use librespot_oauth::OAuthToken;
-use oauth2::basic::{BasicClient, BasicErrorResponse};
+use oauth2::basic::{BasicClient, BasicErrorResponse, BasicTokenResponse};
 use oauth2::{
-    AuthUrl, AuthorizationCode, ClientId, CsrfToken, PkceCodeChallenge, RedirectUrl,
+    AuthUrl, AuthorizationCode, ClientId, CsrfToken, PkceCodeChallenge, RedirectUrl, RefreshToken,
     RequestTokenError, Scope, TokenResponse, TokenUrl,
 };
 use std::future::Future;
@@ -42,12 +43,14 @@ pub(crate) struct Login<'a> {
     pub scopes: &'a [&'a str],
     /// Second consent of the same login.
     pub second_step: bool,
+    /// See [`crate::LibrespotConfig::proxy`]; the browser itself does not use it.
+    pub proxy: Option<&'a str>,
 }
 
 /// Runs the whole browser login. Dropping the future cancels it.
 pub(crate) async fn login(req: &Login<'_>, events: &Events) -> Result<OAuthToken, AuthError> {
     // Without a network the browser would only show its own error page.
-    check_online().await?;
+    check_online(req.proxy).await?;
     let listener = TcpListener::bind(("127.0.0.1", req.port))
         .await
         .map_err(|e| {
@@ -92,18 +95,38 @@ pub(crate) async fn login(req: &Login<'_>, events: &Events) -> Result<OAuthToken
     .map_err(|_| AuthError::TimedOut)??;
     events.emit(AuthEvent::BrowserDone);
 
-    let http = oauth2::reqwest::Client::builder()
-        .timeout(REQUEST_TIMEOUT)
-        .redirect(oauth2::reqwest::redirect::Policy::none())
-        .build()
-        .map_err(|e| AuthError::Other(e.to_string()))?;
+    let http = http::oauth_client(req.proxy).map_err(|e| AuthError::Other(e.to_string()))?;
     let resp = client
         .exchange_code(AuthorizationCode::new(code))
         .set_pkce_verifier(verifier)
         .request_async(&http)
         .await
         .map_err(map_exchange)?;
-    Ok(OAuthToken {
+    Ok(to_token(&resp, req.scopes))
+}
+
+/// A new token for a saved login.
+pub(crate) async fn refresh(
+    client_id: &str,
+    refresh_token: &str,
+    scopes: &[&str],
+    proxy: Option<&str>,
+) -> Result<OAuthToken, AuthError> {
+    let other = |e: String| AuthError::Other(e);
+    let client = BasicClient::new(ClientId::new(client_id.to_string()))
+        .set_token_uri(TokenUrl::new(TOKEN_URL.into()).map_err(|e| other(e.to_string()))?);
+    let http = http::oauth_client(proxy).map_err(|e| other(e.to_string()))?;
+    let resp = client
+        .exchange_refresh_token(&RefreshToken::new(refresh_token.to_string()))
+        .request_async(&http)
+        .await
+        .map_err(map_refresh)?;
+    Ok(to_token(&resp, scopes))
+}
+
+/// `scopes`: the ones asked for, when Spotify does not list them.
+fn to_token(resp: &BasicTokenResponse, scopes: &[&str]) -> OAuthToken {
+    OAuthToken {
         access_token: resp.access_token().secret().clone(),
         refresh_token: resp
             .refresh_token()
@@ -112,15 +135,16 @@ pub(crate) async fn login(req: &Login<'_>, events: &Events) -> Result<OAuthToken
         expires_at: Instant::now() + resp.expires_in().unwrap_or(Duration::from_secs(3600)),
         token_type: "Bearer".into(),
         scopes: resp.scopes().map_or_else(
-            || req.scopes.iter().map(|s| (*s).to_string()).collect(),
+            || scopes.iter().map(|s| (*s).to_string()).collect(),
             |s| s.iter().map(|s| s.to_string()).collect(),
         ),
-    })
+    }
 }
 
 /// Any answer from Spotify counts; only a failed connection means "offline".
-async fn check_online() -> Result<(), AuthError> {
-    let r = reqwest::Client::new()
+async fn check_online(proxy: Option<&str>) -> Result<(), AuthError> {
+    let r = http::client(proxy)
+        .map_err(|e| AuthError::Other(e.to_string()))?
         .head("https://accounts.spotify.com/")
         .timeout(Duration::from_secs(10))
         .send()
@@ -289,9 +313,24 @@ fn map_exchange<E: std::error::Error + 'static>(
     }
 }
 
+/// Spotify's refusal means the saved login is no longer valid; anything else (no
+/// network, an answer from something in between) keeps it.
+fn map_refresh<E: std::error::Error + 'static>(
+    e: RequestTokenError<E, BasicErrorResponse>,
+) -> AuthError {
+    match e {
+        RequestTokenError::ServerResponse(e) => {
+            tracing::warn!(error = %e, "Spotify rejected the refresh token");
+            AuthError::InvalidCredentials
+        }
+        other => AuthError::Network(other.to_string()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use oauth2::basic::BasicErrorResponseType;
     use std::sync::{Arc, Mutex};
     use tokio::io::AsyncReadExt;
 
@@ -314,6 +353,51 @@ mod tests {
         assert_eq!(parse_redirect("/login?code=c1", "s"), None);
         assert_eq!(parse_redirect("/favicon.ico", "s"), None);
         assert_eq!(parse_redirect("", "s"), None);
+    }
+
+    #[test]
+    fn refresh_errors_keep_the_login_when_offline() {
+        type Error = RequestTokenError<std::io::Error, BasicErrorResponse>;
+        let rejected = Error::ServerResponse(BasicErrorResponse::new(
+            BasicErrorResponseType::InvalidGrant,
+            Some("Refresh token revoked".into()),
+            None,
+        ));
+        assert_eq!(map_refresh(rejected), AuthError::InvalidCredentials);
+        for offline in [
+            Error::Request(std::io::Error::other("no network")),
+            Error::Other("not JSON".into()),
+        ] {
+            assert!(matches!(map_refresh(offline), AuthError::Network(_)));
+        }
+    }
+
+    /// The whole login goes through the proxy, never around it.
+    #[tokio::test]
+    async fn login_requests_use_the_proxy() {
+        let proxy = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", proxy.local_addr().unwrap());
+        let asked = tokio::spawn(async move {
+            let mut asked = Vec::new();
+            for _ in 0..2 {
+                let (stream, _) = proxy.accept().await.unwrap();
+                let mut stream = BufReader::new(stream);
+                let mut line = String::new();
+                stream.read_line(&mut line).await.unwrap();
+                asked.push(line.trim_end().to_string());
+                let refusal = b"HTTP/1.1 502 Bad Gateway\r\n\r\n";
+                stream.get_mut().write_all(refusal).await.unwrap();
+            }
+            asked
+        });
+        let online = check_online(Some(&url)).await;
+        assert!(matches!(online, Err(AuthError::Network(_))), "{online:?}");
+        let token = refresh("id", "saved", &[], Some(&url)).await;
+        assert!(matches!(token, Err(AuthError::Network(_))));
+        assert_eq!(
+            asked.await.unwrap(),
+            ["CONNECT accounts.spotify.com:443 HTTP/1.1"; 2]
+        );
     }
 
     fn recorded() -> (Arc<Events>, Arc<Mutex<Vec<AuthEvent>>>) {
