@@ -495,8 +495,10 @@ pub fn render(
         .items_center()
         .h(m.bar_height)
         .on_hover(move |on, _, cx| hover.update(cx, |s, cx| s.set_volume_hover(*on, cx)))
-        .capture_any_mouse_down(move |_, _, cx| {
-            down.update(cx, |s, cx| s.set_volume_drag(true, cx))
+        .capture_any_mouse_down(move |e, _, cx| {
+            if e.button == MouseButton::Left {
+                down.update(cx, |s, cx| s.set_volume_drag(true, cx))
+            }
         })
         .capture_any_mouse_up(move |_, _, cx| up.update(cx, |s, cx| s.set_volume_drag(false, cx)))
         .on_mouse_up_out(MouseButton::Left, move |_, _, cx| {

@@ -699,8 +699,14 @@ impl ShellVm {
         .detach();
     }
 
-    /// Toggle the queue, remembering an open devices panel underneath it.
+    /// Toggle the queue, remembering an open devices panel underneath it. Lyrics that
+    /// fill the window make room for it.
     pub fn toggle_queue(&mut self, cx: &mut Context<Self>) {
+        let hidden = std::mem::take(&mut self.lyrics_full);
+        if hidden && self.queue_open {
+            cx.notify();
+            return;
+        }
         if self.queue_open {
             self.restore_side_panel();
             // The output may have changed while the queue covered the panel.
@@ -777,10 +783,14 @@ impl ShellVm {
         self.devices.as_ref()
     }
 
-    /// Toggle devices, remembering an open queue panel underneath it.
+    /// Toggle devices, remembering an open queue panel underneath it. Lyrics that fill
+    /// the window make room for it.
     pub fn toggle_devices(&mut self, cx: &mut Context<Self>) {
+        let hidden = std::mem::take(&mut self.lyrics_full);
         if self.devices.is_some() {
-            self.restore_side_panel();
+            if !hidden {
+                self.restore_side_panel();
+            }
             cx.notify();
             return;
         }
@@ -796,7 +806,7 @@ impl ShellVm {
 
     /// Opens the devices panel on the Connect tab, or moves the open one there.
     pub fn show_connect_devices(&mut self, cx: &mut Context<Self>) {
-        if self.devices.is_none() {
+        if self.devices.is_none() || self.lyrics_full {
             self.toggle_devices(cx);
         }
         if self.devices.as_ref().map(|d| d.tab) != Some(DevicesTab::Connect) {
