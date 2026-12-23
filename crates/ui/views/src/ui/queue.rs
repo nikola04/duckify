@@ -4,13 +4,57 @@ use super::section_label;
 use crate::shell_vm::{MenuKind, ShellVm};
 use crate::vm::{QueueEntry, QueueVm};
 use duckify_app::{AppHandle, QueueLocation};
-use duckify_components::{Cover, IconButton, IconName};
+use duckify_components::{Cover, Icon, IconButton, IconName};
 use duckify_domain::TrackId;
 use duckify_theme::Theme;
 use gpui::{
     div, prelude::*, relative, App, Div, Entity, FontWeight, MouseButton, Pixels, ScrollHandle,
     Stateful,
 };
+
+/// Name of the row's group: a suggested song shows its buttons on hover.
+const ROW_GROUP: &str = "queue-row";
+
+/// Sparkle and "Suggested", in front of the artist.
+fn mixed_in_label(t: &Theme) -> Div {
+    let (c, m) = (t.colors, t.metrics.clone());
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(m.space_1 * 2.)
+        .text_size(m.text_small)
+        .text_color(c.accent_text)
+        .child(
+            Icon::new(IconName::Sparkle)
+                .size(m.text_xs)
+                .color(c.accent_text),
+        )
+        .child(duckify_i18n::t("queue.mixed_in"))
+}
+
+/// "+" on a suggested song: adds it to the playlist that plays.
+fn add_button(id: &TrackId, shell: &Entity<ShellVm>, t: &Theme) -> IconButton {
+    let (id, shell) = (id.clone(), shell.clone());
+    IconButton::new("queue-add-suggested", IconName::Plus)
+        .size(t.metrics.bar_button)
+        .icon_size(t.metrics.icon_sm)
+        .on_click(move |w, cx| {
+            let at = w.mouse_position();
+            shell.update(cx, |s, cx| s.add_suggested(id.clone(), at, cx));
+        })
+}
+
+/// "×" on a suggested song: takes it out of the queue.
+fn drop_button(location: QueueLocation, shell: &Entity<ShellVm>, t: &Theme) -> IconButton {
+    let shell = shell.clone();
+    IconButton::new("queue-drop-suggested", IconName::Close)
+        .size(t.metrics.bar_button)
+        .icon_size(t.metrics.icon_sm)
+        .on_click(move |_, cx| {
+            shell.update(cx, |s, cx| s.remove_from_queue(location.clone(), cx));
+        })
+}
 
 /// Where a row of the list leads to.
 #[derive(Clone)]
@@ -35,6 +79,19 @@ fn entry_row(
         Place::Upcoming(location) => Some(location.clone()),
         Place::Played(_) => None,
     };
+    let buttons = location.clone().filter(|_| e.mixed_in).map(|location| {
+        div()
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .right(m.space_2)
+            .flex()
+            .items_center()
+            .invisible()
+            .group_hover(ROW_GROUP, |s| s.visible())
+            .child(add_button(&e.id, shell, t))
+            .child(drop_button(location, shell, t))
+    });
     let row_id = match &place {
         Place::Upcoming(location) => format!("queue-{}-{location:?}", e.id),
         Place::Played(back) => format!("queue-{}-back-{back}", e.id),
@@ -43,6 +100,8 @@ fn entry_row(
     let hover = c.hover;
     div()
         .id(row_id)
+        .group(ROW_GROUP)
+        .relative()
         .cursor_pointer()
         .hover(move |s| s.bg(hover))
         .on_click(move |_, _, _| match place {
@@ -82,7 +141,12 @@ fn entry_row(
             div()
                 .flex()
                 .flex_col()
+                .flex_1()
                 .min_w(Pixels::ZERO)
+                .when(e.mixed_in, |d| {
+                    let buttons = m.bar_button * 2.;
+                    d.group_hover(ROW_GROUP, move |s| s.pr(buttons))
+                })
                 .child(
                     div()
                         .truncate()
@@ -93,12 +157,20 @@ fn entry_row(
                 )
                 .child(
                     div()
-                        .truncate()
-                        .text_size(m.text_small)
-                        .text_color(c.text_muted)
-                        .child(e.artist.clone()),
+                        .flex()
+                        .gap(m.space_2)
+                        .min_w(Pixels::ZERO)
+                        .when(e.mixed_in, |d| d.child(mixed_in_label(t)))
+                        .child(
+                            div()
+                                .truncate()
+                                .text_size(m.text_small)
+                                .text_color(c.text_muted)
+                                .child(e.artist.clone()),
+                        ),
                 ),
         )
+        .children(buttons)
 }
 
 /// A rounded section card of the side panel.
@@ -196,6 +268,16 @@ pub fn render(
                                     .child(cur.artist.clone()),
                             ),
                     );
+                if cur.mixed_in {
+                    now = now.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(mixed_in_label(t))
+                            .child(add_button(&cur.id, &shell, t)),
+                    );
+                }
             }
             None => {
                 now = now.child(

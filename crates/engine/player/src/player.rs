@@ -469,10 +469,20 @@ impl<O: AudioSink> Engine<O> {
                 }
                 self.emit(PlayerEvent::VolumeChanged(v));
             }
-            PlayerCommand::SetShuffle(on) => {
-                self.queue.set_shuffle(on);
-                self.emit(PlayerEvent::ShuffleChanged(on));
+            PlayerCommand::SetShuffle(mode) => {
+                self.queue.set_shuffle(mode);
+                self.emit(PlayerEvent::ShuffleChanged(mode));
                 self.queue_changed();
+            }
+            PlayerCommand::MixIn(items) => {
+                if self.queue.mix_in(items) {
+                    self.queue_changed();
+                }
+            }
+            PlayerCommand::KeepMixedIn(id) => {
+                if self.queue.keep_mixed_in(&id) {
+                    self.queue_changed();
+                }
             }
             PlayerCommand::SetRepeat(mode) => {
                 self.queue.set_repeat(mode);

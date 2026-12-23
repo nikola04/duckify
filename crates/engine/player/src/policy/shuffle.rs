@@ -4,6 +4,31 @@ use crate::command::QueueItem;
 use rand::seq::SliceRandom;
 use rand::Rng;
 
+/// What the shuffle button is set to.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum ShuffleMode {
+    #[default]
+    Off,
+    On,
+    /// Shuffled, with suggested songs mixed in between.
+    Smart,
+}
+
+impl ShuffleMode {
+    pub fn is_on(self) -> bool {
+        self != Self::Off
+    }
+
+    /// Off → On → Smart → Off; `smart` is false when there is nothing to suggest from.
+    pub fn cycle(self, smart: bool) -> Self {
+        match self {
+            Self::Off => Self::On,
+            Self::On if smart => Self::Smart,
+            _ => Self::Off,
+        }
+    }
+}
+
 /// Meša indekse `order` (indeksi u `items`). Sme da koristi metapodatke iz `items`.
 pub trait ShuffleStrategy: Send + Sync + std::fmt::Debug {
     fn shuffle(&self, order: &mut [usize], items: &[QueueItem], rng: &mut dyn rand::RngCore);
@@ -124,6 +149,7 @@ mod tests {
             id: TrackId::new(format!("t{i}")),
             album: None,
             artist: Some(ArtistId::new(artist)),
+            mixed_in: false,
         }
     }
 

@@ -2,6 +2,7 @@
 
 use crate::command::PlayContext;
 use crate::policy::repeat::RepeatMode;
+use crate::policy::shuffle::ShuffleMode;
 use crate::state::{PlaybackError, PlayerState};
 use duckify_domain::{AudioQuality, TrackId};
 use std::time::Duration;
@@ -21,6 +22,8 @@ pub struct QueueSnapshot {
     /// Drugačiji za svaki novi kontekst.
     pub context_id: u64,
     pub context: PlayContext,
+    /// Those of `current` and `next_in_context` that smart shuffle suggested.
+    pub mixed_in: Vec<TrackId>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -52,7 +55,7 @@ pub enum PlayerEvent {
     /// What the player itself would go on with, best first (only from a remote player).
     Suggestions(Vec<TrackId>),
     VolumeChanged(f32),
-    ShuffleChanged(bool),
+    ShuffleChanged(ShuffleMode),
     RepeatChanged(RepeatMode),
     /// Pesma nije mogla da se otvori ili dekodira; pri grešci dekodiranja plejer staje.
     TrackFailed {
