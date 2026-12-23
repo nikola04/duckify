@@ -173,18 +173,24 @@ fn quality(q: &Value, out: &mut Vec<RemoteEvent>) {
     }));
 }
 
-/// Only what was put in the queue, not the suggestions that come after it.
+/// What was put in the queue, and apart from it the suggestions that come after.
 fn waiting(message: &Value, out: &mut Vec<RemoteEvent>) {
     let Some(upcoming) = message["upcoming"].as_array() else {
         return;
     };
-    let ids = upcoming
-        .iter()
-        .filter(|e| e["source"] == "queue")
-        .filter_map(|e| e["item"]["uri"].as_str()?.strip_prefix("spotify:track:"))
-        .map(TrackId::new)
-        .collect();
-    out.push(RemoteEvent::Waiting(ids));
+    let from = |source: &str| -> Vec<TrackId> {
+        upcoming
+            .iter()
+            .filter(|e| e["source"] == source)
+            .filter_map(|e| e["item"]["uri"].as_str()?.strip_prefix("spotify:track:"))
+            .map(TrackId::new)
+            .collect()
+    };
+    out.push(RemoteEvent::Waiting(from("queue")));
+    let suggestions = from("autoplay");
+    if !suggestions.is_empty() {
+        out.push(RemoteEvent::Suggestions(suggestions));
+    }
 }
 
 fn status(message: &Value, out: &mut Vec<RemoteEvent>) {
@@ -295,7 +301,7 @@ mod tests {
     }
 
     #[test]
-    fn waiting_tracks_are_those_in_the_queue() {
+    fn waiting_tracks_and_suggestions_are_told_apart() {
         let mut p = Protocol::default();
         let entry = |source: &str, id: &str| {
             json!({"uid":"q0","source":source,
@@ -305,10 +311,10 @@ mod tests {
             "upcoming":[entry("queue", "a"), entry("queue", "b"), entry("autoplay", "c")]});
         assert_eq!(
             decode(&mut p, m),
-            [RemoteEvent::Waiting(vec![
-                TrackId::new("a"),
-                TrackId::new("b")
-            ])]
+            [
+                RemoteEvent::Waiting(vec![TrackId::new("a"), TrackId::new("b")]),
+                RemoteEvent::Suggestions(vec![TrackId::new("c")]),
+            ]
         );
     }
 

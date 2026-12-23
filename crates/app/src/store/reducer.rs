@@ -241,6 +241,7 @@ fn reduce_player(state: &mut AppState, e: PlayerEvent) {
             }
         }
         PlayerEvent::QueueChanged(q) => state.queue = q,
+        PlayerEvent::Suggestions(_) => {}
         PlayerEvent::VolumeChanged(v) => pb.volume = v,
         PlayerEvent::ShuffleChanged(s) => pb.shuffle = s,
         PlayerEvent::RepeatChanged(r) => pb.repeat = r,

@@ -1,7 +1,8 @@
 //! Red za puštanje: čista struktura bez I/O-a.
 //!
 //! Drži kontekst (album/plejlista) sa redosledom puštanja (`order`, mešan ili ne),
-//! ručni red (`up_next`, ima prednost) i istoriju.
+//! ručni red (`up_next`, ima prednost), predloge koji se puštaju kad kontekst
+//! ponestane (`suggested`) i istoriju.
 
 use crate::command::{PlayContext, QueueItem, QueueLocation};
 use crate::event::QueueSnapshot;
@@ -12,12 +13,15 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 
 const HISTORY_LIMIT: usize = 200;
+/// How much of each list a snapshot carries.
+const SNAPSHOT_LIMIT: usize = 50;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Origin {
     /// Pozicija u `order`.
     Context(usize),
     Manual,
+    Suggested,
 }
 
 #[derive(Clone, Debug)]
@@ -35,6 +39,11 @@ pub struct Queue {
     /// Poslednja pozicija u `order` koja je puštena iz konteksta.
     cursor: Option<usize>,
     up_next: VecDeque<QueueItem>,
+    /// Played once the context runs out. Not part of it: repeat and shuffle leave
+    /// these alone.
+    suggested: VecDeque<QueueItem>,
+    /// Grows with every new context.
+    context_id: u64,
     current: Option<Entry>,
     history: Vec<Entry>,
     repeat: RepeatMode,
@@ -57,6 +66,8 @@ impl Queue {
             order: Vec::new(),
             cursor: None,
             up_next: VecDeque::new(),
+            suggested: VecDeque::new(),
+            context_id: 0,
             current: None,
             history: Vec::new(),
             repeat: RepeatMode::Off,
@@ -96,6 +107,8 @@ impl Queue {
         self.push_current_to_history();
         // Pozicije u istoriji važe samo za stari kontekst.
         self.detach_history();
+        self.suggested.clear();
+        self.context_id += 1;
         self.context = context;
         self.items = items;
         if self.items.is_empty() {
@@ -120,7 +133,10 @@ impl Queue {
         if let Some(m) = self.up_next.front() {
             return Some(m);
         }
-        self.next_context_pos().map(|p| &self.items[self.order[p]])
+        match self.next_context_pos() {
+            Some(p) => Some(&self.items[self.order[p]]),
+            None => self.suggested.front(),
+        }
     }
 
     /// Prelazi na sledeću pesmu. `user = true` (dugme "Next") preskače `RepeatMode::One`.
@@ -144,7 +160,11 @@ impl Queue {
             }
             None => {
                 self.push_current_to_history();
-                None
+                self.current = self.suggested.pop_front().map(|item| Entry {
+                    item,
+                    origin: Origin::Suggested,
+                });
+                self.current()
             }
         }
     }
@@ -157,6 +177,7 @@ impl Queue {
             .up_next
             .iter()
             .chain(snapshot.next_in_context.iter())
+            .chain(snapshot.suggested.iter())
             .position(|id| id == target)?;
         for _ in 0..=steps {
             if self.advance(true)?.id == *target {
@@ -172,6 +193,7 @@ impl Queue {
         if let Some(cur) = self.current.take() {
             match cur.origin {
                 Origin::Manual => self.up_next.push_front(cur.item),
+                Origin::Suggested => self.suggested.push_front(cur.item),
                 // Da "Next" posle ovoga vrati baš na pesmu sa koje smo se vratili.
                 Origin::Context(pos) => self.cursor = pos.checked_sub(1),
             }
@@ -181,6 +203,35 @@ impl Queue {
         }
         self.current = Some(prev);
         self.current()
+    }
+
+    /// Goes back to `target`, the `back`-th track of the history counted from the most
+    /// recent one (1). The tracks in between come up again after it. `None` (and no
+    /// change) if it is not in the history.
+    pub fn back_to(&mut self, back: usize, target: &TrackId) -> Option<&QueueItem> {
+        let is_target = |i: &usize| self.history[*i].item.id == *target;
+        // The history may have moved on since the list was drawn.
+        let index = self
+            .history
+            .len()
+            .checked_sub(back)
+            .filter(|i| *i < self.history.len())
+            .filter(is_target)
+            .or_else(|| (0..self.history.len()).rev().find(is_target))?;
+        while self.history.len() > index {
+            self.previous()?;
+        }
+        self.current()
+    }
+
+    /// Adds tracks to play once the context runs out. `context_id` is the one they
+    /// were found for: `false` (and no change) if the context is another one by now.
+    pub fn suggest(&mut self, context_id: u64, items: Vec<QueueItem>) -> bool {
+        if context_id != self.context_id {
+            return false;
+        }
+        self.suggested.extend(items);
+        true
     }
 
     pub fn enqueue(&mut self, items: impl IntoIterator<Item = QueueItem>) {
@@ -211,6 +262,11 @@ impl Queue {
                     return false;
                 }
                 self.up_next.remove(index).is_some()
+            }
+            QueueLocation::Suggested { index, track_id } => {
+                let found = self.suggested.get(index);
+                found.is_some_and(|item| item.id == track_id)
+                    && self.suggested.remove(index).is_some()
             }
             QueueLocation::Context { index, track_id } => {
                 let Some(position) = self.upcoming_start().checked_add(index) else {
@@ -277,17 +333,32 @@ impl Queue {
     }
 
     pub fn snapshot(&self) -> QueueSnapshot {
+        // Repeating the context never gets to them.
+        let repeats = self.repeat == RepeatMode::All && !self.order.is_empty();
+        let suggested = if repeats { 0 } else { SNAPSHOT_LIMIT };
+        let older = self.history.len().saturating_sub(SNAPSHOT_LIMIT);
         QueueSnapshot {
+            context_id: self.context_id,
+            context: self.context.clone(),
             current: self.current().map(|i| i.id.clone()),
             up_next: self.up_next.iter().map(|i| i.id.clone()).collect(),
             next_in_context: self
                 .order
                 .iter()
                 .skip(self.upcoming_start())
-                .take(50)
+                .take(SNAPSHOT_LIMIT)
                 .map(|&i| self.items[i].id.clone())
                 .collect(),
-            history_len: self.history.len(),
+            suggested: self
+                .suggested
+                .iter()
+                .take(suggested)
+                .map(|i| i.id.clone())
+                .collect(),
+            history: self.history[older..]
+                .iter()
+                .map(|e| e.item.id.clone())
+                .collect(),
         }
     }
 
@@ -491,6 +562,83 @@ mod tests {
         q.advance(true); // t1
         assert_eq!(id(q.previous()), Some("m".into()));
         assert_eq!(id(q.advance(true)), Some("t1".into()));
+    }
+
+    fn suggest(q: &mut Queue, ids: &[&str]) {
+        let items = ids.iter().map(|i| QueueItem::new((*i).into())).collect();
+        assert!(q.suggest(q.snapshot().context_id, items));
+    }
+
+    #[test]
+    fn suggestions_play_after_the_context_and_never_mix_with_it() {
+        let mut q = q();
+        q.set_context(items(2), 0, PlayContext::None);
+        suggest(&mut q, &["s0", "s1", "s2"]);
+        q.set_shuffle(true);
+        q.set_shuffle(false);
+        assert_eq!(q.snapshot().next_in_context, vec![TrackId::new("t1")]);
+        assert_eq!(id(q.advance(false)), Some("t1".into()));
+        assert_eq!(id(q.peek_next()), Some("s0".into()));
+        assert_eq!(id(q.advance(false)), Some("s0".into()));
+        q.enqueue(vec![QueueItem::new("m".into())]);
+        assert_eq!(id(q.advance(false)), Some("m".into()));
+        assert!(q.remove(QueueLocation::Suggested {
+            index: 0,
+            track_id: "s1".into(),
+        }));
+        assert_eq!(id(q.advance_to(&"s2".into())), Some("s2".into()));
+        assert_eq!(q.advance(false), None);
+        // Found only after the end: playback can go on.
+        suggest(&mut q, &["s3"]);
+        assert_eq!(id(q.advance(true)), Some("s3".into()));
+    }
+
+    #[test]
+    fn repeat_all_goes_around_without_the_suggestions() {
+        let mut q = q();
+        q.set_context(items(2), 1, PlayContext::None);
+        suggest(&mut q, &["s0"]);
+        q.set_repeat(RepeatMode::All);
+        assert!(q.snapshot().suggested.is_empty());
+        assert_eq!(id(q.advance(false)), Some("t0".into()));
+        q.set_repeat(RepeatMode::Off);
+        assert_eq!(q.snapshot().suggested, vec![TrackId::new("s0")]);
+    }
+
+    #[test]
+    fn suggestions_belong_to_their_context() {
+        let mut q = q();
+        q.set_context(items(2), 0, PlayContext::None);
+        let old = q.snapshot().context_id;
+        suggest(&mut q, &["s0"]);
+        q.set_context(items(1), 0, PlayContext::None);
+        assert!(q.snapshot().suggested.is_empty());
+        assert!(!q.suggest(old, vec![QueueItem::new("s1".into())]));
+        assert_eq!(q.advance(false), None);
+    }
+
+    #[test]
+    fn going_back_to_an_older_track_plays_the_ones_after_it_again() {
+        let mut q = q();
+        q.set_context(items(3), 0, PlayContext::None);
+        q.enqueue(vec![QueueItem::new("m".into())]);
+        suggest(&mut q, &["s0"]);
+        for _ in 0..4 {
+            q.advance(true); // m, t1, t2, s0
+        }
+        let ids = |ids: &[&str]| ids.iter().map(|i| TrackId::new(*i)).collect::<Vec<_>>();
+        assert_eq!(q.snapshot().history, ids(&["t0", "m", "t1", "t2"]));
+        assert_eq!(id(q.back_to(4, &"t0".into())), Some("t0".into()));
+        let s = q.snapshot();
+        assert!(s.history.is_empty());
+        assert_eq!(s.up_next, ids(&["m"]));
+        assert_eq!(s.next_in_context, ids(&["t1", "t2"]));
+        assert_eq!(s.suggested, ids(&["s0"]));
+        q.advance(true); // m
+                         // The list on screen was older: the track is found by its ID.
+        assert_eq!(id(q.back_to(7, &"t0".into())), Some("t0".into()));
+        assert_eq!(q.back_to(1, &"x".into()), None);
+        assert_eq!(id(q.current()), Some("t0".into()));
     }
 
     #[test]

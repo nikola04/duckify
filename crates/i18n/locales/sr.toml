@@ -97,6 +97,8 @@ empty = "Pusti pesmu da bi se pojavila ovde."
 no_up_next = "Nema pesama u redu."
 up_next_manual = "Sledeće u redu"
 up_next = "Sledeće"
+suggested = "Slične pesme"
+history = "Prethodno pušteno"
 
 [player]
 nothing_playing = "Ništa ne svira"

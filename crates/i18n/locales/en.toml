@@ -96,6 +96,8 @@ empty = "Play a song and it will show up here."
 no_up_next = "Nothing up next."
 up_next_manual = "Next in queue"
 up_next = "Next up"
+suggested = "Similar songs"
+history = "Previously played"
 
 [player]
 nothing_playing = "Nothing playing"
