@@ -87,6 +87,7 @@ impl Protocol {
             "track_changed" if self.here() => track(&message["item"], out),
             "playback_changed" if self.here() => status(message, out),
             "position_sync" if self.here() => position(&message["position"], out),
+            "queue_changed" if self.here() => waiting(message, out),
             "volume_changed" => volume(message, out),
             "command_result" => {
                 let name = message["command"].as_str().unwrap_or_default();
@@ -168,6 +169,20 @@ fn quality(q: &Value, out: &mut Vec<RemoteEvent>) {
         }),
         _ => None,
     }));
+}
+
+/// Only what was put in the queue, not the suggestions that come after it.
+fn waiting(message: &Value, out: &mut Vec<RemoteEvent>) {
+    let Some(upcoming) = message["upcoming"].as_array() else {
+        return;
+    };
+    let ids = upcoming
+        .iter()
+        .filter(|e| e["source"] == "queue")
+        .filter_map(|e| e["item"]["uri"].as_str()?.strip_prefix("spotify:track:"))
+        .map(TrackId::new)
+        .collect();
+    out.push(RemoteEvent::Waiting(ids));
 }
 
 fn status(message: &Value, out: &mut Vec<RemoteEvent>) {
@@ -275,6 +290,24 @@ mod tests {
         );
         assert_eq!(of(json!({"tier":"unknown"})), [RemoteEvent::Quality(None)]);
         assert!(of(Value::Null).is_empty());
+    }
+
+    #[test]
+    fn waiting_tracks_are_those_in_the_queue() {
+        let mut p = Protocol::default();
+        let entry = |source: &str, id: &str| {
+            json!({"uid":"q0","source":source,
+                "item":{"uri":format!("spotify:track:{id}"),"entity_type":"track"}})
+        };
+        let m = json!({"type":"queue_changed","previous":[entry("queue", "z")],
+            "upcoming":[entry("queue", "a"), entry("queue", "b"), entry("autoplay", "c")]});
+        assert_eq!(
+            decode(&mut p, m),
+            [RemoteEvent::Waiting(vec![
+                TrackId::new("a"),
+                TrackId::new("b")
+            ])]
+        );
     }
 
     #[test]
