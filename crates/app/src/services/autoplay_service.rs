@@ -9,7 +9,7 @@ use crate::store::{Action, AppState};
 use duckify_domain::ports::{
     ArtistReader, RecommendationRequest, RecommendationSource, Recommendations,
 };
-use duckify_domain::{ArtistId, Track, TrackId};
+use duckify_domain::{ArtistId, PageReq, Track, TrackId};
 use duckify_player::{
     PlayContext, PlayerCommand, PlayerEvent, PlayerState, QueueItem, QueueSnapshot, RepeatMode,
 };
@@ -295,12 +295,13 @@ async fn similar(
     let mut tracks = Vec::new();
     for id in &artists {
         let top = match catalog.artist(id).await {
-            Ok(artist) => catalog.top_tracks(&artist).await,
+            Ok(artist) => catalog.top_tracks(&artist, PageReq::first(10)).await,
             Err(error) => Err(error),
         };
         match top {
             Ok(top) => tracks.extend(
-                top.into_iter()
+                top.items
+                    .into_iter()
                     .filter(|t| t.playable && used.insert(t.id.clone())),
             ),
             Err(error) => tracing::info!(%error, "no more tracks of the artist"),

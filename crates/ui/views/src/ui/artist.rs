@@ -4,7 +4,7 @@ use super::home::{section, section_title, tile, tile_title, TILE};
 use super::{load_failed, loading_indicator, track_list};
 use crate::shell_vm::ShellVm;
 use crate::vm::{AlbumCard, ArtistVm, PartStatus, Route};
-use duckify_app::PlayContext;
+use duckify_app::{AppHandle, PlayContext};
 use duckify_components::{Cover, IconName, PillButton, PillStyle};
 use duckify_theme::Theme;
 use gpui::{
@@ -115,7 +115,6 @@ fn album_tile(a: &AlbumCard, shell: &Entity<ShellVm>, t: &Theme) -> AnyElement {
 
 fn albums(vm: &ArtistVm, shell: &Entity<ShellVm>, t: &Theme) -> Div {
     let m = t.metrics.clone();
-    let more = shell.clone();
     div()
         .flex()
         .flex_col()
@@ -128,17 +127,40 @@ fn albums(vm: &ArtistVm, shell: &Entity<ShellVm>, t: &Theme) -> Div {
                 .px(m.space_4)
                 .children(vm.album_cards.iter().map(|a| album_tile(a, shell, t))),
         )
-        .when(vm.loading_albums, |d| {
-            d.child(loading_indicator(t, "artist-more-albums-loading"))
-        })
-        .when(vm.more_albums && !vm.loading_albums, |d| {
-            d.child(
-                div().flex().justify_center().pt(m.space_4).child(
-                    PillButton::new("artist-more-albums", duckify_i18n::t("artist.more_albums"))
-                        .on_click(move |_, cx| more.read(cx).app().more_artist_albums()),
-                ),
+        .children(show_more(
+            "artist-more-albums",
+            vm.more_albums,
+            vm.loading_albums,
+            shell,
+            t,
+            AppHandle::more_artist_albums,
+        ))
+}
+
+/// "Show more" below a list, or a spinner while more is loading.
+fn show_more(
+    id: &'static str,
+    more: bool,
+    loading: bool,
+    shell: &Entity<ShellVm>,
+    t: &Theme,
+    load: fn(&AppHandle),
+) -> Option<AnyElement> {
+    if loading {
+        return Some(loading_indicator(t, id).into_any_element());
+    }
+    let shell = shell.clone();
+    more.then(|| {
+        div()
+            .flex()
+            .justify_center()
+            .pt(t.metrics.space_4)
+            .child(
+                PillButton::new(id, duckify_i18n::t("artist.more"))
+                    .on_click(move |_, cx| load(shell.read(cx).app())),
             )
-        })
+            .into_any_element()
+    })
 }
 
 /// What a section shows until its content is here.
@@ -178,6 +200,14 @@ pub fn render(vm: &ArtistVm, shell: &Entity<ShellVm>, t: &Theme) -> impl IntoEle
                         PlayContext::Artist(vm.id.clone()),
                         shell,
                         t,
+                    ))
+                    .children(show_more(
+                        "artist-more-songs",
+                        vm.more_songs,
+                        vm.loading_songs,
+                        shell,
+                        t,
+                        AppHandle::more_artist_songs,
                     ))
                     .into_any_element()
             });

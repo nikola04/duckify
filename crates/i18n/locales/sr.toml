@@ -42,7 +42,7 @@ other = "{n} pesama"
 kind = "Izvođač"
 songs = "Pesme"
 albums = "Albumi i singlovi"
-more_albums = "Prikaži još"
+more = "Prikaži još"
 
 [home]
 show_all = "Prikaži sve"

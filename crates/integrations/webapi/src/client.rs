@@ -16,8 +16,8 @@ use duckify_domain::ports::{
     SavedTracks, TopArtists, TrackReader,
 };
 use duckify_domain::{
-    Album, AlbumDetails, AlbumId, AlbumRef, Artist, ArtistId, AuthError, CatalogError, Page,
-    PageReq, Playlist, PlaylistId, SearchKinds, SearchResults, Track, TrackId,
+    Album, AlbumDetails, AlbumId, AlbumRef, Artist, ArtistId, ArtistSongs, AuthError, CatalogError,
+    Page, PageReq, Playlist, PlaylistId, SearchKinds, SearchResults, Track, TrackId,
 };
 use url::Url;
 
@@ -26,6 +26,8 @@ pub const DEFAULT_BASE_URL: &str = "https://api.spotify.com/v1/";
 
 // Ograničenja servisa (po zahtevu).
 const SEARCH_MAX_LIMIT: u32 = 10;
+/// Search results past this one cannot be read.
+const SEARCH_MAX_RESULTS: u32 = 1000;
 const PAGE_MAX_LIMIT: u32 = 50;
 const ARTIST_ALBUMS_MAX_LIMIT: u32 = 10;
 const PLAYLIST_ITEMS_MAX_LIMIT: u32 = 100;
@@ -224,21 +226,25 @@ impl<A: AuthProvider, H: HttpTransport> ArtistReader for WebApiCatalog<A, H> {
     /// `GET /artists/{id}/top-tracks` je uklonjen u februaru 2026. Zamena:
     /// pretraga `artist:"<ime>"` (najbolji rezultati po Spotify rangiranju),
     /// zadržavaju se samo pesme na kojima izvođač zaista učestvuje.
-    async fn top_tracks(&self, artist: &Artist) -> Result<Vec<Track>, CatalogError> {
+    async fn top_tracks(
+        &self,
+        artist: &Artist,
+        page: PageReq,
+    ) -> Result<ArtistSongs, CatalogError> {
+        let page = PageReq::new(page.offset, page.limit.clamp(1, SEARCH_MAX_LIMIT));
         let name = artist.name.replace('"', "");
         let results = self
-            .search(
-                &format!("artist:\"{name}\""),
-                SearchKinds::TRACKS,
-                PageReq::first(SEARCH_MAX_LIMIT),
-            )
+            .search(&format!("artist:\"{name}\""), SearchKinds::TRACKS, page)
             .await?;
-        Ok(results
-            .tracks
-            .items
-            .into_iter()
-            .filter(|t| t.artists.iter().any(|a| a.id == artist.id))
-            .collect())
+        let found = results.tracks;
+        let next = page.offset + page.limit;
+        let more = !found.items.is_empty() && next < found.total.min(SEARCH_MAX_RESULTS);
+        let mut items = found.items;
+        items.retain(|t| t.artists.iter().any(|a| a.id == artist.id));
+        Ok(ArtistSongs {
+            items,
+            next: more.then(|| PageReq::new(next, page.limit)),
+        })
     }
 
     async fn artist_albums(

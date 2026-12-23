@@ -85,6 +85,8 @@ pub struct ArtistVm {
     pub songs: PartStatus,
     pub rows: Vec<TrackRowData>,
     pub tracks: Arc<Vec<Track>>,
+    pub more_songs: bool,
+    pub loading_songs: bool,
     pub albums: PartStatus,
     pub album_cards: Vec<AlbumCard>,
     /// Albums on the server, also those not loaded yet.
@@ -116,6 +118,8 @@ impl ArtistVm {
                 .map(|(i, t)| track_row(i + 1, t, current, liked))
                 .collect(),
             tracks,
+            more_songs: page.is_some_and(|p| p.more_songs.is_some()),
+            loading_songs: page.is_some_and(|p| p.loading_songs),
             albums: page.map_or(PartStatus::Loading, |p| PartStatus::of(&p.albums)),
             album_cards: page
                 .and_then(|p| p.albums.loaded())

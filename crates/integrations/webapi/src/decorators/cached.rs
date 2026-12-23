@@ -12,8 +12,8 @@ use duckify_domain::ports::{
     TopArtists, TrackReader,
 };
 use duckify_domain::{
-    Album, AlbumDetails, AlbumId, AlbumRef, Artist, ArtistId, CatalogError, Page, PageReq,
-    Playlist, PlaylistId, SearchKinds, SearchResults, Track, TrackId,
+    Album, AlbumDetails, AlbumId, AlbumRef, Artist, ArtistId, ArtistSongs, CatalogError, Page,
+    PageReq, Playlist, PlaylistId, SearchKinds, SearchResults, Track, TrackId,
 };
 use std::collections::HashMap;
 use std::future::Future;
@@ -48,7 +48,7 @@ enum Key {
     Album(AlbumId),
     AlbumTracks(AlbumId, PageReq),
     Artist(ArtistId),
-    TopTracks(ArtistId),
+    TopTracks(ArtistId, PageReq),
     ArtistAlbums(ArtistId, PageReq),
     MyPlaylists(PageReq),
     Playlist(PlaylistId),
@@ -61,6 +61,7 @@ enum Key {
 enum Value {
     Search(SearchResults),
     TrackList(Vec<Track>),
+    ArtistSongs(ArtistSongs),
     Album(AlbumDetails),
     TrackPage(Page<Track>),
     Artist(Artist),
@@ -249,13 +250,17 @@ impl<T: ArtistReader> ArtistReader for Cached<T> {
         .await
     }
 
-    async fn top_tracks(&self, artist: &Artist) -> Result<Vec<Track>, CatalogError> {
+    async fn top_tracks(
+        &self,
+        artist: &Artist,
+        page: PageReq,
+    ) -> Result<ArtistSongs, CatalogError> {
         self.cached(
-            Key::TopTracks(artist.id.clone()),
+            Key::TopTracks(artist.id.clone(), page),
             self.config.catalog_ttl,
-            Value::TrackList,
-            unwrap_as!(TrackList),
-            self.inner.top_tracks(artist),
+            Value::ArtistSongs,
+            unwrap_as!(ArtistSongs),
+            self.inner.top_tracks(artist, page),
         )
         .await
     }

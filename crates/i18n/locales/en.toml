@@ -41,7 +41,7 @@ other = "{n} songs"
 kind = "Artist"
 songs = "Songs"
 albums = "Albums and singles"
-more_albums = "Show more"
+more = "Show more"
 
 [home]
 show_all = "Show all"
