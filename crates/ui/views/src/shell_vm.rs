@@ -593,7 +593,8 @@ impl ShellVm {
                 }
             }
             Route::Settings => self.measure_cache(cx),
-            Route::Search | Route::SettingsEqualizer | Route::Lyrics => {}
+            Route::Search | Route::SettingsEqualizer | Route::SettingsCrossfade | Route::Lyrics => {
+            }
         }
     }
 

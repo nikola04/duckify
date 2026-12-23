@@ -237,7 +237,9 @@ mixer/src/
 
 - **`Mixer`** has two decks. Near the end of a track, `preload` opens the next `PcmStream` on deck B, and `CrossfadeCurve` blends A→B.
 - **Strategy `CrossfadeCurve`:** `NoFade` (gapless), `Linear`, `EqualPower` (sin/cos, no volume dip in the middle).
-- **Rule:** if both tracks are from the same album, `NoFade` (gapless) is used. The decision is made by `FadePolicy`, not by Mixer (Single Responsibility).
+- **Rule:** if both tracks are from the same album, `NoFade` (gapless) is used. The decision is made by `FadePolicy`, not by Mixer (Single Responsibility). The overlap is also at most half of the shorter track.
+- **`FadeControl`** is the on/off switch and duration shared with Settings. `FadePolicy` reads it when the next track is prepared, so a change applies without a restart.
+- **`smart`** (mixer) decides a transition from the loudness of the end of one track and the start of the next; the player measures both on its own thread (`duckify-measure`), in memory only, before the next track is put on deck B. If that fails, the chosen duration is used.
 - **Volume:** software gain in `f32` with smooth changes (no "clicks").
 
 ### 4.3 `engine/audio-out`: output without stalls

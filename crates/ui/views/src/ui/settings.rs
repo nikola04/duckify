@@ -27,6 +27,57 @@ pub(super) fn row(t: &Theme, label: &str, value: impl IntoElement) -> Div {
         .child(value)
 }
 
+/// Row that opens a screen of its own, with the current choice next to the arrow.
+pub(super) fn nav_row(
+    id: &'static str,
+    label: &str,
+    value: Option<String>,
+    route: Route,
+    shell: &Entity<ShellVm>,
+    t: &Theme,
+) -> impl IntoElement {
+    let (c, m) = (t.colors, t.metrics.clone());
+    let shell = shell.clone();
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(m.space_4)
+        .w_full()
+        .mx(-m.space_2)
+        .pl(m.space_4 + m.space_1)
+        .pr(m.space_3)
+        .h(m.pill_height + px(4.))
+        .rounded(m.radius_md)
+        .text_size(m.text_base)
+        .focusable()
+        .focus(|style| style.bg(c.hover))
+        .cursor_pointer()
+        .hover(|d| d.bg(c.hover))
+        .child(div().text_color(c.text).child(label.to_string()))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(m.space_2)
+                .when_some(value, |d, value| {
+                    d.child(
+                        div()
+                            .text_size(m.text_small)
+                            .text_color(c.text_muted)
+                            .child(value),
+                    )
+                })
+                .child(
+                    Icon::new(IconName::ChevronRight)
+                        .size(m.icon_sm)
+                        .color(c.text_muted),
+                ),
+        )
+        .on_click(move |_, _, cx| shell.update(cx, |s, cx| s.navigate(route.clone(), cx)))
+}
+
 /// Right side of the account row: what can be done now, one clear step at a time.
 fn account_action(action: &AccountAction, shell: &Entity<ShellVm>, t: &Theme) -> Div {
     let m = t.metrics.clone();
@@ -167,8 +218,10 @@ pub fn render(
     lang_menu_open: bool,
     palette_menu_open: bool,
     eq_screen_open: bool,
+    crossfade_screen_open: bool,
     cache: Option<(std::path::PathBuf, Option<u64>)>,
     eq: Option<super::equalizer::EqView>,
+    crossfade: Option<std::sync::Arc<dyn crate::CrossfadeHook>>,
     engine: Option<std::sync::Arc<dyn crate::EngineHook>>,
 ) -> gpui::AnyElement {
     let (c, m) = (t.colors, t.metrics.clone());
@@ -179,6 +232,13 @@ pub fn render(
             return super::equalizer::render(eq, shell, t);
         }
         return div().into_any_element();
+    }
+
+    if crossfade_screen_open {
+        return match crossfade.as_ref() {
+            Some(crossfade) => super::crossfade::render(crossfade, t),
+            None => div().into_any_element(),
+        };
     }
 
     let account_action = account_action(&vm.action, shell, t);
@@ -331,36 +391,16 @@ pub fn render(
             muted(vm.device.clone()).text_size(m.text_small),
         ))
         .when_some(eq, |d, _eq| {
-            let open_eq = shell.clone();
-            d.child(
-                div()
-                    .id("settings-equalizer")
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(m.space_4)
-                    .w_full()
-                    .mx(-m.space_2)
-                    .pl(m.space_4 + m.space_1)
-                    .pr(m.space_3)
-                    .h(m.pill_height + px(4.))
-                    .rounded(m.radius_md)
-                    .text_size(m.text_base)
-                    .focusable()
-                    .focus(|style| style.bg(c.hover))
-                    .cursor_pointer()
-                    .hover(|d| d.bg(c.hover))
-                    .child(div().text_color(c.text).child(t_("settings.equalizer")))
-                    .child(
-                        Icon::new(IconName::ChevronRight)
-                            .size(m.icon_sm)
-                            .color(c.text_muted),
-                    )
-                    .on_click(move |_, _, cx| {
-                        open_eq.update(cx, |s, cx| s.navigate(Route::SettingsEqualizer, cx))
-                    }),
-            )
+            d.child(nav_row(
+                "settings-equalizer",
+                &t_("settings.equalizer"),
+                None,
+                Route::SettingsEqualizer,
+                shell,
+                t,
+            ))
         })
+        .child(super::crossfade::entry(crossfade.as_ref(), shell, t))
         .when_some(engine, |d, engine| {
             d.child(super::engine::render(&engine, shell, t))
         })

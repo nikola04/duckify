@@ -12,11 +12,13 @@ use crate::event::PlayerEvent;
 use crate::policy::shuffle::{BalancedShuffle, ShuffleStrategy};
 use crate::queue::Queue;
 use crate::remote::RemoteEngine;
+use crate::smart;
 use crate::state::{transition, Effect, Input, PlaybackError, PlayerState};
 use duckify_domain::ports::{
     AudioCapture, AudioSink, PcmStream, RemotePlayer, SinkEvent, TrackSource,
 };
 use duckify_domain::{AudioFormat, AudioQuality, SourceError, TrackId};
+use duckify_mixer::smart::Transition;
 use duckify_mixer::{FadeContext, FadePolicy, Mixer, MixerConfig, MixerEvent};
 use std::collections::VecDeque;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
@@ -69,6 +71,8 @@ pub(crate) enum Msg {
         purpose: Purpose,
         track: TrackId,
         result: Result<Box<dyn PcmStream>, SourceError>,
+        /// Smart crossfade only: how to go over to this track.
+        measured: Option<Transition>,
     },
     Shutdown,
 }
@@ -77,6 +81,8 @@ struct LoadReq {
     generation: u64,
     purpose: Purpose,
     track: TrackId,
+    /// Smart crossfade: measure the transition from this track.
+    after: Option<TrackId>,
 }
 
 /// Jeftin, klonirajući način da se šalju komande plejeru.
@@ -114,31 +120,18 @@ impl Player {
         let (ev_tx, ev_rx) = mpsc::channel::<PlayerEvent>();
         let (load_tx, load_rx) = mpsc::channel::<LoadReq>();
 
-        let loader_tx = tx.clone();
-        std::thread::Builder::new()
-            .name("duckify-loader".into())
-            .spawn(move || {
-                let mut waiting = VecDeque::new();
-                while let Some(req) = next_request(&load_rx, &mut waiting) {
-                    let _span = tracing::debug_span!("open", track = %req.track).entered();
-                    let result = source.open(&req.track);
-                    let msg = Msg::Loaded {
-                        generation: req.generation,
-                        purpose: req.purpose,
-                        track: req.track,
-                        result,
-                    };
-                    if loader_tx.send(msg).is_err() {
-                        break;
-                    }
-                }
-            })?;
+        // Measuring reads much more than opening does, so it has its own thread: a
+        // track the user picks meanwhile does not wait for it.
+        let (measure_tx, measure_rx) = mpsc::channel::<LoadReq>();
+        let source: Arc<dyn TrackSource> = Arc::new(source);
+        spawn_loader("duckify-loader", source.clone(), load_rx, tx.clone())?;
+        spawn_loader("duckify-measure", source, measure_rx, tx.clone())?;
 
         let (shutdown_tx, shutdown_done) = mpsc::sync_channel(1);
         let engine = std::thread::Builder::new()
             .name("duckify-player".into())
             .spawn(move || {
-                Engine::new(sink, config, ev_tx, load_tx).run(rx);
+                Engine::new(sink, config, ev_tx, load_tx, measure_tx).run(rx);
                 let _ = shutdown_tx.send(());
             })?;
 
@@ -205,6 +198,41 @@ impl Drop for Player {
     }
 }
 
+fn spawn_loader(
+    name: &str,
+    source: Arc<dyn TrackSource>,
+    rx: Receiver<LoadReq>,
+    tx: Sender<Msg>,
+) -> std::io::Result<()> {
+    std::thread::Builder::new()
+        .name(name.into())
+        .spawn(move || {
+            let mut waiting = VecDeque::new();
+            while let Some(req) = next_request(&rx, &mut waiting) {
+                let _span = tracing::debug_span!("open", track = %req.track).entered();
+                let opened = source.open(&req.track).and_then(|stream| match &req.after {
+                    Some(previous) => smart::prepare(source.as_ref(), previous, stream),
+                    None => Ok((stream, None)),
+                });
+                let (result, measured) = match opened {
+                    Ok((stream, measured)) => (Ok(stream), measured),
+                    Err(error) => (Err(error), None),
+                };
+                let msg = Msg::Loaded {
+                    generation: req.generation,
+                    purpose: req.purpose,
+                    track: req.track,
+                    result,
+                    measured,
+                };
+                if tx.send(msg).is_err() {
+                    break;
+                }
+            }
+        })?;
+    Ok(())
+}
+
 /// Sledeći zahtev koji još ima smisla otvoriti; `None` kad plejera više nema.
 /// Dok se jedna pesma otvara, korisnik može da preskoči još nekoliko: otvaranje
 /// svake redom bi odložilo onu koju je stvarno izabrao.
@@ -235,6 +263,8 @@ struct Engine<O: AudioSink> {
     format: AudioFormat,
     events: Sender<PlayerEvent>,
     loader: Sender<LoadReq>,
+    /// Preloads for smart crossfade.
+    measurer: Sender<LoadReq>,
     play_gen: u64,
     /// Izabrana pesma se još otvara.
     opening: bool,
@@ -257,6 +287,7 @@ impl<O: AudioSink> Engine<O> {
         mut config: PlayerConfig,
         events: Sender<PlayerEvent>,
         loader: Sender<LoadReq>,
+        measurer: Sender<LoadReq>,
     ) -> Self {
         let initial_volume = config.mixer.initial_volume;
         config.mixer.initial_volume = 1.0;
@@ -272,6 +303,7 @@ impl<O: AudioSink> Engine<O> {
             format,
             events,
             loader,
+            measurer,
             play_gen: 0,
             opening: false,
             preload_gen: 0,
@@ -339,6 +371,7 @@ impl<O: AudioSink> Engine<O> {
                 purpose: Purpose::Play,
                 track,
                 result,
+                ..
             } => {
                 if generation == self.play_gen {
                     self.opening = false;
@@ -350,9 +383,10 @@ impl<O: AudioSink> Engine<O> {
                 purpose: Purpose::Preload,
                 track,
                 result,
+                measured,
             } => {
                 if generation == self.preload_gen {
-                    self.loaded_for_preload(track, result);
+                    self.loaded_for_preload(track, result, measured);
                 }
             }
             Msg::Shutdown => {}
@@ -505,13 +539,29 @@ impl<O: AudioSink> Engine<O> {
             return;
         }
         self.preload_gen += 1;
-        let req = LoadReq {
+        let after = self
+            .mixer
+            .current()
+            .filter(|_| self.fade.wants_measurement(self.same_album(&next)))
+            .cloned();
+        let loader = if after.is_some() {
+            &self.measurer
+        } else {
+            &self.loader
+        };
+        let _ = loader.send(LoadReq {
             generation: self.preload_gen,
             purpose: Purpose::Preload,
             track: next.id.clone(),
-        };
+            after,
+        });
         self.preload_pending = Some(next);
-        let _ = self.loader.send(req);
+    }
+
+    /// Whether `next` is from the same album as the current track.
+    fn same_album(&self, next: &QueueItem) -> bool {
+        let current = self.queue.current().and_then(|c| c.album.as_ref());
+        current.is_some() && current == next.album.as_ref()
     }
 
     fn loaded_for_play(&mut self, track: TrackId, result: Result<Box<dyn PcmStream>, SourceError>) {
@@ -572,6 +622,7 @@ impl<O: AudioSink> Engine<O> {
         &mut self,
         track: TrackId,
         result: Result<Box<dyn PcmStream>, SourceError>,
+        measured: Option<Transition>,
     ) {
         let Some(item) = self.preload_pending.take().filter(|i| i.id == track) else {
             return;
@@ -580,14 +631,16 @@ impl<O: AudioSink> Engine<O> {
             Ok(stream) => {
                 self.qualities.retain(|(t, _)| *t != track);
                 self.qualities.push((track.clone(), stream.quality()));
-                let same_album = match (
-                    self.queue.current().and_then(|c| c.album.as_ref()),
-                    &item.album,
-                ) {
-                    (Some(a), Some(b)) => a == b,
-                    _ => false,
-                };
-                let plan = self.fade.decide(FadeContext { same_album });
+                let same_album = self.same_album(&item);
+                let shorter = [self.mixer.duration(), stream.duration()]
+                    .into_iter()
+                    .flatten()
+                    .min();
+                let plan = self.fade.decide(FadeContext {
+                    same_album,
+                    shorter,
+                    measured,
+                });
                 if let Err(e) = self.mixer.preload(track.clone(), stream, plan) {
                     tracing::warn!(%track, error = %e, "preload rejected");
                 }
@@ -622,6 +675,7 @@ impl<O: AudioSink> Engine<O> {
                     generation: self.play_gen,
                     purpose: Purpose::Play,
                     track,
+                    after: None,
                 });
             }
             Effect::PauseOutput => self.sink.set_paused(true),

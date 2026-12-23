@@ -159,7 +159,10 @@ fn gapless_sa_fake_track_source() {
                     events.push(ev.clone());
                     continue;
                 }
-                let plan = FadePolicy::default().decide(FadeContext { same_album: true });
+                let plan = FadePolicy::default().decide(FadeContext {
+                    same_album: true,
+                    ..FadeContext::default()
+                });
                 m.preload(id("b"), src.open(&id("b")).unwrap(), plan)
                     .unwrap();
             }
@@ -251,15 +254,16 @@ fn kasni_preload_skracuje_prelaz() {
         .unwrap();
     let mut buf = vec![0.0; 900 * 2];
     m.render(&mut buf);
-    // Ostalo je 100 ms, a prelaz traži 400 ms: prelaz traje koliko je ostalo.
+    // Ostalo je 100 ms, a prelaz traži 400 ms: prelaz traje pola od toga.
     let plan = FadePlan {
         curve: Arc::new(Linear),
         duration: Duration::from_millis(400),
+        ..FadePlan::gapless()
     };
     m.preload(id("b"), TestStream::constant(0.5, 500).boxed(), plan)
         .unwrap();
     let (out, _) = run(&mut m, 128);
-    assert_eq!(out.len() / 2, 100 + 500 - 100);
+    assert_eq!(out.len() / 2, 100 + 500 - 50);
     assert!(left(&out).iter().all(|&v| (v - 0.5).abs() < 1e-5));
 }
 
@@ -271,6 +275,7 @@ fn seek_prekida_prelaz_i_brise_traku_b() {
     let plan = FadePlan {
         curve: Arc::new(Linear),
         duration: Duration::from_millis(400),
+        ..FadePlan::gapless()
     };
     m.preload(id("b"), TestStream::counting(0.0, 2000).boxed(), plan)
         .unwrap();
@@ -420,4 +425,61 @@ fn mnogo_kratkih_pesama_ne_gubi_dogadjaje() {
         2
     );
     assert_eq!(all.iter().filter(|e| **e == MixerEvent::Drained).count(), 1);
+}
+
+#[test]
+fn overlap_of_loud_tracks_does_not_clip_and_the_rest_is_untouched() {
+    let mut m = mixer(0);
+    m.play_now(id("a"), TestStream::constant(0.9, 2000).boxed())
+        .unwrap();
+    m.preload(
+        id("b"),
+        TestStream::constant(0.9, 2000).boxed(),
+        FadePlan {
+            curve: Arc::new(EqualPower),
+            duration: Duration::from_millis(500),
+            ..FadePlan::gapless()
+        },
+    )
+    .unwrap();
+    let mut out = vec![0.0; 3500 * 2];
+    let mut at = 0;
+    while at < out.len() {
+        at += m.render(&mut out[at..]).written.max(2);
+    }
+    let peak = out.iter().fold(0.0f32, |p, s| p.max(s.abs()));
+    assert!(peak <= 1.0001, "{peak}");
+    // Before the overlap, and once the level is back after it: bit for bit.
+    assert!(out[..1500 * 2].iter().all(|s| *s == 0.9));
+    assert!(out[2250 * 2..].iter().all(|s| *s == 0.9));
+}
+
+#[test]
+fn seek_into_the_transition_still_plays_from_there() {
+    let mut m = mixer(0);
+    m.play_now(id("a"), TestStream::constant(0.5, 60_000).boxed())
+        .unwrap();
+    m.seek(Duration::from_secs(50)).unwrap();
+    // Smart crossfade would have gone over 14 s before the end.
+    m.preload(
+        id("b"),
+        TestStream::constant(0.25, 60_000).boxed(),
+        FadePlan {
+            curve: Arc::new(Linear),
+            duration: Duration::from_secs(8),
+            trim_end: Duration::from_secs(6),
+            start_at: Duration::ZERO,
+        },
+    )
+    .unwrap();
+    let mut out = vec![0.0; 10_000 * 2];
+    let mut at = 0;
+    while at < out.len() {
+        at += m.render(&mut out[at..]).written.max(2);
+        if at <= 4_990 * 2 {
+            assert_eq!(m.current(), Some(&id("a")));
+        }
+    }
+    assert!(out[..4_990 * 2].iter().all(|s| *s == 0.5));
+    assert_eq!(m.current(), Some(&id("b")));
 }

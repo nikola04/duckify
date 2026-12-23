@@ -64,6 +64,7 @@ fn render_ne_alocira() {
         FadePlan {
             curve: Arc::new(EqualPower),
             duration: Duration::from_millis(300),
+            ..FadePlan::gapless()
         },
     )
     .unwrap();

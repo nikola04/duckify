@@ -254,6 +254,19 @@ failed = "Lyrics could not be loaded: {error}"
 instrumental = "Instrumental, no words to sing along to."
 nothing_playing = "Play a song to see its lyrics."
 
+[crossfade]
+title = "Crossfade"
+off = "Off"
+fixed = "Fixed"
+fixed_about = "Every transition takes the same time."
+smart = "Smart"
+smart_about = "Duckify picks the moment and the length for each pair of songs, and skips silence between them."
+length = "Length"
+seconds = "{n} s"
+album_note = "Songs from the same album follow each other without overlapping."
+disabled_hint = "Turn it on so that the end of a song overlaps with the start of the next one."
+unavailable = "Not with Soloist. Set it in the Spotify app."
+
 [eq]
 title = "Equalizer"
 presets = "Presets"

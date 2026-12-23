@@ -51,7 +51,8 @@ fn main() -> anyhow::Result<()> {
         duckify_i18n::set_lang(lang);
     }
     let eq = wiring::eq_control(&cfg);
-    let (app, outputs, engine) = wiring::build(&args, cfg, paths, &eq)?;
+    let fade = wiring::fade_control(&args, &cfg);
+    let (app, outputs, engine) = wiring::build(&args, cfg, paths, &eq, &fade)?;
     let handle = app.handle();
 
     if args.cli {
@@ -67,6 +68,7 @@ fn main() -> anyhow::Result<()> {
         rt.handle().clone(),
         outputs,
         eq,
+        fade,
         accent_palette,
         engine,
     );

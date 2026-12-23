@@ -101,20 +101,36 @@ impl Default for AudioConfig {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CrossfadeConfig {
+    /// `false` keeps the chosen duration for when it is turned on again.
+    pub enabled: bool,
+    /// Fit each transition to the two tracks; `seconds` is then only the fallback.
+    pub smart: bool,
     /// Trajanje prelaza; 0 = bez prelaza.
     pub seconds: f32,
     pub curve: CrossfadeCurve,
 }
 
+impl Default for CrossfadeConfig {
+    /// Off through `seconds`: a file with only a duration means "on".
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            smart: false,
+            seconds: 0.0,
+            curve: CrossfadeCurve::default(),
+        }
+    }
+}
+
 impl CrossfadeConfig {
     pub const MAX_SECONDS: f32 = 12.0;
 
-    /// Da li je prelaz uključen (trajanje > 0 i kriva nije `None`).
-    pub fn enabled(&self) -> bool {
-        self.seconds > 0.0 && self.curve != CrossfadeCurve::None
+    /// Da li je prelaz uključen (`enabled`, trajanje > 0 i kriva nije `None`).
+    pub fn active(&self) -> bool {
+        self.enabled && self.seconds > 0.0 && self.curve != CrossfadeCurve::None
     }
 }
 
@@ -363,6 +379,8 @@ mod tests {
                 eq_gains: vec![3.0, 0.0, -1.5],
             },
             crossfade: CrossfadeConfig {
+                enabled: false,
+                smart: true,
                 seconds: 4.5,
                 curve: CrossfadeCurve::Linear,
             },
@@ -395,6 +413,7 @@ mod tests {
         assert_eq!(m, None);
         assert_eq!(c.crossfade.seconds, 3.0);
         assert_eq!(c.crossfade.curve, CrossfadeCurve::EqualPower);
+        assert!(c.crossfade.active());
         assert_eq!(c.audio, AudioConfig::default());
     }
 
@@ -412,7 +431,7 @@ mod tests {
         assert_eq!(c.audio.device.as_deref(), Some("DAC"));
         assert_eq!(c.crossfade.seconds, 6.0);
         assert_eq!(c.crossfade.curve, CrossfadeCurve::None);
-        assert!(!c.crossfade.enabled());
+        assert!(!c.crossfade.active());
         assert_eq!(c.ui.theme, Theme::Light);
         let text = std::fs::read_to_string(s.path()).unwrap();
         assert!(text.starts_with("version = 1"), "{text}");

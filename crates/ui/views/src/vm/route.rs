@@ -13,6 +13,8 @@ pub enum Route {
     Settings,
     /// Equalizer settings, nested under the Settings screen.
     SettingsEqualizer,
+    /// Crossfade settings, nested under the Settings screen.
+    SettingsCrossfade,
     /// Everything in the library (Liked Songs, folders, playlists).
     Library,
     /// Lyrics of the playing song, filling the main view.

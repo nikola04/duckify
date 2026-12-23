@@ -255,6 +255,19 @@ failed = "Tekst nije učitan: {error}"
 instrumental = "Instrumental, bez teksta."
 nothing_playing = "Pusti pesmu da vidiš tekst."
 
+[crossfade]
+title = "Crossfade"
+off = "Isključen"
+fixed = "Fiksni"
+fixed_about = "Svaki prelaz traje isto."
+smart = "Smart"
+smart_about = "Duckify za svaki par pesama bira trenutak i dužinu prelaza i preskače tišinu između njih."
+length = "Trajanje"
+seconds = "{n} s"
+album_note = "Pesme sa istog albuma se nastavljaju bez preklapanja."
+disabled_hint = "Uključi da bi se kraj jedne pesme preklopio sa početkom sledeće."
+unavailable = "Ne radi uz Soloist. Podešava se u Spotify aplikaciji."
+
 [eq]
 title = "Ekvilajzer"
 presets = "Predefinisane postavke"
