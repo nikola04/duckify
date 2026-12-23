@@ -329,9 +329,7 @@ pub fn render(
                 .min_w(Pixels::ZERO)
                 .gap(px(2.))
                 // Three lines are as tall as the cover.
-                .when(playing_on.is_some(), |d| {
-                    d.line_height(relative(1.25)).gap(px(1.))
-                })
+                .when(playing_on.is_some(), |d| d.line_height(relative(1.3)))
                 .child(
                     div()
                         .truncate()
