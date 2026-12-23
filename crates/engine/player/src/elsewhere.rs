@@ -177,3 +177,114 @@ impl Other {
         Some(wanted)
     }
 }
+
+/// Tracks of our queue that the other device has.
+pub(crate) struct Sent {
+    /// Given at once; it plays them one after another.
+    tracks: Vec<TrackId>,
+    /// Which of `tracks` it goes on to.
+    next: usize,
+    /// Put in that device's own queue, so it plays before `tracks` go on.
+    fed: Option<TrackId>,
+}
+
+impl Sent {
+    /// `playing` is what that device plays now, as far as it is known.
+    pub(crate) fn new(tracks: Vec<TrackId>, playing: Option<&TrackId>) -> Self {
+        let next = usize::from(playing.is_some() && playing == tracks.first());
+        Self {
+            tracks,
+            next,
+            fed: None,
+        }
+    }
+
+    pub(crate) fn fed(&self) -> Option<&TrackId> {
+        self.fed.as_ref()
+    }
+
+    pub(crate) fn feed(&mut self, track: TrackId) {
+        self.fed = Some(track);
+    }
+
+    /// The device plays `track` now; `true` = it went back to it.
+    pub(crate) fn moved_to(&mut self, track: &TrackId) -> bool {
+        if self.fed.as_ref() == Some(track) {
+            self.fed = None;
+            return false;
+        }
+        let (before, after) = self.tracks.split_at(self.next);
+        if before.last() == Some(track) {
+            return true;
+        }
+        let ahead = after.iter().position(|t| t == track);
+        let back = ahead.is_none();
+        let at = ahead
+            .map(|i| self.next + i)
+            .or_else(|| before.iter().rposition(|t| t == track));
+        let Some(at) = at else {
+            // A track of its own.
+            return false;
+        };
+        self.next = at + 1;
+        // Its own queue comes first, so what we put there did not arrive.
+        self.fed = None;
+        back
+    }
+
+    /// Whether the device plays `track` without being told: right after the current
+    /// one, or for one that is not `urgent` also later.
+    pub(crate) fn has(&self, track: &TrackId, urgent: bool) -> bool {
+        let ahead = &self.tracks[self.next..];
+        if urgent {
+            ahead.first() == Some(track)
+        } else {
+            ahead.contains(track)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn id(t: &str) -> TrackId {
+        t.into()
+    }
+
+    fn sent(tracks: &[&str]) -> Sent {
+        Sent::new(tracks.iter().map(|t| id(t)).collect(), None)
+    }
+
+    #[test]
+    fn sent_tracks_are_followed_forward_and_back() {
+        let mut s = sent(&["a", "b", "c", "a"]);
+        assert!(s.has(&id("a"), true), "not started yet");
+        assert!(!s.moved_to(&id("a")));
+        assert!(s.has(&id("b"), true));
+        // Reported again: still the first "a", not the last.
+        s.moved_to(&id("a"));
+        assert!(s.has(&id("b"), true));
+        assert!(!s.moved_to(&id("c")), "skipped one");
+        assert!(!s.has(&id("b"), false));
+        assert!(s.moved_to(&id("b")), "went back");
+        assert!(s.has(&id("c"), true));
+        assert!(!s.moved_to(&id("own")));
+        assert!(s.has(&id("c"), true));
+        assert!(s.has(&id("a"), false) && !s.has(&id("a"), true));
+    }
+
+    #[test]
+    fn track_that_was_fed_comes_before_the_rest() {
+        let mut s = Sent::new(vec![id("a"), id("b"), id("c")], Some(&id("a")));
+        s.feed(id("x"));
+        s.moved_to(&id("x"));
+        assert!(s.fed().is_none());
+        assert!(s.has(&id("b"), true));
+        // Never arrived there: the device went on without it.
+        s.feed(id("y"));
+        s.moved_to(&id("b"));
+        assert!(s.fed().is_none());
+        assert!(s.has(&id("c"), true));
+    }
+}

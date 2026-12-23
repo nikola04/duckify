@@ -237,6 +237,34 @@ impl Queue {
         self.current()
     }
 
+    /// Another device that has our queue went on to `target` by itself. Unlike with
+    /// [`Self::advance_to`], tracks queued by hand that it did not know about stay for
+    /// later, and the context may start again. `None` (and no change) if `target` is
+    /// not among the upcoming ones.
+    pub fn follow_to(&mut self, target: &TrackId) -> Option<&QueueItem> {
+        let mut waiting = VecDeque::new();
+        if !self.up_next.iter().any(|i| i.id == *target) {
+            std::mem::swap(&mut waiting, &mut self.up_next);
+        }
+        let found = if self.peek_skip().is_some_and(|i| i.id == *target) {
+            self.advance(true).is_some()
+        } else {
+            self.advance_to(target).is_some()
+        };
+        self.up_next.append(&mut waiting);
+        self.current().filter(|_| found)
+    }
+
+    /// The next track was queued by hand.
+    pub fn next_is_manual(&self) -> bool {
+        !self.up_next.is_empty()
+    }
+
+    /// The track that `previous` goes back to.
+    pub fn peek_previous(&self) -> Option<&QueueItem> {
+        self.history.last().map(|e| &e.item)
+    }
+
     /// Vraća se na prethodnu pesmu iz istorije.
     pub fn previous(&mut self) -> Option<&QueueItem> {
         let prev = self.history.pop()?;
@@ -995,6 +1023,27 @@ mod tests {
         let next = q.snapshot().next_in_context;
         assert_eq!(next.iter().filter(|t| is_suggested(t)).count(), 1);
         assert_eq!(next.last(), Some(&TrackId::new("s0")));
+    }
+
+    #[test]
+    fn following_another_device_keeps_what_it_did_not_get() {
+        let mut q = q();
+        q.set_context(items(3), 0, PlayContext::None);
+        q.enqueue([QueueItem::new("x".into()), QueueItem::new("y".into())]);
+        let next = q.snapshot().next_in_context;
+        assert_eq!(q.follow_to(&next[1]).map(|i| &i.id), Some(&next[1]));
+        assert_eq!(q.snapshot().up_next, ["x".into(), "y".into()]);
+        // One of ours that it did get.
+        assert!(q.follow_to(&"x".into()).is_some());
+        assert_eq!(q.snapshot().up_next, ["y".into()]);
+        assert!(q.follow_to(&"other".into()).is_none());
+        assert_eq!(q.snapshot().up_next, ["y".into()]);
+        // The list starts again.
+        let first = q.snapshot().history[0].clone();
+        assert!(q.follow_to(&first).is_none());
+        q.set_repeat(RepeatMode::All);
+        assert_eq!(q.follow_to(&first).map(|i| &i.id), Some(&first));
+        assert_eq!(q.snapshot().up_next, ["y".into()]);
     }
 
     #[test]

@@ -757,15 +757,15 @@ fn queue_follows_the_other_device_and_keeps_it_supplied() {
     r.play(&["a", "b", "c"]);
     r.start("a");
     r.player.send(PlayerCommand::Pause);
-    r.player.send(PlayerCommand::SentElsewhere(id("b")));
+    r.player
+        .send(PlayerCommand::SentElsewhere(vec![id("a"), id("b")]));
     r.report([RemoteEvent::Inactive]);
     phone_plays(&r, "a");
     phone_plays(&r, "b");
     queue_at(&r, "b");
     // "b" was the last one it got: near its end it gets "c".
-    let end = RemoteEvent::Position(Duration::from_secs(90));
-    r.report([RemoteEvent::Elsewhere(Box::new(end))]);
-    r.wait(|e| *e == PlayerEvent::ControlElsewhere(ConnectCommand::Enqueue(id("c"))));
+    phone_near_end(&r);
+    fed(&r, "c");
     // It is there already, so "next" only skips to it.
     r.player.send(PlayerCommand::Next);
     r.wait(|e| *e == PlayerEvent::ControlElsewhere(ConnectCommand::Next));
@@ -773,6 +773,89 @@ fn queue_follows_the_other_device_and_keeps_it_supplied() {
     r.player.send(PlayerCommand::ForgetElsewhere);
     r.player.send(PlayerCommand::Resume);
     r.expect(RemoteCommand::Play(id("c")));
+}
+
+fn phone_near_end(r: &Rig) {
+    let end = RemoteEvent::Position(Duration::from_secs(90));
+    r.report([RemoteEvent::Elsewhere(Box::new(end))]);
+}
+
+/// The phone gets `t` to play next, and nothing else before that.
+fn fed(r: &Rig, t: &str) {
+    r.wait(|e| {
+        let PlayerEvent::ControlElsewhere(c) = e else {
+            return false;
+        };
+        assert_eq!(*c, ConnectCommand::Enqueue(id(t)));
+        true
+    });
+}
+
+/// The phone has our queue, which starts with `tracks`, and plays its first track.
+fn queue_on_the_phone(tracks: &[&str], repeat: RepeatMode) -> Rig {
+    let r = rig();
+    r.player.send(PlayerCommand::SetRepeat(repeat));
+    r.play(tracks);
+    r.start(tracks[0]);
+    r.player.send(PlayerCommand::Pause);
+    let sent = tracks.iter().map(|t| id(t)).collect();
+    r.player.send(PlayerCommand::SentElsewhere(sent));
+    r.report([RemoteEvent::Inactive]);
+    phone_plays(&r, tracks[0]);
+    r
+}
+
+#[test]
+fn repeated_list_goes_on_on_the_other_device() {
+    let r = queue_on_the_phone(&["a", "b"], RepeatMode::All);
+    phone_plays(&r, "b");
+    for t in ["a", "b", "a"] {
+        phone_near_end(&r);
+        fed(&r, t);
+        phone_plays(&r, t);
+        queue_at(&r, t);
+    }
+}
+
+#[test]
+fn track_queued_while_the_other_device_plays_is_played_there() {
+    let r = queue_on_the_phone(&["a", "b", "c", "d"], RepeatMode::Off);
+    let play_next = |t| {
+        r.player
+            .send(PlayerCommand::PlayNext(vec![QueueItem::new(id(t))]))
+    };
+    play_next("x");
+    phone_near_end(&r);
+    fed(&r, "x");
+    phone_plays(&r, "x");
+    queue_at(&r, "x");
+    // It has "b". One that is in the list too comes up twice, as here.
+    play_next("d");
+    phone_near_end(&r);
+    fed(&r, "d");
+    phone_plays(&r, "d");
+    queue_at(&r, "d");
+    phone_near_end(&r);
+    phone_plays(&r, "b");
+    queue_at(&r, "b");
+
+    // Skipped to the next one on the phone, before it got ours.
+    play_next("y");
+    phone_plays(&r, "c");
+    queue_at(&r, "c");
+    phone_near_end(&r);
+    fed(&r, "y");
+}
+
+#[test]
+fn queue_goes_back_with_the_other_device() {
+    let r = queue_on_the_phone(&["a", "b", "c"], RepeatMode::Off);
+    phone_plays(&r, "b");
+    queue_at(&r, "b");
+    phone_plays(&r, "a");
+    queue_at(&r, "a");
+    r.player.send(PlayerCommand::Next);
+    sent(&r, &["b", "c"]);
 }
 
 #[test]
