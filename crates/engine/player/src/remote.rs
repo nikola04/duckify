@@ -402,6 +402,9 @@ impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
                 self.queue
                     .set_context(tracks.clone(), *start, context.clone())
             }
+            PlayerCommand::PlayFromStart { tracks, context } if !tracks.is_empty() => self
+                .queue
+                .set_context_from_start(tracks.clone(), context.clone()),
             _ => None,
         };
         if let Some(track) = track.map(|i| i.id.clone()) {

@@ -725,6 +725,12 @@ fn own_queue_plays_on_the_other_device() {
     // Chosen in a list.
     r.play(&["k", "l"]);
     sent(&r, &["k", "l"]);
+    // The play button of a list.
+    r.player.send(PlayerCommand::PlayFromStart {
+        tracks: vec![QueueItem::new(id("m")), QueueItem::new(id("n"))],
+        context: PlayContext::None,
+    });
+    sent(&r, &["m", "n"]);
     // All of it on the phone.
     r.silent();
 }
