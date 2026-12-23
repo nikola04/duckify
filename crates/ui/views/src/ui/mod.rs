@@ -1,5 +1,6 @@
 //! Prikazi: samo crtaju iz view modela i prosleđuju radnje u `ShellVm` / `AppHandle`.
 
+pub mod about;
 pub mod auth;
 pub mod crossfade;
 mod devices;

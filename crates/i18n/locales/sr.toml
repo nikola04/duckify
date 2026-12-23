@@ -268,6 +268,11 @@ album_note = "Pesme sa istog albuma se nastavljaju bez preklapanja."
 disabled_hint = "Uključi da bi se kraj jedne pesme preklopio sa početkom sledeće."
 unavailable = "Ne radi uz Soloist. Podešava se u Spotify aplikaciji."
 
+[about]
+title = "O aplikaciji"
+version = "Verzija {version}"
+source = "Kod na GitHub-u"
+
 [eq]
 title = "Ekvilajzer"
 presets = "Predefinisane postavke"

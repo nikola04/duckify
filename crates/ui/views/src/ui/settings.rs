@@ -472,6 +472,7 @@ pub fn render(
                 .into_iter()
                 .map(|(k, v)| row(t, &v, muted(k.to_string()))),
         )
+        .child(super::about::render(t))
         .into_any_element()
 }
 
