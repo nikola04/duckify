@@ -26,6 +26,11 @@ pub enum PlayerEvent {
         /// Kvalitet izvora, ako ga izvor zna.
         quality: Option<AudioQuality>,
     },
+    /// Corrected while the track plays.
+    DurationChanged {
+        track: TrackId,
+        duration: Duration,
+    },
     /// Learned, or changed, while the track plays.
     QualityChanged {
         track: TrackId,

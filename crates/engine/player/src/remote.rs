@@ -519,7 +519,7 @@ impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
             return;
         }
         if self.heard.as_ref() == Some(&id) {
-            self.duration = duration.or(self.duration);
+            self.on_duration(duration);
             return;
         }
         if self.state.track().is_none() || self.away {
@@ -534,6 +534,21 @@ impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
             tracing::info!(track = %id, "track chosen in another Spotify app");
             self.ahead.clear();
             self.now_playing(id.clone(), id, duration);
+        }
+    }
+
+    /// Soloist first reports the whole length, and a moment later the one without
+    /// the part that overlaps with the next track.
+    fn on_duration(&mut self, duration: Option<Duration>) {
+        let Some(duration) = duration.filter(|d| self.duration != Some(*d)) else {
+            return;
+        };
+        self.duration = Some(duration);
+        if self.away {
+            return;
+        }
+        if let Some(track) = self.state.track().cloned() {
+            self.emit(PlayerEvent::DurationChanged { track, duration });
         }
     }
 
