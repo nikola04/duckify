@@ -27,7 +27,7 @@ async fn retrying_recovers_from_transient_errors_with_backoff() {
     let api = Retrying::new(catalog(&http));
 
     let start = Instant::now();
-    let album = api.album(&AlbumId::new(ALBUM)).await.unwrap();
+    let album = api.album(&AlbumId::new(ALBUM)).await.unwrap().album;
     assert_eq!(album.name, "Discovery");
     assert_eq!(http.count(), 3);
     // 250 ms + 500 ms
@@ -90,7 +90,7 @@ async fn rate_limited_waits_retry_after_and_blocks_others() {
     let api = RateLimited::new(catalog(&http));
 
     let start = Instant::now();
-    let album = api.album(&AlbumId::new(ALBUM)).await.unwrap();
+    let album = api.album(&AlbumId::new(ALBUM)).await.unwrap().album;
     assert_eq!(album.name, "Discovery");
     assert_eq!(start.elapsed(), Duration::from_secs(2));
     assert_eq!(http.count(), 2);

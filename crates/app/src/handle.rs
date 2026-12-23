@@ -3,10 +3,12 @@
 //! Sve metode su neblokirajuće i mogu da se zovu iz bilo koje niti (i iz GPUI-ja).
 
 use crate::bus::EventBus;
-use crate::services::{LibraryRequest, SessionRequest};
+use crate::services::{ArtistRequest, LibraryRequest, SessionRequest};
 use crate::store::{Action, AppState};
-use duckify_domain::{AlbumId, PlaylistId, Track, TrackId};
-use duckify_player::{PlayContext, PlayerCommand, QueueItem, QueueLocation, RepeatMode};
+use duckify_domain::{AlbumId, ArtistId, PlaylistId, Track, TrackId};
+use duckify_player::{
+    PlayContext, PlayerCommand, QueueItem, QueueLocation, RepeatMode, ShuffleMode,
+};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::{mpsc, watch};
@@ -16,6 +18,7 @@ pub struct AppHandle {
     pub(crate) player: mpsc::UnboundedSender<PlayerCommand>,
     pub(crate) search: mpsc::UnboundedSender<String>,
     pub(crate) library: mpsc::UnboundedSender<LibraryRequest>,
+    pub(crate) artist: mpsc::UnboundedSender<ArtistRequest>,
     pub(crate) session: mpsc::UnboundedSender<SessionRequest>,
     pub(crate) state: watch::Receiver<AppState>,
     pub(crate) bus: EventBus,
@@ -135,13 +138,31 @@ impl AppHandle {
         }
     }
 
-    pub fn set_shuffle(&self, on: bool) {
-        self.cmd(PlayerCommand::SetShuffle(on));
+    pub fn set_shuffle(&self, mode: ShuffleMode) {
+        self.cmd(PlayerCommand::SetShuffle(mode));
     }
 
-    pub fn toggle_shuffle(&self) {
-        let on = self.state.borrow().playback.shuffle;
-        self.set_shuffle(!on);
+    /// Shuffles what plays next; smart shuffle stays if it is already on.
+    pub fn shuffle_on(&self) {
+        if !self.state.borrow().playback.shuffle.is_on() {
+            self.set_shuffle(ShuffleMode::On);
+        }
+    }
+
+    /// Off → on → smart → off.
+    pub fn cycle_shuffle(&self) {
+        let mode = self.state.borrow().playback.shuffle;
+        let next = mode.cycle(self.can_suggest());
+        if next == ShuffleMode::Smart {
+            let text = duckify_i18n::t("notice.smart_shuffle_on");
+            self.bus.publish(Action::Toast(text));
+        }
+        self.set_shuffle(next);
+    }
+
+    /// The song suggested by smart shuffle was added to the list that plays.
+    pub fn keep_suggested(&self, id: TrackId) {
+        self.cmd(PlayerCommand::KeepMixedIn(id));
     }
 
     pub fn set_repeat(&self, mode: RepeatMode) {
@@ -194,6 +215,15 @@ impl AppHandle {
         self.lib(LibraryRequest::OpenAlbum(id));
     }
 
+    pub fn open_artist(&self, id: ArtistId) {
+        let _ = self.artist.send(ArtistRequest::Open(id));
+    }
+
+    /// Next page of the open artist's albums; ignored while one is loading.
+    pub fn more_artist_albums(&self) {
+        let _ = self.artist.send(ArtistRequest::MoreAlbums);
+    }
+
     pub fn open_saved_tracks(&self) {
         self.lib(LibraryRequest::OpenSaved);
     }
@@ -227,9 +257,10 @@ impl AppHandle {
         });
     }
 
-    /// Forgets cached lists (memory and disk); they are fetched again when opened.
+    /// Forgets cached lists and artists (memory and disk); they are fetched again when opened.
     pub fn clear_list_cache(&self) {
         self.lib(LibraryRequest::ClearCache);
+        let _ = self.artist.send(ArtistRequest::ClearCache);
     }
 
     pub fn save_tracks(&self, ids: Vec<TrackId>) {

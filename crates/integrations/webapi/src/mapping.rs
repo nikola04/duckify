@@ -6,8 +6,8 @@
 
 use crate::http::HttpResponse;
 use duckify_domain::{
-    Album, AlbumId, AlbumKind, AlbumRef, Artist, ArtistId, ArtistRef, CatalogError, Image, Page,
-    PageReq, Playlist, PlaylistId, SearchResults, Track, TrackId, UserId, UserRef,
+    Album, AlbumDetails, AlbumId, AlbumKind, AlbumRef, Artist, ArtistId, ArtistRef, CatalogError,
+    Image, Page, PageReq, Playlist, PlaylistId, SearchResults, Track, TrackId, UserId, UserRef,
 };
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
@@ -219,6 +219,14 @@ struct AlbumDto {
     release_date: Option<String>,
     #[serde(default)]
     total_tracks: u32,
+}
+
+/// `GET /albums/{id}`: also carries the first 50 tracks.
+#[derive(Deserialize)]
+struct FullAlbumDto {
+    #[serde(flatten)]
+    album: AlbumDto,
+    tracks: PagingDto<TrackDto>,
 }
 
 #[derive(Deserialize)]
@@ -478,17 +486,15 @@ pub(crate) fn several_tracks(body: &str) -> Result<Vec<Track>, CatalogError> {
         .collect())
 }
 
-pub(crate) fn album(body: &str) -> Result<Album, CatalogError> {
-    parse::<AlbumDto>(body).map(map_album)
-}
-
-/// Kratka referenca iz punog albuma (za pesme albuma, koje je nemaju).
-pub(crate) fn album_ref(a: &Album) -> AlbumRef {
-    AlbumRef {
-        id: a.id.clone(),
-        name: a.name.clone(),
-        images: a.images.clone(),
-    }
+/// Pesme u odgovoru nemaju album, pa se dodaje kratka referenca na njega.
+pub(crate) fn album(body: &str) -> Result<AlbumDetails, CatalogError> {
+    let dto: FullAlbumDto = parse(body)?;
+    let album = map_album(dto.album);
+    let album_ref = album.to_ref();
+    let tracks = map_page(dto.tracks, PageReq::default(), |t| {
+        map_track(t, Some(&album_ref))
+    });
+    Ok(AlbumDetails { album, tracks })
 }
 
 /// `GET /albums/{id}/tracks`: pesme bez albuma, pa se dodaje `album`.
@@ -503,6 +509,11 @@ pub(crate) fn album_tracks(
 
 pub(crate) fn artist(body: &str) -> Result<Artist, CatalogError> {
     parse::<ArtistDto>(body).map(map_artist)
+}
+
+pub(crate) fn artist_page(body: &str, req: PageReq) -> Result<Page<Artist>, CatalogError> {
+    let dto: PagingDto<ArtistDto> = parse(body)?;
+    Ok(map_page(dto, req, |a| Some(map_artist(a))))
 }
 
 pub(crate) fn album_page(body: &str, req: PageReq) -> Result<Page<Album>, CatalogError> {

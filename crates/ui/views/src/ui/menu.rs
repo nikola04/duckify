@@ -12,6 +12,9 @@ use gpui::{
 };
 use std::rc::Rc;
 
+/// How many artists of one song the menu offers to open.
+const MAX_ARTISTS: usize = 4;
+
 type Pick = Rc<dyn Fn(&mut Window, &mut App)>;
 
 struct Item {
@@ -358,21 +361,36 @@ fn entries(kind: &MenuKind, shell: &Entity<ShellVm>, cx: &App) -> Vec<Entry> {
                     .danger(),
                 ));
             }
-            // Local files name an album that Spotify has no page for (empty ID).
-            if let Some(album) = tr
-                .album
-                .as_ref()
-                .map(|a| a.id.clone())
-                .filter(|id| !id.as_str().is_empty())
-            {
+            // Local files name artists and an album without a page (empty ID).
+            let artists: Vec<_> = tr
+                .artists
+                .iter()
+                .filter(|a| !a.id.as_str().is_empty())
+                .take(MAX_ARTISTS)
+                .collect();
+            let album = crate::vm::album_route(&tr);
+            if album.is_some() || !artists.is_empty() {
                 out.push(Entry::Separator);
+            }
+            for a in &artists {
+                let label = if artists.len() == 1 {
+                    t("menu.go_to_artist")
+                } else {
+                    duckify_i18n::tf("menu.go_to_artist_named", &[("name", &a.name)])
+                };
+                let (s, route) = (s.clone(), Route::Artist(a.id.clone()));
+                out.push(Entry::Item(
+                    Item::new(label, move |_, cx| {
+                        s.update(cx, |s, cx| s.follow(route.clone(), cx))
+                    })
+                    .icon(IconName::Artist),
+                ));
+            }
+            if let Some(album) = album {
                 let s = s.clone();
                 out.push(Entry::Item(
                     Item::new(t("menu.go_to_album"), move |_, cx| {
-                        s.update(cx, |s, cx| {
-                            s.close_menu(cx);
-                            s.navigate(Route::Album(album.clone()), cx);
-                        })
+                        s.update(cx, |s, cx| s.follow(album.clone(), cx))
                     })
                     .icon(IconName::Album),
                 ));

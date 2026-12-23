@@ -2,10 +2,10 @@
 
 use duckify_domain::ports::BrowserPrompt;
 use duckify_domain::{
-    AlbumId, AudioQuality, AuthError, Playlist, PlaylistId, SearchResults, Track, TrackId, UserId,
-    UserProfile,
+    Album, AlbumId, Artist, ArtistId, AudioQuality, AuthError, PageReq, Playlist, PlaylistId,
+    SearchResults, Track, TrackId, UserId, UserProfile,
 };
-use duckify_player::{QueueSnapshot, RepeatMode};
+use duckify_player::{QueueSnapshot, RepeatMode, ShuffleMode};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
@@ -80,7 +80,7 @@ pub struct PlaybackState {
     pub position: Duration,
     pub duration: Option<Duration>,
     pub volume: f32,
-    pub shuffle: bool,
+    pub shuffle: ShuffleMode,
     pub repeat: RepeatMode,
     pub device: Option<String>,
     /// Kvalitet trenutne pesme (format i protok), ako je poznat.
@@ -95,7 +95,7 @@ impl Default for PlaybackState {
             position: Duration::ZERO,
             duration: None,
             volume: 1.0,
-            shuffle: false,
+            shuffle: ShuffleMode::Off,
             repeat: RepeatMode::Off,
             device: None,
             quality: None,
@@ -151,6 +151,8 @@ pub enum ListSource {
 pub struct TrackList {
     pub source: ListSource,
     pub title: Option<String>,
+    /// The album itself, when the list is one (known once it is read from the server).
+    pub album: Option<Album>,
     pub tracks: Arc<Vec<Track>>,
     pub total: u32,
     pub complete: bool,
@@ -165,6 +167,7 @@ impl TrackList {
         Self {
             source,
             title,
+            album: None,
             tracks: Arc::default(),
             total: 0,
             complete: false,
@@ -174,10 +177,42 @@ impl TrackList {
     }
 }
 
+/// An artist's page. Its parts load separately, so each has its own state.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ArtistPage {
+    pub id: ArtistId,
+    pub artist: Loadable<Artist>,
+    pub songs: Loadable<Arc<Vec<Track>>>,
+    /// Albums loaded so far.
+    pub albums: Loadable<Arc<Vec<Album>>>,
+    /// How many albums the artist has on the server.
+    pub total_albums: u32,
+    /// Where the next page of albums starts (`None` = all are here).
+    pub more_albums: Option<PageReq>,
+    pub loading_albums: bool,
+}
+
+impl ArtistPage {
+    /// Nothing is known yet; everything is being loaded.
+    pub fn loading(id: ArtistId) -> Self {
+        Self {
+            id,
+            artist: Loadable::Loading,
+            songs: Loadable::Loading,
+            albums: Loadable::Loading,
+            total_albums: 0,
+            more_albums: None,
+            loading_albums: false,
+        }
+    }
+}
+
 /// Poslednja cela verzija liste (u memoriji i na disku), za trenutni prikaz.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct CachedList {
     pub title: Option<String>,
+    #[serde(default)]
+    pub album: Option<Album>,
     pub tracks: Arc<Vec<Track>>,
     pub total: u32,
     /// Dokle je lista pročitana na serveru. Više od `tracks.len()` kad je servis
@@ -216,6 +251,10 @@ impl CachedList {
 pub struct LibraryState {
     pub playlists: Loadable<Vec<Playlist>>,
     pub open: Option<TrackList>,
+    /// The artist opened last.
+    pub artist: Option<ArtistPage>,
+    /// Most listened first; empty until known.
+    pub top_artists: Arc<Vec<Artist>>,
     /// Omiljene pesme za koje znamo (iz liste omiljenih, provere ili izmene).
     pub liked: Arc<HashSet<TrackId>>,
     /// Spotify Connect devices on the account (read when the device picker opens).

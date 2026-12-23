@@ -195,7 +195,8 @@ pub enum PlayerCommand {
     Next, Previous,
     Seek(Duration),
     SetVolume(f32),
-    SetShuffle(bool),
+    SetShuffle(ShuffleMode),   // Off | On | Smart
+    MixIn(Vec<QueueItem>),     // suggested songs for smart shuffle
     SetRepeat(RepeatMode),
     Enqueue(Vec<TrackId>),
     PlayNext(Vec<TrackId>),
@@ -225,6 +226,7 @@ An `Effect` describes what needs to be done (e.g. "open the track", "start the f
 
 **Strategy:**
 - `ShuffleStrategy`: `RandomShuffle`, `SmartShuffle` (does not play the same artist twice in a row).
+- `ShuffleMode::Smart` also mixes suggested songs in after every 2 to 4 of the list. The app asks the `Recommendations` port for them (librespot: Spotify's autoplay, then song radio) and the queue marks them `mixed_in`, so they leave with smart shuffle.
 - `RepeatMode`: `Off | All | One` (an enum, because the set is closed).
 
 ### 4.2 `engine/mixer`: crossfade, gapless, volume
@@ -353,6 +355,7 @@ A second player, in case Spotify refuses the audio keys that librespot requests.
 ```
 app/src/
 ├─ services/
+│  ├─ artist_service.rs   # actor: artist page, top artists
 │  ├─ player_service.rs   # actor: PlayerCommand → Player
 │  ├─ autoplay_service.rs # actor: adds similar tracks when the queue runs low
 │  ├─ library_service.rs  # actor: library, playlists

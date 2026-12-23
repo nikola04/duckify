@@ -1,6 +1,6 @@
 //! Navigacija između ekrana sa istorijom (nazad / napred).
 
-use duckify_domain::{AlbumId, PlaylistId};
+use duckify_domain::{AlbumId, ArtistId, PlaylistId};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Route {
@@ -9,6 +9,7 @@ pub enum Route {
     Saved,
     Playlist(PlaylistId),
     Album(AlbumId),
+    Artist(ArtistId),
     Search,
     Settings,
     /// Equalizer settings, nested under the Settings screen.

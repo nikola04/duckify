@@ -22,10 +22,11 @@ pub use bus::EventBus;
 pub use error::AppError;
 pub use handle::AppHandle;
 pub use store::{
-    reduce, Action, AppState, ListSource, Loadable, Notice, PlaybackState, PlaybackStatus,
-    SearchState, SessionStatus, TrackList,
+    reduce, Action, AppState, ArtistPage, ListSource, Loadable, Notice, PlaybackState,
+    PlaybackStatus, SearchState, SessionStatus, TrackList,
 };
 
 pub use duckify_player::{
     PlayContext, PlayerCommand, PlayerConfig, QueueItem, QueueLocation, QueueSnapshot, RepeatMode,
+    ShuffleMode,
 };

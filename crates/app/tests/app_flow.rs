@@ -1,14 +1,15 @@
 //! Integracioni testovi aplikacionog sloja sa lažnim adapterima.
 
 use duckify_app::{
-    App, AppHandle, AppState, ListSource, PlayContext, PlaybackStatus, SessionStatus,
+    App, AppHandle, AppState, ListSource, PlayContext, PlaybackStatus, SessionStatus, ShuffleMode,
 };
 use duckify_domain::ports::{
     AccessToken, AuthEvent, AuthObserver, AuthProvider, AuthState, BrowserPrompt, RemoteCommand,
     RemoteEvent, RemotePlayer,
 };
 use duckify_domain::testing::{
-    fake_playlist, fake_track, FakeAuth, FakeCatalog, FakeSink, FakeTrackSource,
+    fake_playlist, fake_track, FakeAuth, FakeCatalog, FakeRecommendations, FakeSink,
+    FakeTrackSource,
 };
 use duckify_domain::{AudioFormat, AuthError, CatalogError, SourceError, TrackId, UserProfile};
 use std::sync::atomic::Ordering::SeqCst;
@@ -16,7 +17,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 fn catalog() -> Arc<FakeCatalog> {
-    let c = FakeCatalog::with_tracks(vec![
+    let mut c = FakeCatalog::with_tracks(vec![
         fake_track("t1", "Prva pesma", "ar1", "al1"),
         fake_track("t2", "Druga pesma", "ar2", "al1"),
         fake_track("t3", "Nešto treće", "ar1", "al2"),
@@ -25,6 +26,13 @@ fn catalog() -> Arc<FakeCatalog> {
         fake_playlist("p1", "Moja lista"),
         vec![TrackId::new("t1"), TrackId::new("t3")],
     );
+    // Whose other songs go on after the queue.
+    c.artists = vec![duckify_domain::Artist {
+        id: "ar1".into(),
+        name: "ar1".into(),
+        images: vec![],
+        genres: vec![],
+    }];
     Arc::new(c)
 }
 
@@ -145,13 +153,13 @@ async fn player_session_survives_restart_without_autoplay() {
         let s = until(&h, |s| s.library.open.as_ref().is_some_and(|l| l.complete)).await;
         let tracks = s.library.open.unwrap().tracks;
         h.set_volume(0.4);
-        h.set_shuffle(true);
+        h.set_shuffle(ShuffleMode::On);
         h.play(&tracks, 1, PlayContext::Playlist("p1".into()));
         until(&h, |s| {
             s.playback.status == PlaybackStatus::Playing
                 && s.playback.track == Some(TrackId::new("t3"))
                 && (s.playback.volume - 0.4).abs() < 1e-3
-                && s.playback.shuffle
+                && s.playback.shuffle == ShuffleMode::On
         })
         .await;
         h.pause();
@@ -164,7 +172,7 @@ async fn player_session_survives_restart_without_autoplay() {
     let s = until(&h, |s| {
         s.playback.track == Some(TrackId::new("t3"))
             && (s.playback.volume - 0.4).abs() < 1e-3
-            && s.playback.shuffle
+            && s.playback.shuffle == ShuffleMode::On
             && s.current_track().is_some()
     })
     .await;
@@ -430,6 +438,166 @@ async fn logout_stops_the_remote_player_and_clears_the_queue() {
     assert!(sent.try_iter().any(|c| c == RemoteCommand::Pause));
 }
 
+/// Ten songs that play, and the source of suggested ones.
+fn smart_app(store: Arc<MemKv>, source: Arc<FakeRecommendations>) -> App {
+    let mut sink = FakeSink::new(AudioFormat::CD);
+    sink.capacity = Some(AudioFormat::CD.samples_for(Duration::from_millis(300)));
+    let tracks = FakeTrackSource {
+        default_duration: Duration::from_secs(30),
+        ..FakeTrackSource::new()
+    };
+    App::builder(tracks, sink, catalog(), Arc::new(FakeAuth::default()))
+        .store(store)
+        .recommendations(source)
+        .build()
+        .unwrap()
+}
+
+fn list_songs() -> Vec<duckify_domain::Track> {
+    (0..10)
+        .map(|i| fake_track(&format!("t{i}"), &format!("Song {i}"), "ar1", "al1"))
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn smart_shuffle_mixes_in_suggested_songs_and_survives_restart() {
+    let source = Arc::new(FakeRecommendations::with_tracks(vec![
+        fake_track("t3", "Song 3", "ar1", "al1"),
+        fake_track("other-release", "SONG 4", "ar1", "al9"),
+        fake_track("s1", "New 1", "ar7", "al7"),
+        fake_track("s2", "New 2", "ar8", "al8"),
+    ]));
+    let store = Arc::new(MemKv::default());
+    {
+        let app = smart_app(store.clone(), source.clone());
+        let h = app.handle();
+        h.play(&list_songs(), 0, PlayContext::Playlist("p1".into()));
+        until(&h, |s| s.playback.status == PlaybackStatus::Playing).await;
+        h.cycle_shuffle();
+        until(&h, |s| s.playback.shuffle == ShuffleMode::On).await;
+        assert!(source.requests.lock().unwrap().is_empty());
+        h.cycle_shuffle();
+        let s = until(&h, |s| !s.queue.mixed_in.is_empty()).await;
+        assert_eq!(s.playback.shuffle, ShuffleMode::Smart);
+        assert_eq!(s.queue.mixed_in[0], TrackId::new("s1"));
+        assert!(!s.queue.next_in_context.contains(&"other-release".into()));
+        assert!(s.tracks.contains_key(&TrackId::new("s1")));
+        let asked = source.requests.lock().unwrap()[0].clone();
+        assert_eq!(
+            asked.source,
+            duckify_domain::ports::RecommendationSource::Playlist("p1".into())
+        );
+        assert_eq!(asked.seeds.len(), 10);
+
+        h.skip_to("s1".into());
+        until(&h, |s| {
+            s.playback.status == PlaybackStatus::Playing && s.playback.track == Some("s1".into())
+        })
+        .await;
+        h.pause();
+        until(&h, |s| s.playback.status == PlaybackStatus::Paused).await;
+    }
+    tokio::time::sleep(Duration::from_millis(600)).await;
+
+    let app = smart_app(store, source);
+    let h = app.handle();
+    until(&h, |s| {
+        s.playback.track == Some("s1".into()) && s.playback.shuffle == ShuffleMode::Smart
+    })
+    .await;
+    h.toggle_pause();
+    let s = until(&h, |s| s.queue.next_in_context.len() >= 10).await;
+    assert_eq!(s.queue.current, Some("s1".into()));
+    assert!(s.queue.mixed_in.contains(&"s1".into()));
+
+    // Added to the playlist: it stays when smart shuffle goes off.
+    h.keep_suggested("s1".into());
+    until(&h, |s| !s.queue.mixed_in.contains(&"s1".into())).await;
+    h.cycle_shuffle();
+    let s = until(&h, |s| s.playback.shuffle == ShuffleMode::Off).await;
+    assert_eq!(s.queue.current, Some("s1".into()));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn smart_shuffle_without_suggestions_says_so_and_keeps_playing() {
+    let source = Arc::new(FakeRecommendations {
+        fail: Some(CatalogError::Forbidden),
+        ..Default::default()
+    });
+    let app = smart_app(Arc::new(MemKv::default()), source.clone());
+    let h = app.handle();
+    h.set_shuffle(ShuffleMode::Smart);
+    h.play(&list_songs(), 0, PlayContext::SavedTracks);
+    let text = duckify_i18n::t("notice.no_suggestions");
+    until(&h, |s| s.notices.iter().any(|n| n.text == text)).await;
+    h.next();
+    h.next();
+    until(&h, |s| s.queue.history.len() == 2).await;
+    let s = until(&h, |s| s.playback.status == PlaybackStatus::Playing).await;
+    assert!(s.queue.mixed_in.is_empty());
+    assert_eq!(source.requests.lock().unwrap().len(), 1, "no request storm");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn without_a_source_the_button_has_two_states() {
+    let app = app();
+    let h = app.handle();
+    h.cycle_shuffle();
+    until(&h, |s| s.playback.shuffle == ShuffleMode::On).await;
+    h.cycle_shuffle();
+    until(&h, |s| s.playback.shuffle == ShuffleMode::Off).await;
+}
+
+/// A player that also reports what it would go on with.
+struct SuggestingRemote(ObedientRemote);
+
+impl RemotePlayer for SuggestingRemote {
+    fn send(&mut self, command: RemoteCommand) -> Result<(), SourceError> {
+        let plays = matches!(command, RemoteCommand::Play(_));
+        self.0.send(command)?;
+        if plays {
+            let songs = ["t2", "r1", "r2"].map(TrackId::new).to_vec();
+            self.0.events.push(RemoteEvent::Suggestions(songs));
+        }
+        Ok(())
+    }
+    fn poll(&mut self) -> Vec<RemoteEvent> {
+        self.0.poll()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn smart_shuffle_falls_back_to_the_players_own_suggestions() {
+    let (tx, _sent) = std::sync::mpsc::channel();
+    let remote = SuggestingRemote(ObedientRemote {
+        sent: tx,
+        events: Vec::new(),
+    });
+    let source = FakeRecommendations {
+        fail: Some(CatalogError::Forbidden),
+        ..Default::default()
+    };
+    let app = App::builder(
+        FakeTrackSource::new(),
+        FakeSink::new(AudioFormat::CD),
+        catalog(),
+        Arc::new(FakeAuth::default()),
+    )
+    .remote_player(Box::new(remote), None, "Phone")
+    .recommendations(Arc::new(source))
+    .build()
+    .unwrap();
+    let h = app.handle();
+    h.play(&list_songs(), 0, PlayContext::Playlist("p1".into()));
+    until(&h, |s| s.playback.status == PlaybackStatus::Playing).await;
+    // The player reports its songs a moment after the track.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    h.set_shuffle(ShuffleMode::Smart);
+    let s = until(&h, |s| !s.queue.mixed_in.is_empty()).await;
+    assert_eq!(s.queue.mixed_in[0], TrackId::new("r1"), "t2 is in the list");
+    assert!(s.notices.is_empty());
+}
+
 /// Login that waits in the "browser" until it is let go.
 #[derive(Default)]
 struct BrowserAuth {
@@ -679,4 +847,167 @@ async fn saved_playlists_of_another_account_go_away_after_login() {
     })
     .await;
     assert!(!store.0.lock().unwrap().contains_key("playlists"));
+}
+
+mod artists {
+    use super::*;
+    use duckify_app::ArtistPage;
+    use duckify_domain::{Album, AlbumKind, Artist};
+
+    /// `ar1` has two songs and `albums` albums.
+    fn catalog(albums: usize) -> Arc<FakeCatalog> {
+        let artist = Artist {
+            id: "ar1".into(),
+            name: "Prvi".into(),
+            images: vec![],
+            genres: vec![],
+        };
+        let mut c = FakeCatalog::with_tracks(vec![
+            fake_track("t1", "Prva pesma", "ar1", "al0"),
+            fake_track("t2", "Druga pesma", "ar2", "al0"),
+            fake_track("t3", "Nešto treće", "ar1", "al1"),
+        ]);
+        c.albums = (0..albums)
+            .map(|i| Album {
+                id: format!("al{i}").into(),
+                name: format!("Album {i}"),
+                kind: AlbumKind::Album,
+                artists: c.tracks[0].artists.clone(),
+                images: vec![],
+                release_date: Some("2020-01-01".into()),
+                total_tracks: 2,
+            })
+            .collect();
+        c.artists = vec![artist];
+        Arc::new(c)
+    }
+
+    fn app(catalog: Arc<FakeCatalog>, store: Arc<MemKv>) -> App {
+        App::builder(
+            FakeTrackSource::new(),
+            FakeSink::new(AudioFormat::CD),
+            catalog,
+            Arc::new(FakeAuth::default()),
+        )
+        .store(store)
+        .build()
+        .unwrap()
+    }
+
+    fn albums(p: &ArtistPage) -> usize {
+        p.albums.loaded().map_or(0, |a| a.len())
+    }
+
+    fn whole(s: &AppState) -> bool {
+        let p = s.library.artist.as_ref();
+        p.is_some_and(|p| p.songs.loaded().is_some() && albums(p) > 0)
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn page_loads_and_more_albums_only_when_asked() {
+        let app = app(catalog(23), Arc::default());
+        let h = app.handle();
+        h.open_artist("ar1".into());
+        let page = until(&h, whole).await.library.artist.unwrap();
+        assert_eq!(page.artist.loaded().unwrap().name, "Prvi");
+        let songs = page.songs.loaded().unwrap();
+        assert_eq!(songs.len(), 2, "samo pesme tog izvođača");
+        assert_eq!((albums(&page), page.total_albums), (10, 23));
+
+        // A second click while the page loads asks for nothing.
+        h.more_artist_albums();
+        h.more_artist_albums();
+        let s = until(&h, |s| albums(s.library.artist.as_ref().unwrap()) == 20).await;
+        assert!(s.library.artist.unwrap().more_albums.is_some());
+        h.more_artist_albums();
+        let s = until(&h, |s| albums(s.library.artist.as_ref().unwrap()) == 23).await;
+        assert!(s.library.artist.unwrap().more_albums.is_none());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn saved_page_needs_no_server_after_a_restart() {
+        let store = Arc::new(MemKv::default());
+        {
+            let app = app(catalog(12), store.clone());
+            let h = app.handle();
+            h.open_artist("ar1".into());
+            until(&h, whole).await;
+            h.more_artist_albums();
+            until(&h, |s| albums(s.library.artist.as_ref().unwrap()) == 12).await;
+            // The page is written to disk right after its last part is shown.
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        // This catalog knows nobody: everything has to come from the disk.
+        let app = app(Arc::new(FakeCatalog::default()), store);
+        let h = app.handle();
+        h.open_artist("ar1".into());
+        let page = until(&h, whole).await.library.artist.unwrap();
+        assert_eq!(albums(&page), 12);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn unknown_artist_fails_with_a_notice() {
+        let app = app(catalog(1), Arc::default());
+        let h = app.handle();
+        h.open_artist("nobody".into());
+        let s = until(&h, |s| !s.notices.is_empty()).await;
+        let s = match &s.library.artist {
+            Some(p) if matches!(p.songs, duckify_app::Loadable::Failed(_)) => s,
+            _ => {
+                until(&h, |s| {
+                    let p = s.library.artist.as_ref();
+                    p.is_some_and(|p| matches!(p.songs, duckify_app::Loadable::Failed(_)))
+                })
+                .await
+            }
+        };
+        let page = s.library.artist.unwrap();
+        assert!(matches!(page.albums, duckify_app::Loadable::Failed(_)));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn top_artists_show_from_disk_and_go_away_after_logout() {
+        let store = Arc::new(MemKv::default());
+        {
+            let app = app(catalog(1), store.clone());
+            let h = app.handle();
+            h.login();
+            until(&h, |s| s.library.top_artists.len() == 1).await;
+        }
+        let app = app(Arc::new(FakeCatalog::default()), store.clone());
+        let h = app.handle();
+        until(&h, |s| s.library.top_artists.len() == 1).await;
+        h.login();
+        until(&h, |s| matches!(s.session, SessionStatus::LoggedIn(_))).await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(h.state().library.top_artists.len(), 1, "sveže, bez zahteva");
+
+        h.logout();
+        until(&h, |s| s.library.top_artists.is_empty()).await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(!store.0.lock().unwrap().contains_key("top-artists"));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn album_page_knows_its_artists_also_after_a_restart() {
+        let store = Arc::new(MemKv::default());
+        let loaded = |s: &AppState| {
+            let l = s.library.open.as_ref();
+            l.is_some_and(|l| l.complete && l.album.is_some())
+        };
+        {
+            let app = app(catalog(1), store.clone());
+            let h = app.handle();
+            h.open_album("al0".into());
+            let list = until(&h, loaded).await.library.open.unwrap();
+            assert_eq!(list.title.as_deref(), Some("Album 0"));
+            assert_eq!(list.tracks.len(), 2);
+        }
+        let app = app(Arc::new(FakeCatalog::default()), store);
+        let h = app.handle();
+        h.open_album("al0".into());
+        let list = until(&h, loaded).await.library.open.unwrap();
+        assert_eq!(list.album.unwrap().artists[0].name, "ar1");
+        assert_eq!(list.tracks.len(), 2);
+    }
 }

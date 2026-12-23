@@ -1,9 +1,10 @@
 //! Donja traka (jedan red, providna, lebdi iznad sadržaja). Kontrole su u sredini, levo i desno
 //! su jednako široki, a napredak ima ograničenu širinu.
 
+use super::links;
 use crate::shell_vm::ShellVm;
 use crate::vm::NowPlayingVm;
-use duckify_app::{AppHandle, RepeatMode};
+use duckify_app::{AppHandle, RepeatMode, ShuffleMode};
 use duckify_components::{Cover, Icon, IconButton, IconName, ThinSlider, SPOTIFY_ICON_PATH};
 use duckify_theme::{Appearance, Theme};
 use gpui::{
@@ -302,14 +303,17 @@ pub fn render(
                         .text_size(m.text_base)
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(c.text)
-                        .child(vm.title.clone()),
+                        .child(links::title(
+                            "bar-title",
+                            vm.title.clone(),
+                            vm.album.clone(),
+                            shell,
+                        )),
                 )
                 .child(
-                    div()
-                        .truncate()
+                    links::artists("bar-artists", &vm.artists, shell, t)
                         .text_size(m.text_small)
-                        .text_color(c.text_muted)
-                        .child(vm.artist.clone()),
+                        .text_color(c.text_muted),
                 ),
         )
         .when_some(like_id, |d, id| {
@@ -334,11 +338,18 @@ pub fn render(
 
     // --- sredina: kontrole + napredak ---
     let a = app.clone();
-    let shuffle = IconButton::new("bar-shuffle", IconName::Shuffle)
-        .size(m.bar_button)
-        .icon_size(m.bar_icon)
-        .pressed(vm.shuffle)
-        .on_click(move |_, _| a.toggle_shuffle());
+    let shuffle = IconButton::new(
+        "bar-shuffle",
+        if vm.shuffle == ShuffleMode::Smart {
+            IconName::ShuffleSmart
+        } else {
+            IconName::Shuffle
+        },
+    )
+    .size(m.bar_button)
+    .icon_size(m.bar_icon)
+    .pressed(vm.shuffle.is_on())
+    .on_click(move |_, _| a.cycle_shuffle());
     let a = app.clone();
     let prev = IconButton::new("bar-prev", IconName::Previous)
         .size(m.bar_button)

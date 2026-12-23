@@ -1,12 +1,14 @@
 //! Prikazi: samo crtaju iz view modela i prosleđuju radnje u `ShellVm` / `AppHandle`.
 
 pub mod about;
+pub mod artist;
 pub mod auth;
 pub mod crossfade;
 mod devices;
 pub mod engine;
 pub mod equalizer;
 pub mod home;
+pub mod links;
 pub mod lyrics;
 pub mod menu;
 pub mod notices;

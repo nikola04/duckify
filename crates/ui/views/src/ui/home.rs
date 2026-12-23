@@ -2,11 +2,11 @@
 //! of large playlist cards, and the library as a horizontal strip (Liked Songs,
 //! folders, playlists). Playlists drag onto folders; right click opens menus.
 
-use super::{load_failed, loading_indicator};
+use super::{links, load_failed, loading_indicator};
 use crate::shell_vm::{MenuKind, ShellVm};
-use crate::vm::{LibraryEntry, PlaylistEntry, Route, SidebarVm};
+use crate::vm::{ArtistCard, LibraryEntry, PlaylistEntry, Route, SidebarVm};
 use duckify_components::{Cover, Icon, IconButton, IconName, PillButton, PillStyle, TextField};
-use duckify_domain::{AlbumId, PlaylistId};
+use duckify_domain::{ArtistRef, PlaylistId};
 use duckify_theme::{ActiveTheme, Theme};
 use gpui::{
     div, linear_color_stop, linear_gradient, prelude::*, px, AnyElement, Context, Div, Entity,
@@ -20,7 +20,7 @@ const FEATURE: Pixels = px(210.);
 /// How many playlists the "for you" row shows.
 const FEATURE_COUNT: usize = 10;
 /// Cover of a library strip card.
-const TILE: Pixels = px(148.);
+pub(super) const TILE: Pixels = px(148.);
 
 /// What the hero card shows.
 #[derive(Clone, Debug, PartialEq)]
@@ -28,11 +28,12 @@ pub enum Hero {
     /// The song that plays (or is paused) now.
     NowPlaying {
         title: String,
-        artist: String,
+        artists: Vec<ArtistRef>,
         seed: String,
         cover_url: Option<String>,
         playing: bool,
-        album: Option<AlbumId>,
+        /// Page of the album.
+        album: Option<Route>,
     },
     /// Nothing plays: Liked Songs.
     Saved,
@@ -66,7 +67,7 @@ impl Render for DragPreview {
 }
 
 /// A rounded section panel with a title row.
-fn section(title: Div, body: impl IntoElement, t: &Theme) -> Div {
+pub(super) fn section(title: Div, body: impl IntoElement, t: &Theme) -> Div {
     let (c, m) = (t.colors, t.metrics.clone());
     div()
         .flex()
@@ -79,7 +80,7 @@ fn section(title: Div, body: impl IntoElement, t: &Theme) -> Div {
         .child(body)
 }
 
-fn section_title(text: impl Into<SharedString>, t: &Theme) -> Div {
+pub(super) fn section_title(text: impl Into<SharedString>, t: &Theme) -> Div {
     let (c, m) = (t.colors, t.metrics.clone());
     div().flex().items_center().gap(m.space_3).child(
         div()
@@ -113,26 +114,27 @@ fn play_disc(id: impl Into<gpui::ElementId>, size: Pixels) -> Stateful<Div> {
 
 fn hero(h: &Hero, shell: &Entity<ShellVm>, t: &Theme, available_width: Pixels) -> AnyElement {
     let (c, m) = (t.colors, t.metrics.clone());
-    let (label, title, subtitle, seed, cover, art): (String, String, String, String, _, bool) =
+    let (label, title, subtitle, seed, cover, art): (String, AnyElement, Div, String, _, bool) =
         match h {
             Hero::NowPlaying {
                 title,
-                artist,
+                artists,
                 seed,
                 cover_url,
+                album,
                 ..
             } => (
                 duckify_i18n::t("home.now_playing"),
-                title.clone(),
-                artist.clone(),
+                links::title("hero-title", title.clone(), album.clone(), shell).into_any_element(),
+                links::artists("hero-artists", artists, shell, t),
                 seed.clone(),
                 cover_url.clone(),
                 true,
             ),
             Hero::Saved => (
                 duckify_i18n::t("home.collection"),
-                duckify_i18n::t("nav.saved"),
-                duckify_i18n::t("home.saved_hint"),
+                duckify_i18n::t("nav.saved").into_any_element(),
+                div().truncate().child(duckify_i18n::t("home.saved_hint")),
                 "duckify-saved".into(),
                 None,
                 false,
@@ -163,12 +165,12 @@ fn hero(h: &Hero, shell: &Entity<ShellVm>, t: &Theme, available_width: Pixels) -
                         .icon(IconName::Lyrics)
                         .on_click(move |_, cx| s2.update(cx, |s, cx| s.toggle_lyrics(cx))),
                 )
-                .when_some(album, |d, id| {
+                .when_some(album, |d, route| {
                     d.child(
                         PillButton::new("hero-album", duckify_i18n::t("home.open_album"))
                             .icon(IconName::Album)
                             .on_click(move |_, cx| {
-                                s3.update(cx, |s, cx| s.navigate(Route::Album(id.clone()), cx))
+                                s3.update(cx, |s, cx| s.navigate(route.clone(), cx))
                             }),
                     )
                 })
@@ -301,13 +303,7 @@ fn hero(h: &Hero, shell: &Entity<ShellVm>, t: &Theme, available_width: Pixels) -
                                 .text_color(c.text)
                                 .child(title),
                         )
-                        .child(
-                            div()
-                                .truncate()
-                                .text_size(m.text_base)
-                                .text_color(c.text_muted)
-                                .child(subtitle),
-                        ),
+                        .child(subtitle.text_size(m.text_base).text_color(c.text_muted)),
                 )
                 .child(buttons),
         )
@@ -447,7 +443,7 @@ fn feature_card(p: &PlaylistEntry, shell: &Entity<ShellVm>, t: &Theme) -> AnyEle
 }
 
 /// Shell of a library strip card: artwork on top, two lines of text below.
-fn tile(
+pub(super) fn tile(
     id: impl Into<gpui::ElementId>,
     art: impl IntoElement,
     title: AnyElement,
@@ -487,7 +483,7 @@ fn tile(
         )
 }
 
-fn tile_title(text: impl Into<SharedString>, t: &Theme) -> AnyElement {
+pub(super) fn tile_title(text: impl Into<SharedString>, t: &Theme) -> AnyElement {
     let (c, m) = (t.colors, t.metrics.clone());
     div()
         .truncate()
@@ -524,6 +520,22 @@ fn playlist_tile(p: &PlaylistEntry, shell: &Entity<ShellVm>, t: &Theme) -> AnyEl
         });
     })
     .on_drag(drag, |d, _, _, cx| cx.new(|_| DragPreview(d.name.clone())))
+    .into_any_element()
+}
+
+fn artist_tile(a: &ArtistCard, shell: &Entity<ShellVm>, t: &Theme) -> AnyElement {
+    let (open, id) = (shell.clone(), a.id.clone());
+    tile(
+        SharedString::from(format!("home-artist-{}", a.id)),
+        Cover::new(a.id.to_string(), TILE)
+            .url(a.image_url.clone())
+            .radius(TILE / 2.),
+        tile_title(a.name.clone(), t),
+        duckify_i18n::t("artist.kind"),
+        false,
+        t,
+    )
+    .on_click(move |_, _, cx| open.update(cx, |s, cx| s.navigate(Route::Artist(id.clone()), cx)))
     .into_any_element()
 }
 
@@ -659,10 +671,12 @@ fn folder_tiles(
         .into_any_element()
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn render(
     vm: &SidebarVm,
     greeting: &str,
     hero_vm: &Hero,
+    artists: &[ArtistCard],
     rename: Option<(u64, &Entity<TextField>)>,
     shell: &Entity<ShellVm>,
     t: &Theme,
@@ -697,6 +711,17 @@ pub fn render(
                 .take(FEATURE_COUNT)
                 .map(|p| feature_card(p, shell, t)),
         );
+
+    let top_artists = div()
+        .id("home-artists")
+        .flex()
+        .items_start()
+        .gap(m.space_2)
+        .px(m.space_4)
+        .overflow_x_scroll()
+        // A vertical swipe must not move the row sideways.
+        .restrict_scroll_to_axis()
+        .children(artists.iter().map(|a| artist_tile(a, shell, t)));
 
     let root_drop = shell.clone();
     let strip = div()
@@ -748,6 +773,13 @@ pub fn render(
             d.child(section(
                 section_title(duckify_i18n::t("home.for_you"), t),
                 for_you,
+                t,
+            ))
+        })
+        .when(!artists.is_empty(), |d| {
+            d.child(section(
+                section_title(duckify_i18n::t("home.artists"), t),
+                top_artists,
                 t,
             ))
         })

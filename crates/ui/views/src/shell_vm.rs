@@ -406,6 +406,15 @@ impl ShellVm {
         }
     }
 
+    /// A name was clicked somewhere on screen: its page opens, also from a menu or
+    /// from the lyrics that fill the window.
+    pub fn follow(&mut self, route: Route, cx: &mut Context<Self>) {
+        self.menu = None;
+        self.lyrics_full = false;
+        self.navigate(route, cx);
+        cx.notify();
+    }
+
     // --- equalizer ---
 
     fn eq_hook(cx: &Context<Self>) -> Option<std::sync::Arc<dyn crate::EqualizerHook>> {
@@ -603,6 +612,7 @@ impl ShellVm {
             Route::Saved => self.app.open_saved_tracks(),
             Route::Playlist(id) => self.app.open_playlist(id.clone()),
             Route::Album(id) => self.app.open_album(id.clone()),
+            Route::Artist(id) => self.app.open_artist(id.clone()),
             Route::Home | Route::Library => {
                 if self.state.library.playlists.loaded().is_none() {
                     self.app.load_playlists();
@@ -923,6 +933,45 @@ impl ShellVm {
         self.menu = None;
         self.app.add_to_playlist(playlist, vec![track]);
         cx.notify();
+    }
+
+    /// "Add" on a song suggested by smart shuffle: into the playlist (or liked songs)
+    /// that plays; if that is not possible, asks which playlist.
+    pub fn add_suggested(&mut self, id: TrackId, at: Point<Pixels>, cx: &mut Context<Self>) {
+        match self.state().queue.context.clone() {
+            PlayContext::Playlist(p) if self.can_edit(&p) => {
+                self.app.add_to_playlist(p, vec![id.clone()]);
+                self.app.keep_suggested(id);
+            }
+            PlayContext::SavedTracks => {
+                self.app.save_tracks(vec![id.clone()]);
+                self.app.keep_suggested(id);
+            }
+            _ => {
+                let Some(track) = self.state().tracks.get(&id).cloned() else {
+                    return;
+                };
+                let kind = MenuKind::Track {
+                    track: Box::new(track),
+                    from_playlist: None,
+                    queue_location: None,
+                    picking: true,
+                };
+                self.open_menu(kind, at, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    /// Whether the user may add songs to the playlist.
+    pub fn can_edit(&self, id: &PlaylistId) -> bool {
+        let SessionStatus::LoggedIn(me) = &self.state().session else {
+            return false;
+        };
+        let playlists = self.state().library.playlists.loaded();
+        playlists
+            .and_then(|all| all.iter().find(|p| &p.id == id))
+            .is_some_and(|p| p.collaborative || p.owner.id == me.id)
     }
 
     /// Turns the open playlist menu into the "Delete playlist?" question.
