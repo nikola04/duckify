@@ -8,8 +8,7 @@ use duckify_components::{Cover, Icon, IconButton, IconName};
 use duckify_domain::TrackId;
 use duckify_theme::Theme;
 use gpui::{
-    div, prelude::*, relative, App, Div, Entity, FontWeight, MouseButton, Pixels, ScrollHandle,
-    Stateful,
+    div, prelude::*, relative, App, Div, Entity, FontWeight, MouseButton, Pixels, Stateful, Window,
 };
 
 /// Name of the row's group: a suggested song shows its buttons on hover.
@@ -191,29 +190,12 @@ fn list_label(t: &Theme, key: &str) -> Div {
         .pt(t.metrics.space_2)
 }
 
-/// Child of the scrolled list that holds what comes next; the one before it holds
-/// what was played.
-const NEXT: usize = 1;
-
-/// The list opens at what comes next, and stays there while tracks move to the
-/// history above it, until the listener scrolls away.
-fn stay_at_next(scroll: &ScrollHandle) {
-    let away = match (scroll.bounds_for_item(0), scroll.bounds_for_item(NEXT)) {
-        (Some(first), Some(next)) => {
-            (scroll.offset().y + (next.top() - first.top())).abs() > gpui::px(2.)
-        }
-        _ => false,
-    };
-    if !away {
-        scroll.scroll_to_top_of_item(NEXT);
-    }
-}
-
 pub fn render(
     vm: &QueueVm,
     shell: &Entity<ShellVm>,
     t: &Theme,
     show_now_playing: bool,
+    window: &mut Window,
     cx: &App,
 ) -> impl IntoElement {
     let (c, m) = (t.colors, t.metrics.clone());
@@ -336,6 +318,12 @@ pub fn render(
     let upcoming = |location: fn(usize, TrackId) -> QueueLocation| {
         move |i: usize, id: TrackId| Place::Upcoming(location(i, id))
     };
+    // The track that plays next stands out a little, like a row under the pointer.
+    let mut next_up = Some(c.hover.opacity(0.7));
+    let mut mark_next = |row: Stateful<Div>| match next_up.take() {
+        Some(bg) => row.bg(bg),
+        None => row,
+    };
     let mut played = section();
     if has_history {
         let count = vm.history.len();
@@ -350,19 +338,21 @@ pub fn render(
         let place = upcoming(|index, track_id| QueueLocation::Manual { index, track_id });
         coming = coming
             .child(list_label(t, "queue.up_next_manual"))
-            .children(rows(&vm.up_next, &place));
+            .children(rows(&vm.up_next, &place).into_iter().map(&mut mark_next));
     }
     if !vm.next_in_context.is_empty() {
         let place = upcoming(|index, track_id| QueueLocation::Context { index, track_id });
-        coming = coming
-            .child(list_label(t, "queue.up_next"))
-            .children(rows(&vm.next_in_context, &place));
+        coming = coming.child(list_label(t, "queue.up_next")).children(
+            rows(&vm.next_in_context, &place)
+                .into_iter()
+                .map(&mut mark_next),
+        );
     }
     if !vm.suggested.is_empty() {
         let place = upcoming(|index, track_id| QueueLocation::Suggested { index, track_id });
         coming = coming
             .child(list_label(t, "queue.suggested"))
-            .children(rows(&vm.suggested, &place));
+            .children(rows(&vm.suggested, &place).into_iter().map(&mut mark_next));
     }
     if !has_next {
         coming = coming.child(
@@ -374,7 +364,9 @@ pub fn render(
             ),
         );
     }
-    stay_at_next(&scroll);
+    let current = vm.current.as_ref().map(|cur| &cur.id);
+    scroll.follow(current, !cx.reduce_motion(), window);
+    let (on_scroll, on_choice) = (scroll.clone(), scroll.clone());
     let list = div()
         .id("queue-list")
         .flex()
@@ -382,8 +374,12 @@ pub fn render(
         .flex_1()
         .min_h(Pixels::ZERO)
         .overflow_y_scroll()
-        .track_scroll(&scroll)
-        .on_scroll(|_, _, cx| cx.stop_propagation())
+        .track_scroll(scroll.handle())
+        .on_scroll(move |_, _, cx| {
+            on_scroll.scrolled();
+            cx.stop_propagation();
+        })
+        .on_click(move |_, _, _| on_choice.chose())
         .child(played)
         .child(coming);
     next = next.child(list);

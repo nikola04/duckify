@@ -747,6 +747,7 @@ impl Render for Shell {
                     &self.vm,
                     &t,
                     show_now_playing_in_queue,
+                    window,
                     cx,
                 )
                 .into_any_element(),

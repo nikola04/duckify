@@ -13,6 +13,7 @@ pub mod menu;
 pub mod notices;
 pub mod player_bar;
 pub mod queue;
+pub mod queue_scroll;
 pub mod search;
 pub mod settings;
 pub mod shell;
