@@ -9,7 +9,7 @@ use duckify_i18n::{t as t_, Lang};
 use duckify_theme::{AccentPalette, Appearance, Theme};
 use gpui::{
     anchored, deferred, div, point, prelude::*, px, Animation, AnimationExt, App, BoxShadow,
-    Context, Div, Entity, FontWeight, MouseButton, SharedString, Window,
+    Context, Div, Entity, FontWeight, MouseButton, SharedString, Stateful, Window,
 };
 use std::rc::Rc;
 
@@ -76,6 +76,62 @@ pub(super) fn nav_row(
                 ),
         )
         .on_click(move |_, _, cx| shell.update(cx, |s, cx| s.navigate(route.clone(), cx)))
+}
+
+/// One of the choices that stand side by side on a settings screen.
+pub(super) fn choice_card(
+    t: &Theme,
+    id: &'static str,
+    title: String,
+    about: String,
+    chosen: bool,
+) -> Stateful<Div> {
+    let (c, m) = (t.colors, t.metrics.clone());
+    div()
+        .id(id)
+        .flex()
+        .flex_1()
+        .min_w(px(0.))
+        .flex_col()
+        .gap(m.space_1)
+        .px(m.space_6)
+        .py(m.space_4)
+        .rounded(m.radius_xl)
+        .border_1()
+        .border_color(if chosen { c.accent } else { c.separator })
+        .cursor_pointer()
+        .map(|d| {
+            if chosen {
+                d.bg(c.selected)
+            } else {
+                d.hover(|s| s.bg(c.hover))
+            }
+        })
+        .child(
+            div()
+                .text_size(m.text_base)
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(if chosen { c.accent_text } else { c.text })
+                .child(title),
+        )
+        .child(
+            div()
+                .text_size(m.text_small)
+                .text_color(c.text_muted)
+                .child(about),
+        )
+}
+
+/// Card that holds the controls of a settings screen.
+pub(super) fn panel(t: &Theme) -> Div {
+    let m = &t.metrics;
+    div()
+        .flex()
+        .flex_col()
+        .gap(m.space_4)
+        .p(m.space_6)
+        .rounded(m.radius_xl)
+        .bg(t.colors.card)
 }
 
 /// Right side of the account row: what can be done now, one clear step at a time.

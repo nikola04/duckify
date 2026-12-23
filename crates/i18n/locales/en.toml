@@ -113,6 +113,8 @@ history = "Previously played"
 
 [player]
 nothing_playing = "Nothing playing"
+playing_on = "Playing on {name}"
+playing_elsewhere = "Playing on another device"
 play = "Play"
 pause = "Pause"
 quality_low = "Low quality"

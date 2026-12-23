@@ -1338,3 +1338,26 @@ mod artists {
         assert_eq!(list.tracks.len(), 2);
     }
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn unmute_after_dragging_to_zero_brings_back_the_volume_before_the_drag() {
+    let app = App::builder(
+        FakeTrackSource::new(),
+        FakeSink::new(AudioFormat::CD),
+        catalog(),
+        Arc::new(FakeAuth::default()),
+    )
+    .build()
+    .unwrap();
+    let h = app.handle();
+    h.set_volume(0.4);
+    until(&h, |s| s.playback.volume == 0.4).await;
+    h.keep_volume();
+    for v in [0.3, 0.1, 0.0] {
+        h.set_volume(v);
+    }
+    until(&h, |s| s.playback.volume == 0.0).await;
+    assert!(!h.keep_volume(), "a click on the speaker keeps nothing new");
+    h.toggle_mute();
+    until(&h, |s| s.playback.volume == 0.4).await;
+}

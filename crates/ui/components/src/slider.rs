@@ -4,8 +4,9 @@
 //! samo prikazuje tokom povlačenja, pa se šalje tek na puštanje miša.
 //!
 //! Kružić se kreće unutar linije (centar od `r` do `širina − r`), pa nikad ne
-//! izlazi van nje; ista „staza“ se koristi i za preračun pozicije miša, tako da
-//! kružić, popunjeni deo i vrednost uvek odgovaraju jedno drugom.
+//! izlazi van nje; ista „staza“ se koristi i za preračun pozicije miša. Popunjeni
+//! deo ide celom dužinom linije: prazan je na 0 i pun na 1, a njegov kraj je uvek
+//! ispod kružića.
 
 use crate::ValueHandler;
 use duckify_theme::ActiveTheme;
@@ -133,10 +134,10 @@ impl RenderOnce for ThinSlider {
             .h(m.track_thickness)
             .rounded(m.track_thickness)
             .bg(c.fill);
-        // Popunjeni deo: od leve ivice linije do centra kružića.
+        // Popunjeni deo, u odnosu na celu liniju.
         let fill = div()
             .absolute()
-            .left(-r)
+            .left_0()
             .right(relative(1.0 - value))
             .h(m.track_thickness)
             .rounded(m.track_thickness)
@@ -232,9 +233,8 @@ impl RenderOnce for ThinSlider {
             .flex()
             .items_center()
             .child(tracker)
-            .child(fill)
             .child(thumb);
-        el = el.child(track).child(travel);
+        el = el.child(track).child(fill).child(travel);
         if self.on_change.is_some() || self.on_commit.is_some() {
             let on_change = self.on_change;
             let deferred = self.on_commit.is_some();

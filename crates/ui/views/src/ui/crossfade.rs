@@ -1,14 +1,14 @@
 //! Settings: overlap between tracks. A row in Settings opens the screen, where the
 //! user picks a fixed length or smart crossfade.
 
-use super::settings::{nav_row, row};
+use super::settings::{choice_card, nav_row, panel, row};
 use crate::shell_vm::ShellVm;
 use crate::vm::Route;
 use crate::CrossfadeHook;
 use duckify_components::{Switch, ThinSlider};
 use duckify_i18n::{t as t_, tf};
 use duckify_theme::Theme;
-use gpui::{div, prelude::*, px, AnyElement, Entity, FontWeight, Pixels};
+use gpui::{div, prelude::*, px, AnyElement, Entity, FontWeight};
 use std::sync::Arc;
 
 /// Whole seconds from 1 to `max` over the slider's 0..=1.
@@ -66,46 +66,17 @@ pub fn render(hook: &Arc<dyn CrossfadeHook>, t: &Theme) -> AnyElement {
     };
 
     let option = |id: &'static str, title: &str, about: &str, value: bool| {
-        let chosen = smart == value;
         let pick = hook.clone();
-        div()
-            .id(id)
-            .flex()
-            .flex_1()
-            .min_w(Pixels::ZERO)
-            .flex_col()
-            .gap(m.space_1)
-            .p(m.space_4)
-            .rounded(m.radius_lg)
-            .border_1()
-            .border_color(if chosen { c.accent } else { c.separator })
-            .when(chosen, |d| d.bg(c.selected))
-            .cursor_pointer()
-            .hover(|s| s.bg(c.hover))
-            .child(
-                div()
-                    .text_size(m.text_base)
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(if chosen { c.accent_text } else { c.text })
-                    .child(t_(title)),
-            )
-            .child(muted(t_(about)))
-            .on_click(move |_, _, cx| {
-                pick.set_smart(value);
-                cx.refresh_windows();
-            })
+        choice_card(t, id, t_(title), t_(about), smart == value).on_click(move |_, _, cx| {
+            pick.set_smart(value);
+            cx.refresh_windows();
+        })
     };
 
     let length = || {
         let (seconds, max) = (hook.seconds(), hook.max_seconds());
         let slide = hook.clone();
-        div()
-            .flex()
-            .flex_col()
-            .gap(m.space_3)
-            .p(m.space_4)
-            .rounded(m.radius_lg)
-            .bg(c.card)
+        panel(t)
             .child(
                 div()
                     .flex()

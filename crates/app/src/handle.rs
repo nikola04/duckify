@@ -135,12 +135,20 @@ impl AppHandle {
         self.cmd(PlayerCommand::SetVolume(volume));
     }
 
-    /// Utišava ili vraća prethodnu jačinu zvuka. Deljeno je između glavnog UI-ja
-    /// i status/tray menija, da oba mesta imaju isto ponašanje.
-    pub fn toggle_mute(&self) {
+    /// Remembers the volume for unmuting, before a mute or a drag of the slider that may
+    /// end at zero. `false` = it is silent already and what was remembered stays.
+    pub fn keep_volume(&self) -> bool {
         let volume = self.state.borrow().playback.volume;
         if volume > 0.0 {
             *self.mute_volume.lock().unwrap_or_else(|e| e.into_inner()) = Some(volume);
+        }
+        volume > 0.0
+    }
+
+    /// Utišava ili vraća prethodnu jačinu zvuka. Deljeno je između glavnog UI-ja
+    /// i status/tray menija, da oba mesta imaju isto ponašanje.
+    pub fn toggle_mute(&self) {
+        if self.keep_volume() {
             self.set_volume(0.0);
         } else {
             let previous = self

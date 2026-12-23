@@ -149,10 +149,10 @@ impl Metrics {
             row_height: px(60.),
             row_cover: px(46.),
             header_cover: px(232.),
-            bar_height: px(72.),
+            bar_height: px(78.),
             bar_margin_x: px(12.),
             bar_margin_bottom: px(10.),
-            bar_cover: px(52.),
+            bar_cover: px(56.),
             bar_button: px(32.),
             bar_play_button: px(40.),
             bar_icon: px(16.),
@@ -183,7 +183,7 @@ mod tests {
     fn player_bar_is_thin() {
         for p in [Platform::MacOs, Platform::Windows, Platform::Linux] {
             let m = Metrics::for_platform(p);
-            assert_eq!(m.bar_height, px(72.));
+            assert_eq!(m.bar_height, px(78.));
             assert_eq!(m.track_thickness, px(3.));
             assert!(m.bar_play_button < m.bar_height);
             assert!(m.bar_cover < m.bar_height);

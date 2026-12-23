@@ -114,6 +114,8 @@ history = "Prethodno pušteno"
 
 [player]
 nothing_playing = "Ništa ne svira"
+playing_on = "Svira na: {name}"
+playing_elsewhere = "Svira na drugom uređaju"
 play = "Pusti"
 pause = "Pauziraj"
 quality_low = "Nizak kvalitet"

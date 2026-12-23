@@ -828,6 +828,10 @@ impl Render for Shell {
                         Pixels::ZERO
                     },
                 devices_panel.is_some() || state.plays_elsewhere(),
+                state.plays_elsewhere().then(|| match vm.playing_on() {
+                    Some(name) => duckify_i18n::tf("player.playing_on", &[("name", &name)]),
+                    None => duckify_i18n::t("player.playing_elsewhere"),
+                }),
                 lyrics_on,
                 self.vm.read(cx).volume_openness(),
             ));

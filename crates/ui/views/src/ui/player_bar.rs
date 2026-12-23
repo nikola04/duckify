@@ -8,7 +8,8 @@ use duckify_app::{AppHandle, RepeatMode, ShuffleMode};
 use duckify_components::{Cover, Icon, IconButton, IconName, ThinSlider, SPOTIFY_ICON_PATH};
 use duckify_theme::{Appearance, Theme};
 use gpui::{
-    div, point, prelude::*, px, svg, BoxShadow, Div, Entity, FontWeight, Hsla, MouseButton, Pixels,
+    div, point, prelude::*, px, relative, svg, BoxShadow, Div, Entity, FontWeight, Hsla,
+    MouseButton, Pixels,
 };
 
 /// Use the lower half of the fader for more practical listening levels.
@@ -130,6 +131,33 @@ fn devices_button(shell: &Entity<ShellVm>, active: bool, t: &Theme) -> impl Into
     )
 }
 
+/// "Playing on iPhone" under the artists; a click opens the Connect devices.
+fn playing_on_line(text: String, shell: &Entity<ShellVm>, t: &Theme) -> impl IntoElement {
+    let (c, m) = (t.colors, t.metrics.clone());
+    let open = shell.clone();
+    // The outer div fills the line, the inner one is only as wide as the text.
+    div().flex().min_w(Pixels::ZERO).child(
+        div()
+            .id("bar-playing-on")
+            .flex()
+            .min_w(Pixels::ZERO)
+            .items_center()
+            .gap(m.space_1)
+            .text_size(px(12.))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(c.accent_text)
+            .cursor_pointer()
+            .hover(|s| s.underline())
+            .on_click(move |_, _, cx| open.update(cx, |s, cx| s.show_connect_devices(cx)))
+            .child(
+                Icon::new(IconName::Devices)
+                    .size(px(12.))
+                    .color(c.accent_text),
+            )
+            .child(div().min_w(Pixels::ZERO).truncate().child(text)),
+    )
+}
+
 /// Najmanja širina trake na kojoj se prikazuje kvalitet zvuka.
 const QUALITY_MIN_BAR_WIDTH: f32 = 1260.;
 
@@ -226,6 +254,8 @@ pub fn render(
     queue_open: bool,
     available_width: Pixels,
     devices_active: bool,
+    // Where it plays, when that is not this computer.
+    playing_on: Option<String>,
     lyrics_open: bool,
     volume_open: f32,
 ) -> impl IntoElement {
@@ -298,6 +328,8 @@ pub fn render(
                 .flex_col()
                 .min_w(Pixels::ZERO)
                 .gap(px(2.))
+                // Three lines are as tall as the cover.
+                .when(playing_on.is_some(), |d| d.line_height(relative(1.3)))
                 .child(
                     div()
                         .truncate()
@@ -315,7 +347,10 @@ pub fn render(
                     links::artists("bar-artists", &vm.artists, shell, t)
                         .text_size(m.text_small)
                         .text_color(c.text_muted),
-                ),
+                )
+                .when_some(playing_on, |d, text| {
+                    d.child(playing_on_line(text, shell, t))
+                }),
         )
         .when_some(like_id, |d, id| {
             let shell = shell.clone();
