@@ -327,6 +327,10 @@ impl Runner {
             let auth = message["type"] == "auth_state";
             let before = protocol.logged_in;
             protocol.decode(&message, &mut events);
+            // Before `Ready`, which sends the volume only to an active player.
+            for e in events.drain(..) {
+                let _ = self.events.send(e);
+            }
             if auth {
                 if protocol.logged_in && self.shared.status() != Status::Ready {
                     self.shared.set(Status::Ready);
@@ -348,9 +352,6 @@ impl Runner {
             if message["type"] == "track_changed" && protocol.logged_in {
                 // Whether it was the track we handed over shows in what still waits.
                 send(socket, &Protocol::query("get_queue"))?;
-            }
-            for e in events.drain(..) {
-                let _ = self.events.send(e);
             }
         }
     }

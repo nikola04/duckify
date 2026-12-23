@@ -725,6 +725,12 @@ fn own_queue_plays_on_the_other_device() {
     // Chosen in a list.
     r.play(&["k", "l"]);
     sent(&r, &["k", "l"]);
+    // The play button of a list.
+    r.player.send(PlayerCommand::PlayFromStart {
+        tracks: vec![QueueItem::new(id("m")), QueueItem::new(id("n"))],
+        context: PlayContext::None,
+    });
+    sent(&r, &["m", "n"]);
     // All of it on the phone.
     r.silent();
 }
@@ -751,4 +757,31 @@ fn queue_follows_the_other_device_and_keeps_it_supplied() {
     r.player.send(PlayerCommand::ForgetElsewhere);
     r.player.send(PlayerCommand::Resume);
     r.expect(RemoteCommand::Play(id("c")));
+}
+
+#[test]
+fn next_with_repeat_one_leaves_the_last_track_in_the_queue() {
+    let r = rig();
+    r.play(&["a"]);
+    r.start("a");
+    r.player.send(PlayerCommand::SetRepeat(RepeatMode::One));
+    r.report([RemoteEvent::Inactive]);
+    phone_plays(&r, "a");
+    // Nothing of ours follows, so the phone goes on by itself.
+    r.player.send(PlayerCommand::Next);
+    r.wait(|e| *e == PlayerEvent::ControlElsewhere(ConnectCommand::Next));
+    r.player
+        .send(PlayerCommand::Enqueue(vec![QueueItem::new(id("b"))]));
+    queue_at(&r, "a");
+}
+
+#[test]
+fn volume_of_a_phone_that_already_plays_is_left_alone() {
+    let r = rig();
+    std::thread::sleep(Duration::from_millis(50));
+    while r.commands.try_recv().is_ok() {}
+    r.report([RemoteEvent::Inactive, RemoteEvent::Ready]);
+    r.silent();
+    r.report([RemoteEvent::Active]);
+    r.expect(RemoteCommand::SetVolume(1.0));
 }

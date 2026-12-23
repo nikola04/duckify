@@ -10,11 +10,11 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
-/// UI dobija kopiju posle svake promene (dok pesma svira i 4 puta u sekundi), pa su
-/// velike kolekcije u `Arc`: kopija je tada jeftina bez obzira na broj pesama.
 /// Most tracks of the last session's queue sent to another device.
 const MAX_RESTORED: usize = 100;
 
+/// UI dobija kopiju posle svake promene (dok pesma svira i 4 puta u sekundi), pa su
+/// velike kolekcije u `Arc`: kopija je tada jeftina bez obzira na broj pesama.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct AppState {
     pub session: SessionStatus,
