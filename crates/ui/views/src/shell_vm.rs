@@ -2,7 +2,7 @@
 //! omiljene, šema). Jedan most task sluša `watch::Receiver<AppState>` i javlja promene.
 
 use crate::vm::{AuthAction, AuthDialog, AuthDialogVm, History, LibraryLayout, Route};
-use duckify_app::{AppHandle, AppState, PlayContext, QueueLocation, SessionStatus};
+use duckify_app::{AppHandle, AppState, PlayContext, PlaybackStatus, QueueLocation, SessionStatus};
 use duckify_domain::ports::OutputSelector;
 use duckify_domain::{AuthError, PlaylistId, Track, TrackId};
 use duckify_theme::{AccentPalette, Appearance, Theme};
@@ -111,6 +111,8 @@ pub struct DevicesMenu {
     pub selected: Option<String>,
     /// Spotify Connect devices on the account (filled from app state at render).
     pub connect: duckify_app::Loadable<Vec<duckify_domain::ConnectDevice>>,
+    /// Duckify is playing (filled from app state at render).
+    pub playing: bool,
     /// Local outputs can be switched (false in demo mode).
     pub local: bool,
     pub tab: DevicesTab,
@@ -123,6 +125,7 @@ impl DevicesMenu {
             system_default: o.system_default(),
             selected: o.selected(),
             connect: duckify_app::Loadable::Loading,
+            playing: false,
             local: true,
             tab,
         };
@@ -765,6 +768,17 @@ impl ShellVm {
     /// Continues the current track on a Spotify Connect device.
     pub fn play_on_device(&mut self, id: String, cx: &mut Context<Self>) {
         self.app.play_on_device(id);
+        cx.notify();
+    }
+
+    /// Duckify's own row in the Connect list: continues the paused track here.
+    pub fn play_here(&mut self, cx: &mut Context<Self>) {
+        if !matches!(
+            self.state.playback.status,
+            PlaybackStatus::Playing | PlaybackStatus::Loading | PlaybackStatus::Buffering
+        ) {
+            self.app.resume();
+        }
         cx.notify();
     }
 

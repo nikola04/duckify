@@ -29,7 +29,9 @@ pub(crate) struct Protocol {
 impl Protocol {
     pub(crate) fn encode(&mut self, command: &RemoteCommand) -> Vec<Value> {
         let mut out = Vec::new();
-        if matches!(command, RemoteCommand::Play(_)) && self.active == Some(false) {
+        if matches!(command, RemoteCommand::Play(_) | RemoteCommand::Resume)
+            && self.active == Some(false)
+        {
             out.push(self.control("activate", json!({})));
         }
         out.push(match command {
@@ -325,6 +327,9 @@ mod tests {
         .is_empty());
         // Playing here again takes the account's playback back first.
         let sent = p.encode(&RemoteCommand::Play(TrackId::new("a")));
+        assert_eq!(sent[0]["command"], "activate");
+        assert_eq!(sent[1]["command"], "play");
+        let sent = p.encode(&RemoteCommand::Resume);
         assert_eq!(sent[0]["command"], "activate");
         assert_eq!(sent[1]["command"], "play");
     }

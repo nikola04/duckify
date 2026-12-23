@@ -304,6 +304,7 @@ async fn connect_devices_are_loaded_on_request() {
         unreachable!()
     };
     assert_eq!(d[0].name, "Phone");
+    assert!(!d[0].own);
 }
 
 struct IdleRemote(std::sync::mpsc::Sender<RemoteCommand>);
@@ -319,7 +320,7 @@ impl RemotePlayer for IdleRemote {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn remote_player_gets_the_tracks_and_is_not_listed_as_a_device() {
+async fn remote_player_gets_the_tracks_and_is_listed_as_this_device() {
     let (tx, sent) = std::sync::mpsc::channel();
     let app = App::builder(
         FakeTrackSource::new(),
@@ -334,7 +335,9 @@ async fn remote_player_gets_the_tracks_and_is_not_listed_as_a_device() {
     let h = app.handle();
     h.load_devices();
     let s = until(&h, |s| s.library.connect.loaded().is_some()).await;
-    assert!(s.library.connect.loaded().unwrap().is_empty());
+    let devices = s.library.connect.loaded().unwrap();
+    assert_eq!(devices.len(), 1);
+    assert!(devices[0].own);
 
     h.play_ids(vec![TrackId::new("t1")], 0);
     let wanted = RemoteCommand::Play(TrackId::new("t1"));
