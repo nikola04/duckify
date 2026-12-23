@@ -542,6 +542,9 @@ impl ShellVm {
 
     pub fn set_volume_drag(&mut self, on: bool, cx: &mut Context<Self>) {
         if self.volume_drag != on {
+            if on {
+                self.app.keep_volume();
+            }
             self.set_volume_state(self.volume_hover, on, cx);
         }
     }
