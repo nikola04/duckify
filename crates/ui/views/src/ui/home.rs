@@ -5,7 +5,9 @@
 use super::{links, load_failed, loading_indicator};
 use crate::shell_vm::{MenuKind, ShellVm};
 use crate::vm::{ArtistCard, LibraryEntry, PlaylistEntry, Route, SidebarVm};
-use duckify_components::{Cover, Icon, IconButton, IconName, PillButton, PillStyle, TextField};
+use duckify_components::{
+    Cover, HorizontalList, Icon, IconButton, IconName, PillButton, PillStyle, TextField,
+};
 use duckify_domain::{ArtistRef, PlaylistId};
 use duckify_theme::{ActiveTheme, Theme};
 use gpui::{
@@ -697,14 +699,9 @@ pub fn render(
 
     let ready = !vm.loading && vm.error.is_none();
 
-    let for_you = div()
-        .id("home-for-you")
-        .flex()
+    let for_you = HorizontalList::new("home-for-you")
         .gap(m.space_4)
-        .px(m.space_6)
-        .overflow_x_scroll()
-        // A vertical swipe must not move the row sideways.
-        .restrict_scroll_to_axis()
+        .padding(m.space_6)
         .children(
             vm.playlists
                 .iter()
@@ -712,28 +709,23 @@ pub fn render(
                 .map(|p| feature_card(p, shell, t)),
         );
 
-    let top_artists = div()
-        .id("home-artists")
-        .flex()
-        .items_start()
+    // The arrows sit in the middle of the covers, not of the whole tiles.
+    let tile_arrows = m.space_3 + TILE / 2.;
+    let top_artists = HorizontalList::new("home-artists")
         .gap(m.space_2)
-        .px(m.space_4)
-        .overflow_x_scroll()
-        // A vertical swipe must not move the row sideways.
-        .restrict_scroll_to_axis()
+        .padding(m.space_4)
+        .arrow_center(tile_arrows)
         .children(artists.iter().map(|a| artist_tile(a, shell, t)));
 
     let root_drop = shell.clone();
     let strip = div()
-        .id("home-library")
-        .flex()
-        .items_start()
-        .gap(m.space_2)
-        .px(m.space_4)
-        .overflow_x_scroll()
-        // A vertical swipe must not move the row sideways.
-        .restrict_scroll_to_axis()
-        .children(library_items(vm, rename, false, shell, t))
+        .child(
+            HorizontalList::new("home-library")
+                .gap(m.space_2)
+                .padding(m.space_4)
+                .arrow_center(tile_arrows)
+                .children(library_items(vm, rename, false, shell, t)),
+        )
         // Dropped anywhere outside a folder: back to the top level.
         .on_drop(move |d: &DraggedPlaylist, _, cx| {
             root_drop.update(cx, |s, cx| s.move_playlist(d.id.clone(), None, cx))
