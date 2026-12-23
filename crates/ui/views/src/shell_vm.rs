@@ -18,6 +18,8 @@ pub struct ShellVm {
     state: AppState,
     history: History,
     queue_open: bool,
+    /// Fresh for every opening of the queue, so it opens at what comes next.
+    queue_scroll: gpui::ScrollHandle,
     /// Side panels covered by the currently open panel, newest last.
     side_panel_stack: Vec<SidePanel>,
     /// Language dropdown in Settings is open.
@@ -231,6 +233,7 @@ impl ShellVm {
             state: AppState::default(),
             history: History::default(),
             queue_open: true,
+            queue_scroll: gpui::ScrollHandle::new(),
             side_panel_stack: Vec::new(),
             lang_menu_open: false,
             palette_menu_open: false,
@@ -377,6 +380,10 @@ impl ShellVm {
 
     pub fn queue_open(&self) -> bool {
         self.queue_open
+    }
+
+    pub fn queue_scroll(&self) -> &gpui::ScrollHandle {
+        &self.queue_scroll
     }
 
     // --- navigacija ---
@@ -636,9 +643,14 @@ impl ShellVm {
             if let Some(devices) = self.devices.take() {
                 self.side_panel_stack.push(SidePanel::Devices(devices));
             }
-            self.queue_open = true;
+            self.show_queue();
         }
         cx.notify();
+    }
+
+    fn show_queue(&mut self) {
+        self.queue_open = true;
+        self.queue_scroll = gpui::ScrollHandle::new();
     }
 
     /// Restore the panel below the active one, or close the side panel area.
@@ -647,7 +659,7 @@ impl ShellVm {
         self.devices = None;
 
         match self.side_panel_stack.pop() {
-            Some(SidePanel::Queue) => self.queue_open = true,
+            Some(SidePanel::Queue) => self.show_queue(),
             Some(SidePanel::Devices(devices)) => self.devices = Some(devices),
             None => {}
         }

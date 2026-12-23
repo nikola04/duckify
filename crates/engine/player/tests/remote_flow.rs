@@ -258,6 +258,48 @@ fn end_of_queue_stops_the_players_own_suggestions() {
 }
 
 #[test]
+fn suggestions_continue_the_music_after_the_last_track() {
+    let r = rig();
+    r.play(&["a"]);
+    // Still about the track that played before.
+    r.report([RemoteEvent::Suggestions(vec![id("old")])]);
+    r.start("a");
+    r.report([RemoteEvent::Suggestions(vec![id("s")])]);
+    r.wait(|e| {
+        assert_ne!(*e, PlayerEvent::Suggestions(vec![id("old")]));
+        *e == PlayerEvent::Suggestions(vec![id("s")])
+    });
+    r.player.send(PlayerCommand::Suggest {
+        context_id: 1,
+        tracks: vec![QueueItem::new(id("s"))],
+    });
+    r.near_end();
+    r.expect(RemoteCommand::Enqueue(id("s")));
+    r.report([RemoteEvent::Enqueued]);
+    r.track("s");
+    r.changed_to("s");
+    r.silent();
+}
+
+#[test]
+fn going_back_in_the_history_starts_that_track() {
+    let r = rig();
+    r.play(&["a", "b", "c"]);
+    r.start("a");
+    for next in ["b", "c"] {
+        r.player.send(PlayerCommand::Next);
+        r.start(next);
+    }
+    r.player.send(PlayerCommand::BackTo {
+        back: 2,
+        track_id: id("a"),
+    });
+    r.start("a");
+    r.near_end();
+    r.expect(RemoteCommand::Enqueue(id("b")));
+}
+
+#[test]
 fn repeat_one_restarts_the_same_track() {
     let r = rig();
     r.player.send(PlayerCommand::SetRepeat(RepeatMode::One));

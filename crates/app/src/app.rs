@@ -4,7 +4,8 @@ use crate::bus::EventBus;
 use crate::error::AppError;
 use crate::handle::AppHandle;
 use crate::services::{
-    LibraryService, ListCache, PlayerService, SearchService, SessionService, SignOutHook,
+    AutoplayService, LibraryService, ListCache, PlayerService, SearchService, SessionService,
+    SignOutHook,
 };
 use crate::store::spawn_store;
 use duckify_domain::ports::{
@@ -141,8 +142,18 @@ where
             bus.clone(),
             self.store.clone(),
         )?;
+        // Before the player's events start to flow.
+        let autoplay = AutoplayService::new(
+            player_tx.clone(),
+            state.clone(),
+            bus.clone(),
+            self.catalog.clone(),
+            self.recommendations.clone(),
+            own_device.is_some(),
+        );
         let tasks = vec![
             store_task,
+            tokio::spawn(autoplay.run()),
             tokio::spawn(player_service.run()),
             tokio::spawn(
                 SearchService::new(

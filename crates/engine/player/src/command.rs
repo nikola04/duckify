@@ -45,6 +45,8 @@ pub enum QueueLocation {
     Manual { index: usize, track_id: TrackId },
     /// Position in the upcoming items from the current album or playlist.
     Context { index: usize, track_id: TrackId },
+    /// Position in the tracks that follow the context.
+    Suggested { index: usize, track_id: TrackId },
 }
 
 /// Odakle dolaze pesme koje se puštaju.
@@ -73,6 +75,11 @@ pub enum PlayerCommand {
     Next,
     /// Na početak pesme ako je prošlo više od 3 s, inače prethodna.
     Previous,
+    /// Povratak na pesmu iz istorije, `back`-tu unazad (1 = poslednja puštena).
+    BackTo {
+        back: usize,
+        track_id: TrackId,
+    },
     Seek(Duration),
     /// 0.0 ..= 1.0
     SetVolume(f32),
@@ -82,6 +89,12 @@ pub enum PlayerCommand {
     Enqueue(Vec<QueueItem>),
     /// Odmah posle trenutne pesme.
     PlayNext(Vec<QueueItem>),
+    /// Pesme za posle konteksta; važe samo za `QueueSnapshot::context_id` za koji su
+    /// nađene.
+    Suggest {
+        context_id: u64,
+        tracks: Vec<QueueItem>,
+    },
     /// Briše ručni red.
     ClearQueue,
     /// Uklanja jednu stavku iz ručnog reda ili trenutnog konteksta.

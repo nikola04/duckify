@@ -29,7 +29,9 @@ fn catalog() -> Arc<FakeCatalog> {
 }
 
 fn app() -> App {
-    let src = FakeTrackSource::new().with_track("t1", 440.0, Duration::from_secs(30));
+    let src = FakeTrackSource::new()
+        .with_track("t1", 440.0, Duration::from_secs(30))
+        .with_track("t3", 440.0, Duration::from_secs(30));
     let mut sink = FakeSink::new(AudioFormat::CD);
     sink.capacity = Some(AudioFormat::CD.samples_for(Duration::from_millis(300)));
     App::builder(src, sink, catalog(), Arc::new(FakeAuth::default()))
@@ -224,12 +226,36 @@ async fn adding_to_queue_after_restart_keeps_the_saved_track() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_music_goes_on_after_the_last_track_and_back_again() {
+    let app = app();
+    let h = app.handle();
+    let plays = |id: &'static str| {
+        move |s: &AppState| {
+            s.playback.status == PlaybackStatus::Playing && s.playback.track == Some(id.into())
+        }
+    };
+    h.play(
+        &[fake_track("t1", "Prva pesma", "ar1", "al1")],
+        0,
+        PlayContext::None,
+    );
+    let s = until(&h, |s| !s.queue.suggested.is_empty()).await;
+    assert_eq!(s.queue.suggested, vec![TrackId::new("t3")]);
+    h.next();
+    let s = until(&h, |s| plays("t3")(s) && !s.queue.history.is_empty()).await;
+    assert_eq!(s.queue.history, vec![TrackId::new("t1")]);
+    h.back_to(1, "t1".into());
+    until(&h, plays("t1")).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn play_works_again_after_the_queue_ends() {
     let app = app();
     let h = app.handle();
     let playing = |s: &AppState| s.playback.status == PlaybackStatus::Playing;
     h.play(
-        &[fake_track("t1", "Prva pesma", "ar1", "al1")],
+        // Nothing else by this artist, so nothing to go on with.
+        &[fake_track("t1", "Prva pesma", "loner", "al1")],
         0,
         PlayContext::None,
     );

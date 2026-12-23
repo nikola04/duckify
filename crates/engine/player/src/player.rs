@@ -446,6 +446,20 @@ impl<O: AudioSink> Engine<O> {
                 self.jump_to(item.id);
                 self.emit_queue();
             }
+            PlayerCommand::BackTo { back, track_id } => {
+                let Some(item) = self.queue.back_to(back, &track_id).cloned() else {
+                    tracing::warn!(%track_id, "track not in history");
+                    return;
+                };
+                self.failures = 0;
+                self.jump_to(item.id);
+                self.emit_queue();
+            }
+            PlayerCommand::Suggest { context_id, tracks } => {
+                if self.queue.suggest(context_id, tracks) {
+                    self.queue_changed();
+                }
+            }
             PlayerCommand::SetVolume(v) => {
                 let v = v.clamp(0.0, 1.0);
                 if self.state.is_rendering() {

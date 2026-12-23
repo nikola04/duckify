@@ -108,6 +108,11 @@ impl AppHandle {
         self.seek(target);
     }
 
+    /// Goes back to a played track: `back` counts from the last one (1).
+    pub fn back_to(&self, back: usize, track_id: TrackId) {
+        self.cmd(PlayerCommand::BackTo { back, track_id });
+    }
+
     pub fn set_volume(&self, volume: f32) {
         self.cmd(PlayerCommand::SetVolume(volume));
     }
