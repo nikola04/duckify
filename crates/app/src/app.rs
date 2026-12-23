@@ -4,13 +4,14 @@ use crate::bus::EventBus;
 use crate::error::AppError;
 use crate::handle::AppHandle;
 use crate::services::{
-    LibraryService, ListCache, PlayerService, SearchService, SessionService, SignOutHook,
+    ArtistService, LibraryService, ListCache, PlayerService, SearchService, SessionService,
+    SignOutHook,
 };
 use crate::store::spawn_store;
 use duckify_domain::ports::{
     AlbumReader, ArtistReader, AudioCapture, AudioSink, AuthProvider, CatalogSearch,
     ConnectDevices, KeyValueStore, PlaylistReader, PlaylistWriter, RemotePlayer, SavedTracks,
-    TrackReader, TrackSource,
+    TopArtists, TrackReader, TrackSource,
 };
 use duckify_player::{Player, PlayerConfig};
 use std::sync::Arc;
@@ -27,6 +28,7 @@ pub trait Catalog:
     + PlaylistReader
     + PlaylistWriter
     + SavedTracks
+    + TopArtists
     + ConnectDevices
     + 'static
 {
@@ -40,6 +42,7 @@ impl<T> Catalog for T where
         + PlaylistReader
         + PlaylistWriter
         + SavedTracks
+        + TopArtists
         + ConnectDevices
         + 'static
 {
@@ -124,6 +127,7 @@ where
         let (player_tx, player_rx) = mpsc::unbounded_channel();
         let (search_tx, search_rx) = mpsc::unbounded_channel();
         let (library_tx, library_rx) = mpsc::unbounded_channel();
+        let (artist_tx, artist_rx) = mpsc::unbounded_channel();
         let (session_tx, session_rx) = mpsc::unbounded_channel();
 
         let player_service = PlayerService::new(
@@ -157,6 +161,15 @@ where
                 .run(),
             ),
             tokio::spawn(
+                ArtistService::new(
+                    artist_rx,
+                    self.catalog.clone(),
+                    bus.clone(),
+                    self.store.clone(),
+                )
+                .run(),
+            ),
+            tokio::spawn(
                 SessionService::new(session_rx, self.auth, bus.clone(), self.on_sign_out).run(),
             ),
         ];
@@ -165,6 +178,7 @@ where
             player: player_tx,
             search: search_tx,
             library: library_tx,
+            artist: artist_tx,
             session: session_tx,
             state,
             bus,

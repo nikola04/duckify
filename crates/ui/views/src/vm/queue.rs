@@ -1,13 +1,17 @@
 //! Desni panel: šta svira i šta sledi.
 
+use super::Route;
 use duckify_app::AppState;
-use duckify_domain::TrackId;
+use duckify_domain::{ArtistRef, TrackId};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct QueueEntry {
     pub id: TrackId,
     pub title: String,
     pub artist: String,
+    pub artists: Vec<ArtistRef>,
+    /// Page of the album.
+    pub album: Option<Route>,
     pub cover_seed: String,
     pub cover_url: Option<String>,
     /// Veliki omot (za pesmu koja svira).
@@ -32,6 +36,8 @@ fn entry(s: &AppState, id: &TrackId) -> QueueEntry {
             id: id.clone(),
             title: t.name.clone(),
             artist: t.artist_names(),
+            artists: t.artists.clone(),
+            album: super::album_route(t),
             cover_seed: t
                 .album
                 .as_ref()
@@ -43,6 +49,8 @@ fn entry(s: &AppState, id: &TrackId) -> QueueEntry {
             id: id.clone(),
             title: id.to_string(),
             artist: String::new(),
+            artists: Vec::new(),
+            album: None,
             cover_seed: id.to_string(),
             cover_url: None,
             cover_url_large: None,

@@ -390,6 +390,15 @@ impl ShellVm {
         }
     }
 
+    /// A name was clicked somewhere on screen: its page opens, also from a menu or
+    /// from the lyrics that fill the window.
+    pub fn follow(&mut self, route: Route, cx: &mut Context<Self>) {
+        self.menu = None;
+        self.lyrics_full = false;
+        self.navigate(route, cx);
+        cx.notify();
+    }
+
     // --- equalizer ---
 
     fn eq_hook(cx: &Context<Self>) -> Option<std::sync::Arc<dyn crate::EqualizerHook>> {
@@ -587,6 +596,7 @@ impl ShellVm {
             Route::Saved => self.app.open_saved_tracks(),
             Route::Playlist(id) => self.app.open_playlist(id.clone()),
             Route::Album(id) => self.app.open_album(id.clone()),
+            Route::Artist(id) => self.app.open_artist(id.clone()),
             Route::Home | Route::Library => {
                 if self.state.library.playlists.loaded().is_none() {
                     self.app.load_playlists();

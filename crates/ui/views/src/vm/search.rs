@@ -3,7 +3,7 @@
 use super::track_row;
 use duckify_app::AppState;
 use duckify_components::TrackRowData;
-use duckify_domain::{AlbumId, PlaylistId, Track, TrackId};
+use duckify_domain::{AlbumId, ArtistRef, PlaylistId, Track, TrackId};
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -31,7 +31,7 @@ pub struct SearchVm {
     pub error: Option<String>,
     pub rows: Vec<TrackRowData>,
     pub tracks: Arc<Vec<Track>>,
-    pub artists: Vec<String>,
+    pub artists: Vec<ArtistRef>,
     pub items: Vec<SearchItem>,
 }
 
@@ -65,7 +65,14 @@ impl SearchVm {
                 }));
                 (
                     Arc::new(r.tracks.items.clone()),
-                    r.artists.items.iter().map(|a| a.name.clone()).collect(),
+                    r.artists
+                        .items
+                        .iter()
+                        .map(|a| ArtistRef {
+                            id: a.id.clone(),
+                            name: a.name.clone(),
+                        })
+                        .collect(),
                     items,
                 )
             }

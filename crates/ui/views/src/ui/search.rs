@@ -115,14 +115,21 @@ pub fn render(vm: &SearchVm, shell: &Entity<ShellVm>, t: &Theme) -> impl IntoEle
                     .flex_wrap()
                     .gap(m.space_3)
                     .children(vm.artists.iter().map(|a| {
+                        let (shell, id, hover) = (shell.clone(), a.id.clone(), c.card_hover);
                         div()
+                            .id(SharedString::from(format!("res-artist-{}", a.id)))
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(hover))
+                            .on_click(move |_, _, cx| {
+                                shell.update(cx, |s, cx| s.navigate(Route::Artist(id.clone()), cx))
+                            })
                             .px(m.space_4)
                             .py(m.space_2)
                             .rounded(m.radius_lg)
                             .bg(c.fill)
                             .text_size(m.text_base)
                             .text_color(c.text)
-                            .child(a.clone())
+                            .child(a.name.clone())
                     })),
             );
     }

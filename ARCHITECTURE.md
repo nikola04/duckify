@@ -351,6 +351,7 @@ A second player, in case Spotify refuses the audio keys that librespot requests.
 ```
 app/src/
 ├─ services/
+│  ├─ artist_service.rs   # actor: artist page, top artists
 │  ├─ player_service.rs   # actor: PlayerCommand → Player
 │  ├─ library_service.rs  # actor: library, playlists
 │  ├─ search_service.rs   # actor: search + debounce

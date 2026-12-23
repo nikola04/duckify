@@ -6,7 +6,7 @@ use duckify_app::App;
 use duckify_audio_out::{AudioOutput, OutputConfig};
 use duckify_domain::ports::{AudioSink, OutputSelector, SecretStore};
 use duckify_domain::testing::{fake_playlist, fake_track, FakeAuth, FakeCatalog, FakeTrackSource};
-use duckify_domain::{AudioFormat, TrackId};
+use duckify_domain::{Album, AlbumKind, Artist, AudioFormat, TrackId};
 use duckify_librespot::LibrespotConfig;
 use duckify_mixer::{EqControl, EqualPower, FadeControl, FadePolicy, Linear};
 use duckify_player::PlayerConfig;
@@ -92,7 +92,24 @@ fn demo_catalog() -> FakeCatalog {
             t
         })
         .collect();
-    let c = FakeCatalog::with_tracks(tracks);
+    let mut c = FakeCatalog::with_tracks(tracks);
+    c.artists = vec![Artist {
+        id: "Duck".into(),
+        name: "Duck".into(),
+        images: vec![],
+        genres: vec![],
+    }];
+    c.albums = ["Demo album A", "Demo album B"]
+        .map(|name| Album {
+            id: name.into(),
+            name: name.into(),
+            kind: AlbumKind::Album,
+            artists: c.tracks[0].artists.clone(),
+            images: vec![],
+            release_date: Some("2026".into()),
+            total_tracks: 3,
+        })
+        .into();
     let mut all = fake_playlist("demo-sve", "All demo tracks");
     all.total_tracks = 6;
     c.add_playlist(

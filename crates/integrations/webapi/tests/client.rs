@@ -5,7 +5,7 @@ mod common;
 use common::*;
 use duckify_domain::ports::{
     AlbumReader, ArtistReader, CatalogSearch, PlaylistReader, PlaylistWriter, SavedTracks,
-    TrackReader,
+    TopArtists, TrackReader,
 };
 use duckify_domain::{
     AlbumId, AlbumKind, ArtistId, CatalogError, PageReq, PlaylistId, SearchKinds, TrackId,
@@ -126,16 +126,22 @@ async fn album_and_album_tracks_carry_album_ref() {
         );
     let api = catalog(&http);
 
-    let album = api.album(&AlbumId::new(id)).await.unwrap();
+    let details = api.album(&AlbumId::new(id)).await.unwrap();
+    let album = details.album;
     assert_eq!(album.name, "Discovery");
     assert_eq!(album.kind, AlbumKind::Album);
     assert_eq!(album.release_date.as_deref(), Some("2001-03-12"));
     assert_eq!(album.total_tracks, 14);
+    let first = &details.tracks;
+    assert_eq!(first.items[0].album, Some(album.to_ref()));
+    assert_eq!(first.next(), Some(PageReq::new(1, 50)));
+    assert_eq!(http.count(), 1, "album i pesme stižu jednim zahtevom");
 
     let page = api
-        .album_tracks(&AlbumId::new(id), PageReq::first(2))
+        .album_tracks(&album.to_ref(), PageReq::first(2))
         .await
         .unwrap();
+    assert_eq!(http.count(), 2);
     assert_eq!(page.items.len(), 2);
     assert_eq!(page.total, 14);
     assert_eq!(page.next(), Some(PageReq::new(2, 2)));
@@ -164,9 +170,10 @@ async fn artist_top_tracks_use_search_and_filter_by_artist() {
     let artist = api.artist(&ArtistId::new(id)).await.unwrap();
     assert_eq!(artist.name, "Daft Punk");
 
-    let top = api.top_tracks(&ArtistId::new(id)).await.unwrap();
+    let top = api.top_tracks(&artist).await.unwrap();
     assert_eq!(top.len(), 1, "cover verzija drugog izvođača se izbacuje");
     assert_eq!(top[0].name, "One More Time");
+    assert_eq!(http.count(), 2, "izvođač se ne čita ponovo");
     let search = http
         .requests()
         .into_iter()
@@ -176,13 +183,14 @@ async fn artist_top_tracks_use_search_and_filter_by_artist() {
     assert_eq!(query_of(&search)["type"], "track");
 
     let albums = api
-        .artist_albums(&ArtistId::new(id), PageReq::first(2))
+        .artist_albums(&ArtistId::new(id), PageReq::first(50))
         .await
         .unwrap();
     assert_eq!(albums.items[1].kind, AlbumKind::Single);
     assert_eq!(albums.total, 30);
     let req = http.requests().pop().unwrap();
     assert_eq!(query_of(&req)["include_groups"], "album,single,compilation");
+    assert_eq!(query_of(&req)["limit"], "10", "Spotify odbija više od 10");
 }
 
 #[tokio::test]
@@ -355,4 +363,18 @@ async fn bad_ids_and_auth_failures_never_reach_network() {
         Err(CatalogError::Unauthorized)
     );
     assert_eq!(http.count(), 0);
+}
+
+#[tokio::test]
+async fn top_artists_of_the_user() {
+    let body = format!(
+        r#"{{"items": [{}], "limit": 20, "offset": 0, "total": 1}}"#,
+        fixture("artist.json")
+    );
+    let http = FakeHttp::default().route(Method::Get, "me/top/artists", ok(body));
+    let api = catalog(&http);
+    let page = api.my_top_artists(PageReq::first(20)).await.unwrap();
+    assert_eq!(page.items[0].name, "Daft Punk");
+    let q = query_of(&http.requests()[0]);
+    assert_eq!((&*q["limit"], &*q["time_range"]), ("20", "medium_term"));
 }

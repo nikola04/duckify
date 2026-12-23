@@ -1,6 +1,6 @@
 //! Desni panel: sada svira + sledeće.
 
-use super::section_label;
+use super::{links, section_label};
 use crate::shell_vm::{MenuKind, ShellVm};
 use crate::vm::{QueueEntry, QueueVm};
 use duckify_app::{AppHandle, QueueLocation};
@@ -138,13 +138,17 @@ pub fn render(
                                     .text_size(m.text_title - gpui::px(2.))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(c.text)
-                                    .child(cur.title.clone()),
+                                    .child(links::title(
+                                        "queue-title",
+                                        cur.title.clone(),
+                                        cur.album.clone(),
+                                        &shell,
+                                    )),
                             )
                             .child(
-                                div()
+                                links::artists("queue-artists", &cur.artists, &shell, t)
                                     .text_size(m.text_base)
-                                    .text_color(c.text_muted)
-                                    .child(cur.artist.clone()),
+                                    .text_color(c.text_muted),
                             ),
                     );
             }
