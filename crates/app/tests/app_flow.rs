@@ -460,6 +460,34 @@ fn list_songs() -> Vec<duckify_domain::Track> {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn shuffle_avoids_songs_heard_before_the_restart() {
+    let store = Arc::new(MemKv::default());
+    let source = Arc::new(FakeRecommendations::default());
+    let heard = TrackId::new("t5");
+    {
+        let app = smart_app(store.clone(), source.clone());
+        let h = app.handle();
+        h.play(&list_songs(), 5, PlayContext::SavedTracks);
+        // Known once the player reports the song itself, which is what gets saved.
+        until(&h, |s| s.playback.duration.is_some()).await;
+    }
+    tokio::time::sleep(Duration::from_millis(600)).await;
+
+    let app = smart_app(store, source);
+    let h = app.handle();
+    until(&h, |s| s.playback.track == Some(heard.clone())).await;
+    h.set_shuffle(ShuffleMode::On);
+    let mut songs = list_songs();
+    songs[0].playable = false;
+    h.play_from_start(&songs, PlayContext::Playlist("p1".into()));
+    let s = until(&h, |s| s.queue.next_in_context.len() == 8).await;
+    assert_ne!(s.queue.current, Some(heard.clone()));
+    let next = &s.queue.next_in_context;
+    assert!(!next[..2].contains(&heard), "{next:?}");
+    assert!(!next.contains(&"t0".into()), "cannot be played");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn smart_shuffle_mixes_in_suggested_songs_and_survives_restart() {
     let source = Arc::new(FakeRecommendations::with_tracks(vec![
         fake_track("t3", "Song 3", "ar1", "al1"),
