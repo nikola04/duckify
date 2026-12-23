@@ -11,8 +11,8 @@
 use crate::http::{HttpRequest, HttpResponse, HttpTransport, Method, ReqwestTransport};
 use crate::mapping;
 use duckify_domain::ports::{
-    AlbumReader, ArtistReader, AuthProvider, CatalogSearch, PlaylistReader, PlaylistWriter,
-    SavedTracks, TrackReader,
+    AlbumReader, ArtistReader, AuthProvider, CatalogSearch, ConnectCommand, PlaylistReader,
+    PlaylistWriter, SavedTracks, TrackReader,
 };
 use duckify_domain::{
     Album, AlbumId, Artist, ArtistId, AuthError, CatalogError, Page, PageReq, Playlist, PlaylistId,
@@ -377,6 +377,27 @@ impl<A: AuthProvider, H: HttpTransport> duckify_domain::ports::ConnectDevices
                 self.call(Method::Put, "me/player", &[], Some(body)).await?;
             }
         }
+        Ok(())
+    }
+
+    async fn control(&self, command: &ConnectCommand) -> Result<(), CatalogError> {
+        let (method, path, query) = match command {
+            ConnectCommand::Play => (Method::Put, "me/player/play", None),
+            ConnectCommand::Pause => (Method::Put, "me/player/pause", None),
+            ConnectCommand::Next => (Method::Post, "me/player/next", None),
+            ConnectCommand::Previous => (Method::Post, "me/player/previous", None),
+            ConnectCommand::Seek(p) => (
+                Method::Put,
+                "me/player/seek",
+                Some(("position_ms", p.as_millis().to_string())),
+            ),
+            ConnectCommand::SetVolume(v) => {
+                let percent = (v.clamp(0.0, 1.0) * 100.0).round() as u8;
+                let query = ("volume_percent", percent.to_string());
+                (Method::Put, "me/player/volume", Some(query))
+            }
+        };
+        self.call(method, path, query.as_slice(), None).await?;
         Ok(())
     }
 }

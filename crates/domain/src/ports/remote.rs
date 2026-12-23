@@ -53,6 +53,11 @@ pub enum RemoteEvent {
     PlayFailed(SourceError),
     /// Playback moved to another device of the account.
     Inactive,
+    /// This player is the account's active device again.
+    Active,
+    /// What another device of the account does while it is the active one: `Track`,
+    /// `Status` or `Position`. `Idle` = nothing there that can be shown.
+    Elsewhere(Box<RemoteEvent>),
     /// The player stopped or lost its connection; `Ready` follows if it recovers.
     Lost(SourceError),
 }

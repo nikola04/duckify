@@ -43,6 +43,7 @@ struct DeviceJson {
     kind: Option<String>,
     is_active: Option<bool>,
     is_restricted: Option<bool>,
+    volume_percent: Option<u8>,
 }
 
 /// `GET /me/player/devices`.
@@ -63,6 +64,7 @@ pub(crate) fn devices(body: &str) -> Result<Vec<duckify_domain::ConnectDevice>, 
                 kind,
                 active: d.is_active.unwrap_or_default(),
                 restricted: d.is_restricted.unwrap_or_default(),
+                volume: d.volume_percent.map(|v| f32::from(v.min(100)) / 100.0),
                 own: false,
             }
         })

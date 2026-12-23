@@ -307,6 +307,39 @@ async fn unfollow_removes_the_playlist_from_the_library() {
 }
 
 #[tokio::test]
+async fn active_device_is_controlled() {
+    use duckify_domain::ports::{ConnectCommand as C, ConnectDevices};
+    use Method::{Post, Put};
+    let calls = [
+        (C::Play, Put, "play", None),
+        (C::Pause, Put, "pause", None),
+        (C::Next, Post, "next", None),
+        (C::Previous, Post, "previous", None),
+        (
+            C::Seek(std::time::Duration::from_millis(1500)),
+            Put,
+            "seek",
+            Some(("position_ms", "1500")),
+        ),
+        (
+            C::SetVolume(0.505),
+            Put,
+            "volume",
+            Some(("volume_percent", "51")),
+        ),
+    ];
+    for (command, method, path, query) in calls {
+        let http = FakeHttp::default().route(method, &format!("me/player/{path}"), ok(""));
+        catalog(&http).control(&command).await.unwrap();
+        let reqs = http.requests();
+        assert_eq!(reqs.len(), 1);
+        if let Some((key, value)) = query {
+            assert_eq!(query_of(&reqs[0])[key], value);
+        }
+    }
+}
+
+#[tokio::test]
 async fn contains_rejects_wrong_length() {
     let http = FakeHttp::default().route(Method::Get, "me/library/contains", ok("[true]"));
     let api = catalog(&http);

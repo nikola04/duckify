@@ -771,9 +771,14 @@ impl ShellVm {
         cx.notify();
     }
 
-    /// Duckify's own row in the Connect list: continues the paused track here.
-    pub fn play_here(&mut self, cx: &mut Context<Self>) {
-        if !matches!(
+    /// Duckify's own row in the Connect list: takes over what another device plays,
+    /// or continues the paused track. `id` is our own device.
+    pub fn play_here(&mut self, id: Option<String>, cx: &mut Context<Self>) {
+        if self.state.plays_elsewhere() {
+            if let Some(id) = id {
+                self.app.play_on_device(id);
+            }
+        } else if !matches!(
             self.state.playback.status,
             PlaybackStatus::Playing | PlaybackStatus::Loading | PlaybackStatus::Buffering
         ) {

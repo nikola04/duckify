@@ -2,6 +2,7 @@
 
 use crate::policy::repeat::RepeatMode;
 use crate::state::{PlaybackError, PlayerState};
+use duckify_domain::ports::ConnectCommand;
 use duckify_domain::{AudioQuality, TrackId};
 use std::time::Duration;
 
@@ -14,6 +15,15 @@ pub struct QueueSnapshot {
     /// Sledeće iz konteksta (najviše 50), već u redosledu puštanja.
     pub next_in_context: Vec<TrackId>,
     pub history_len: usize,
+}
+
+/// What another device of the account plays while it is the active one.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Elsewhere {
+    pub track: TrackId,
+    pub duration: Option<Duration>,
+    pub playing: bool,
+    pub position: Duration,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -58,4 +68,9 @@ pub enum PlayerEvent {
     },
     /// Red je završen.
     EndOfQueue,
+    /// Another device plays (repeated as its position moves); `None` = no longer.
+    /// The other events keep describing the player on this computer.
+    Elsewhere(Option<Elsewhere>),
+    /// The user controls that device; it has to be told over the Web API.
+    ControlElsewhere(ConnectCommand),
 }

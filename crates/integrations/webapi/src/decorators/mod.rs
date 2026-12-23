@@ -199,6 +199,14 @@ macro_rules! delegate_ports {
                 self.run(true, || self.inner.play_on(device_id, track, position))
                     .await
             }
+
+            async fn control(
+                &self,
+                command: &duckify_domain::ports::ConnectCommand,
+            ) -> Result<(), duckify_domain::CatalogError> {
+                self.run(command.is_idempotent(), || self.inner.control(command))
+                    .await
+            }
         }
     };
 }

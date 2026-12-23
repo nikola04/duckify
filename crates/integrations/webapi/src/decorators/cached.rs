@@ -364,6 +364,13 @@ impl<T: duckify_domain::ports::ConnectDevices> duckify_domain::ports::ConnectDev
     ) -> Result<(), CatalogError> {
         self.inner.play_on(device_id, track, position).await
     }
+
+    async fn control(
+        &self,
+        command: &duckify_domain::ports::ConnectCommand,
+    ) -> Result<(), CatalogError> {
+        self.inner.control(command).await
+    }
 }
 
 impl<T: SavedTracks> SavedTracks for Cached<T> {

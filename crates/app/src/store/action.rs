@@ -7,6 +7,8 @@ use duckify_player::PlayerEvent;
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
     Player(PlayerEvent),
+    /// The device that was playing elsewhere is not active any more.
+    ElsewhereGone,
     Session(SessionStatus),
     /// The user logged out: everything that belongs to the account goes away.
     SignedOut,

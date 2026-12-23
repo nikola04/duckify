@@ -15,7 +15,10 @@ use std::time::Duration;
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct AppState {
     pub session: SessionStatus,
+    /// What plays now, here or on another device of the account.
     pub playback: PlaybackState,
+    /// This computer's own playback while `playback` shows another device's.
+    pub local: Option<Box<PlaybackState>>,
     pub queue: QueueSnapshot,
     pub search: SearchState,
     pub library: LibraryState,
@@ -28,6 +31,16 @@ pub struct AppState {
 }
 
 impl AppState {
+    /// `playback` is that of another device of the account.
+    pub fn plays_elsewhere(&self) -> bool {
+        self.local.is_some()
+    }
+
+    /// Playback of the player on this computer.
+    pub(crate) fn local_mut(&mut self) -> &mut PlaybackState {
+        self.local.as_deref_mut().unwrap_or(&mut self.playback)
+    }
+
     /// Metapodaci trenutne pesme, ako su poznati.
     pub fn current_track(&self) -> Option<&Track> {
         self.playback

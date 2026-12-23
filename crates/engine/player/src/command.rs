@@ -88,4 +88,23 @@ pub enum PlayerCommand {
     RemoveFromQueue(QueueLocation),
     /// Skok na pesmu iz reda (ručnog ili konteksta); preskočene idu u istoriju.
     SkipTo(TrackId),
+    /// The other device that was playing is gone: control this player again.
+    ForgetElsewhere,
+}
+
+impl PlayerCommand {
+    /// Goes to the device that plays now, whichever that is.
+    pub fn controls_playback(&self) -> bool {
+        matches!(
+            self,
+            Self::Pause
+                | Self::Resume
+                | Self::TogglePause
+                | Self::Stop
+                | Self::Next
+                | Self::Previous
+                | Self::Seek(_)
+                | Self::SetVolume(_)
+        )
+    }
 }

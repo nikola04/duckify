@@ -206,6 +206,15 @@ impl AppHandle {
     /// track at the same position there.
     pub fn play_on_device(&self, device: String) {
         let s = self.state();
+        if s.plays_elsewhere() {
+            // From one device to another, with the queue it has there.
+            self.lib(LibraryRequest::PlayOn {
+                device,
+                track: None,
+                position: Duration::ZERO,
+            });
+            return;
+        }
         let track = s.playback.track.clone();
         let position = s.playback.position;
         self.pause();

@@ -248,6 +248,8 @@ pub struct PlayerService<T: TrackReader> {
     /// Logged out, and the player has not confirmed the empty queue yet. Events it
     /// sent before that still carry the old track.
     signing_out: bool,
+    /// Track on another device of the account, while that is the active one.
+    elsewhere: Option<TrackId>,
 }
 
 impl<T: TrackReader> PlayerService<T> {
@@ -305,6 +307,7 @@ impl<T: TrackReader + 'static> PlayerService<T> {
             restore,
             pending_seek: None,
             signing_out: false,
+            elsewhere: None,
         })
     }
 
@@ -353,6 +356,10 @@ impl<T: TrackReader + 'static> PlayerService<T> {
 
     /// Komanda korisnika; dok čeka sačuvana pesma, „Pusti“ nju nastavlja.
     fn command(&mut self, cmd: PlayerCommand) -> bool {
+        if self.elsewhere.is_some() && cmd.controls_playback() {
+            // For the other device: the saved track here stays as it is.
+            return self.player.send(cmd);
+        }
         if let Some(mut saved) = self.restore.take() {
             match &cmd {
                 PlayerCommand::TogglePause | PlayerCommand::Resume => {
@@ -521,6 +528,9 @@ impl<T: TrackReader + 'static> PlayerService<T> {
                 a = self.actions.recv() => match a {
                     Ok(Action::TracksKnown(ts)) => self.learn(ts),
                     Ok(Action::SignedOut) => self.sign_out(),
+                    Ok(Action::ElsewhereGone) => {
+                        self.player.send(PlayerCommand::ForgetElsewhere);
+                    }
                     Ok(Action::ListPage { page: Ok(p), .. }) => self.learn(p.items),
                     Ok(Action::ListOpened { cached: Some(c), .. }) => self.learn(c.tracks.iter().cloned()),
                     Ok(Action::SearchFinished { result: Ok(r), .. }) => self.learn(r.tracks.items),
@@ -548,6 +558,15 @@ impl<T: TrackReader + 'static> PlayerService<T> {
         }
         let wanted: Vec<TrackId> = match &e {
             PlayerEvent::TrackChanged { track, .. } => vec![track.clone()],
+            PlayerEvent::Elsewhere(e) => {
+                let track = e.as_ref().map(|e| e.track.clone());
+                if self.elsewhere == track {
+                    Vec::new()
+                } else {
+                    self.elsewhere = track.clone();
+                    track.into_iter().collect()
+                }
+            }
             PlayerEvent::QueueChanged(q) => q
                 .current
                 .iter()

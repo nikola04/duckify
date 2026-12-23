@@ -52,7 +52,27 @@ pub trait SavedTracks: Send + Sync {
     ) -> impl Future<Output = Result<Vec<bool>, CatalogError>> + Send;
 }
 
-/// Spotify Connect: the account's other devices and moving playback to them.
+/// What the account's active Connect device should do.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ConnectCommand {
+    Play,
+    Pause,
+    Next,
+    Previous,
+    Seek(std::time::Duration),
+    /// 0.0 ..= 1.0
+    SetVolume(f32),
+}
+
+impl ConnectCommand {
+    /// Whether sending it twice does the same as once.
+    pub fn is_idempotent(&self) -> bool {
+        !matches!(self, Self::Next | Self::Previous)
+    }
+}
+
+/// Spotify Connect: the account's other devices, moving playback to them and
+/// controlling it there.
 pub trait ConnectDevices: Send + Sync {
     fn devices(
         &self,
@@ -64,5 +84,10 @@ pub trait ConnectDevices: Send + Sync {
         device_id: &str,
         track: Option<&crate::TrackId>,
         position: std::time::Duration,
+    ) -> impl Future<Output = Result<(), CatalogError>> + Send;
+    /// `NotFound` when no device is active any more.
+    fn control(
+        &self,
+        command: &ConnectCommand,
     ) -> impl Future<Output = Result<(), CatalogError>> + Send;
 }

@@ -424,7 +424,8 @@ impl Render for Shell {
         let queue_open = vm.queue_open();
         let devices_panel = vm.devices_menu().cloned().map(|mut m| {
             m.connect = state.library.connect.clone();
-            m.playing = state.playback.status == duckify_app::PlaybackStatus::Playing;
+            m.playing = !state.plays_elsewhere()
+                && state.playback.status == duckify_app::PlaybackStatus::Playing;
             m
         });
         let (can_back, can_fwd) = (vm.history().can_back(), vm.history().can_forward());
