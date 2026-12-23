@@ -4,7 +4,7 @@
 use super::links;
 use crate::shell_vm::ShellVm;
 use crate::vm::NowPlayingVm;
-use duckify_app::{AppHandle, RepeatMode};
+use duckify_app::{AppHandle, RepeatMode, ShuffleMode};
 use duckify_components::{Cover, Icon, IconButton, IconName, ThinSlider, SPOTIFY_ICON_PATH};
 use duckify_theme::{Appearance, Theme};
 use gpui::{
@@ -338,11 +338,18 @@ pub fn render(
 
     // --- sredina: kontrole + napredak ---
     let a = app.clone();
-    let shuffle = IconButton::new("bar-shuffle", IconName::Shuffle)
-        .size(m.bar_button)
-        .icon_size(m.bar_icon)
-        .pressed(vm.shuffle)
-        .on_click(move |_, _| a.toggle_shuffle());
+    let shuffle = IconButton::new(
+        "bar-shuffle",
+        if vm.shuffle == ShuffleMode::Smart {
+            IconName::ShuffleSmart
+        } else {
+            IconName::Shuffle
+        },
+    )
+    .size(m.bar_button)
+    .icon_size(m.bar_icon)
+    .pressed(vm.shuffle.is_on())
+    .on_click(move |_, _| a.cycle_shuffle());
     let a = app.clone();
     let prev = IconButton::new("bar-prev", IconName::Previous)
         .size(m.bar_button)

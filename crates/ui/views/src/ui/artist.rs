@@ -88,7 +88,7 @@ fn header(vm: &ArtistVm, shell: &Entity<ShellVm>, t: &Theme) -> Div {
                                     .icon(IconName::Shuffle)
                                     .on_click(move |_, cx| {
                                         let s = s2.read(cx);
-                                        s.app().set_shuffle(true);
+                                        s.app().shuffle_on();
                                         s.play_from_start(&tr2, ctx2.clone());
                                     }),
                             ),

@@ -7,6 +7,7 @@ pub mod library_service;
 pub mod player_service;
 pub mod search_service;
 pub mod session_service;
+mod smart_shuffle;
 
 pub use artist_service::{ArtistRequest, ArtistService};
 pub use autoplay_service::AutoplayService;

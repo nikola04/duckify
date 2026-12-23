@@ -5,7 +5,7 @@ use duckify_domain::{
     Album, AlbumId, Artist, ArtistId, AudioQuality, AuthError, PageReq, Playlist, PlaylistId,
     SearchResults, Track, TrackId, UserId, UserProfile,
 };
-use duckify_player::{QueueSnapshot, RepeatMode};
+use duckify_player::{QueueSnapshot, RepeatMode, ShuffleMode};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
@@ -80,7 +80,7 @@ pub struct PlaybackState {
     pub position: Duration,
     pub duration: Option<Duration>,
     pub volume: f32,
-    pub shuffle: bool,
+    pub shuffle: ShuffleMode,
     pub repeat: RepeatMode,
     pub device: Option<String>,
     /// Kvalitet trenutne pesme (format i protok), ako je poznat.
@@ -95,7 +95,7 @@ impl Default for PlaybackState {
             position: Duration::ZERO,
             duration: None,
             volume: 1.0,
-            shuffle: false,
+            shuffle: ShuffleMode::Off,
             repeat: RepeatMode::Off,
             device: None,
             quality: None,

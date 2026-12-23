@@ -38,6 +38,8 @@ icons! {
     Previous => "previous", r#"<path d="M6 5h2v14H6zM20 5v14L9 12z" fill="black"/>"#;
     Next => "next", r#"<path d="M16 5h2v14h-2zM4 5v14l11-7z" fill="black"/>"#;
     Shuffle => "shuffle", r#"<path d="M3 7h3l9 10h6M3 17h3l3-3.5M14 7h7M18 4l3 3-3 3M18 14l3 3-3 3" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>"#;
+    ShuffleSmart => "shuffle-smart", r#"<path d="M3 9h3l7 9h8M3 18h3l2.5-3M18 15l3 3-3 3" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M18.5 0l1.7 4.3L24.5 6l-4.3 1.7L18.5 12l-1.7-4.3L12.5 6l4.3-1.7z" fill="black"/>"#;
+    Sparkle => "sparkle", r#"<path d="M12 2l2.7 7.3L22 12l-7.3 2.7L12 22l-2.7-7.3L2 12l7.3-2.7z" fill="black"/>"#;
     Repeat => "repeat", r#"<path d="M17 2l3 3-3 3M4 11V9a4 4 0 0 1 4-4h12M7 22l-3-3 3-3M20 13v2a4 4 0 0 1-4 4H4" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>"#;
     RepeatOne => "repeat-one", r#"<path d="M17 2l3 3-3 3M4 11V9a4 4 0 0 1 4-4h12M7 22l-3-3 3-3M20 13v2a4 4 0 0 1-4 4H4" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M11.5 10.5l1-0.5v4.5" fill="none" stroke="black" stroke-width="1.8" stroke-linecap="round"/>"#;
     Volume => "volume", r#"<path d="M4 9h4l5-4v14l-5-4H4zM16.5 8.5a5 5 0 0 1 0 7" fill="none" stroke="black" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>"#;

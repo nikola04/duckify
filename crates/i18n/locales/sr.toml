@@ -108,6 +108,7 @@ empty = "Pusti pesmu da bi se pojavila ovde."
 no_up_next = "Nema pesama u redu."
 up_next_manual = "Sledeće u redu"
 up_next = "Sledeće"
+mixed_in = "Predlog"
 suggested = "Slične pesme"
 history = "Prethodno pušteno"
 
@@ -227,6 +228,8 @@ next_prev = "Sledeća / prethodna"
 back_forward = "Nazad / napred"
 
 [notice]
+smart_shuffle_on = "Pametno mešanje je uključeno"
+no_suggestions = "Pametno mešanje nije našlo predloge, pa se tvoje pesme puštaju nasumično."
 login_not_saved = "Prijava nije sačuvana, pa ćeš sledeći put morati ponovo da se prijaviš."
 cannot_play = "Ne mogu da pustim „{name}“: {error}"
 failed = "{action} nije uspelo: {error}"
