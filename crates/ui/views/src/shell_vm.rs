@@ -692,11 +692,9 @@ impl ShellVm {
         }
     }
 
-    /// Plays a list from its first playable track.
+    /// Plays a list from its beginning, or shuffled if shuffle is on.
     pub fn play_from_start(&self, tracks: &[Track], context: PlayContext) {
-        if let Some(i) = tracks.iter().position(|t| t.playable) {
-            self.app.play(tracks, i, context);
-        }
+        self.app.play_from_start(tracks, context);
     }
 
     pub fn toggle_like(&mut self, id: TrackId, cx: &mut Context<Self>) {

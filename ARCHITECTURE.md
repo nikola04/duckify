@@ -191,6 +191,7 @@ player/src/
 ```rust
 pub enum PlayerCommand {
     PlayTracks { tracks: Vec<TrackId>, start: usize },
+    PlayFromStart { tracks: Vec<QueueItem>, .. }, // the first song, or any with shuffle on
     Pause, Resume, Stop,
     Next, Previous,
     Seek(Duration),
@@ -226,6 +227,7 @@ An `Effect` describes what needs to be done (e.g. "open the track", "start the f
 
 **Strategy:**
 - `ShuffleStrategy`: `RandomShuffle`, `SmartShuffle` (does not play the same artist twice in a row).
+- Every shuffle avoids recent repeats: of up to 30 orders the strategy makes, the queue plays the one where recently heard songs (the last 200, from any list) come latest. The app saves that list with the session.
 - `ShuffleMode::Smart` also mixes suggested songs in after every 2 to 4 of the list. The app asks the `Recommendations` port for them (librespot: Spotify's autoplay, then song radio) and the queue marks them `mixed_in`, so they leave with smart shuffle.
 - `RepeatMode`: `Off | All | One` (an enum, because the set is closed).
 

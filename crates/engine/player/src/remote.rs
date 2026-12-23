@@ -229,6 +229,15 @@ impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
                 }
                 self.emit_queue();
             }
+            PlayerCommand::PlayFromStart { tracks, context } => {
+                self.failures = 0;
+                match self.queue.set_context_from_start(tracks, context).cloned() {
+                    Some(item) => self.play(item.id),
+                    None => self.stop(),
+                }
+                self.emit_queue();
+            }
+            PlayerCommand::SetRecent(tracks) => self.queue.set_recent(tracks),
             PlayerCommand::Pause => self.pause(),
             PlayerCommand::Resume => self.resume(),
             PlayerCommand::TogglePause => match self.state {

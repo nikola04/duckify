@@ -73,6 +73,14 @@ pub enum PlayerCommand {
         start: usize,
         context: PlayContext,
     },
+    /// Replaces the context and plays it from the beginning: its first song, or any
+    /// with shuffle on.
+    PlayFromStart {
+        tracks: Vec<QueueItem>,
+        context: PlayContext,
+    },
+    /// Songs heard before this run of the app, the newest first. Shuffle puts them late.
+    SetRecent(Vec<TrackId>),
     Pause,
     Resume,
     TogglePause,

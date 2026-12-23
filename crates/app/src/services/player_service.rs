@@ -11,7 +11,7 @@ use duckify_domain::ports::{KeyValueStore, Recommendations, TrackReader};
 use duckify_domain::{AlbumId, ArtistId, CatalogError, PlaylistId, Track, TrackId};
 use duckify_player::{
     PlayContext, PlayerCommand, PlayerEvent, PlayerHandle, PlayerState, QueueItem, RepeatMode,
-    ShuffleMode,
+    ShuffleMode, RECENT_LIMIT,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -81,6 +81,9 @@ struct SavedSession {
     /// `track` was suggested by smart shuffle, so it is not in `queue`.
     #[serde(default)]
     mixed_in: bool,
+    /// Songs heard lately, the newest first, so shuffle avoids them after a restart too.
+    #[serde(default)]
+    recent: Vec<TrackId>,
     /// 0 = isključeno, 1 = sve, 2 = jedna.
     repeat: u8,
 }
@@ -98,6 +101,7 @@ impl Default for SavedSession {
             shuffle: false,
             smart_shuffle: false,
             mixed_in: false,
+            recent: Vec::new(),
             repeat: 0,
         }
     }
@@ -362,6 +366,7 @@ impl<T: TrackReader + 'static> PlayerService<T> {
             return;
         };
         self.player.send(PlayerCommand::SetVolume(s.volume));
+        self.player.send(PlayerCommand::SetRecent(s.recent.clone()));
         self.player
             .send(PlayerCommand::SetShuffle(s.shuffle_mode()));
         self.player.send(PlayerCommand::SetRepeat(s.repeat_mode()));
@@ -415,7 +420,7 @@ impl<T: TrackReader + 'static> PlayerService<T> {
                 PlayerCommand::Next | PlayerCommand::Previous | PlayerCommand::SkipTo(_) => {
                     self.play_saved(&saved, Duration::ZERO);
                 }
-                PlayerCommand::PlayTracks { .. } => {}
+                PlayerCommand::PlayTracks { .. } | PlayerCommand::PlayFromStart { .. } => {}
                 PlayerCommand::Seek(pos) => {
                     // Pomeranje pre puštanja: zapamti, pusti se odatle.
                     saved.position_ms = pos.as_millis() as u64;
@@ -441,7 +446,8 @@ impl<T: TrackReader + 'static> PlayerService<T> {
         }
         if let PlayerCommand::PlayTracks {
             tracks, context, ..
-        } = &cmd
+        }
+        | PlayerCommand::PlayFromStart { tracks, context } = &cmd
         {
             self.session.session.queue = tracks.iter().map(SavedItem::from).collect();
             self.session.session.set_context(context);
@@ -528,6 +534,9 @@ impl<T: TrackReader + 'static> PlayerService<T> {
                 s.meta = self.metas.get(track).cloned();
                 s.position_ms = 0;
                 s.mixed_in = self.suggestions.offered(track) && !s.in_queue(track);
+                s.recent.retain(|t| t != track);
+                s.recent.insert(0, track.clone());
+                s.recent.truncate(RECENT_LIMIT);
             }
             // Izabrana pesma koja ne uspe da se otvori i dalje je na traci: „Pusti“
             // treba nju da proba ponovo, a ne prethodnu.
@@ -576,6 +585,8 @@ impl<T: TrackReader + 'static> PlayerService<T> {
             start: 0,
             context: PlayContext::None,
         });
+        self.player.send(PlayerCommand::SetRecent(Vec::new()));
+        self.session.session.recent.clear();
         self.signing_out = true;
         self.forget_track();
     }
