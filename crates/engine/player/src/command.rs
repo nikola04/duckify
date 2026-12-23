@@ -120,8 +120,8 @@ pub enum PlayerCommand {
     SkipTo(TrackId),
     /// The other device that was playing is gone: control this player again.
     ForgetElsewhere,
-    /// Another device was given tracks of our queue, up to and including this one.
-    SentElsewhere(TrackId),
+    /// Another device was given these tracks of our queue, the current one first.
+    SentElsewhere(Vec<TrackId>),
     /// Fills the queue without playing: `tracks[start]` waits, paused at `position`.
     Load {
         tracks: Vec<QueueItem>,

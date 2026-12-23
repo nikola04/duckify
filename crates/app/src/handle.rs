@@ -280,8 +280,8 @@ impl AppHandle {
         let tracks = track.map_or_else(Vec::new, |t| s.queue_from(t));
         let position = s.playback.position;
         self.pause();
-        if let Some(last) = tracks.last() {
-            self.cmd(PlayerCommand::SentElsewhere(last.clone()));
+        if !tracks.is_empty() {
+            self.cmd(PlayerCommand::SentElsewhere(tracks.clone()));
         }
         self.lib(LibraryRequest::PlayOn {
             device,
