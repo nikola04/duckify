@@ -57,6 +57,21 @@ impl AppHandle {
         });
     }
 
+    /// Plays a list from its beginning: the first song, or any with shuffle on. Songs
+    /// that cannot be played are left out.
+    pub fn play_from_start(&self, tracks: &[Track], context: PlayContext) {
+        let tracks: Vec<Track> = tracks.iter().filter(|t| t.playable).cloned().collect();
+        if tracks.is_empty() {
+            return;
+        }
+        let items = tracks.iter().map(QueueItem::from).collect();
+        self.bus.publish(Action::TracksKnown(tracks));
+        self.cmd(PlayerCommand::PlayFromStart {
+            tracks: items,
+            context,
+        });
+    }
+
     /// Pušta pesme samo po ID-ju.
     pub fn play_ids(&self, ids: Vec<TrackId>, start: usize) {
         let tracks = ids.into_iter().map(QueueItem::new).collect();
@@ -217,6 +232,11 @@ impl AppHandle {
 
     pub fn open_artist(&self, id: ArtistId) {
         let _ = self.artist.send(ArtistRequest::Open(id));
+    }
+
+    /// More songs of the open artist; ignored while they are loading.
+    pub fn more_artist_songs(&self) {
+        let _ = self.artist.send(ArtistRequest::MoreSongs);
     }
 
     /// Next page of the open artist's albums; ignored while one is loading.

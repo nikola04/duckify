@@ -488,6 +488,15 @@ impl<O: AudioSink> Engine<O> {
                     self.queue_changed();
                 }
             }
+            PlayerCommand::PlayFromStart { tracks, context } => {
+                self.failures = 0;
+                match self.queue.set_context_from_start(tracks, context).cloned() {
+                    Some(item) => self.jump_to(item.id),
+                    None => self.dispatch(Input::Stop),
+                }
+                self.emit_queue();
+            }
+            PlayerCommand::SetRecent(tracks) => self.queue.set_recent(tracks),
             PlayerCommand::SetRepeat(mode) => {
                 self.queue.set_repeat(mode);
                 self.emit(PlayerEvent::RepeatChanged(mode));

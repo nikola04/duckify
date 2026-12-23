@@ -58,6 +58,45 @@ impl Track {
             .collect::<Vec<_>>()
             .join(", ")
     }
+
+    /// The same recording on another release (single, album, remaster), which has its
+    /// own ID. Live versions and remixes have another title or length.
+    pub fn same_song(&self, other: &Track) -> bool {
+        let (a, b) = (self.duration, other.duration);
+        self.id == other.id
+            || (a.max(b) - a.min(b) <= SAME_SONG_LENGTH_DIFF
+                && plain_title(&self.name) == plain_title(&other.name)
+                && self
+                    .artists
+                    .iter()
+                    .any(|a| other.artists.iter().any(|b| a.id == b.id)))
+    }
+}
+
+/// How much the length of one recording differs between releases.
+const SAME_SONG_LENGTH_DIFF: Duration = Duration::from_secs(10);
+
+/// Lowercase title without the remaster note ("X - 2011 Remaster", "X (Remastered)").
+fn plain_title(name: &str) -> String {
+    let name = name.trim().to_lowercase();
+    let note = [" - ", " (", " ["]
+        .iter()
+        .filter_map(|sep| name.rfind(sep))
+        .max()
+        .filter(|&at| name[at..].contains("remaster"));
+    match note {
+        Some(at) => name[..at].trim_end().to_owned(),
+        None => name,
+    }
+}
+
+/// Some of an artist's songs. The service may skip over songs of others, so `items`
+/// can be fewer than asked for, or none, while there are still more.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ArtistSongs {
+    pub items: Vec<Track>,
+    /// Where to continue (`None` = no more).
+    pub next: Option<PageReq>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -275,6 +314,30 @@ impl Default for SearchResults {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn same_song_on_another_release() {
+        let song = |id: &str, name: &str, artist: &str, secs| {
+            let mut t = crate::testing::fake_track(id, name, artist, id);
+            t.duration = Duration::from_secs(secs);
+            t
+        };
+        let original = song("1", "One More Time", "a", 320);
+        for same in [
+            song("2", "One more time", "a", 321),
+            song("3", "One More Time - 2011 Remaster", "a", 325),
+            song("4", "One More Time (Remastered)", "a", 320),
+        ] {
+            assert!(original.same_song(&same), "{}", same.name);
+        }
+        for other in [
+            song("5", "One More Time - Live", "a", 320),
+            song("6", "One More Time", "a", 480),
+            song("7", "One More Time", "b", 320),
+        ] {
+            assert!(!original.same_song(&other), "{}", other.name);
+        }
+    }
 
     #[test]
     fn page_next() {

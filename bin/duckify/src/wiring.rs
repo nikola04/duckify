@@ -1,6 +1,7 @@
 //! Sastavljanje aplikacije (Factory + Builder).
 
 use crate::null_sink::NullSink;
+use crate::proxy::ProxyControl;
 use anyhow::{bail, Context};
 use duckify_app::App;
 use duckify_audio_out::{AudioOutput, OutputConfig};
@@ -14,9 +15,9 @@ use duckify_mixer::{EqControl, EqualPower, FadeControl, FadePolicy, Linear};
 use duckify_player::PlayerConfig;
 use duckify_storage::{
     AccentPalette as ConfigAccentPalette, AppPaths, Backend, Config, ConfigStore, CrossfadeConfig,
-    CrossfadeCurve, KeyringSecretStore, RedbStore,
+    CrossfadeCurve, KeyringSecretStore, ProxyConfig, RedbStore,
 };
-use duckify_webapi::{Cached, RateLimited, Retrying, WebApiCatalog};
+use duckify_webapi::{Cached, RateLimited, ReqwestTransport, Retrying, WebApiCatalog};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -207,6 +208,7 @@ fn start_soloist(
     args: &Args,
     cfg: &Config,
     paths: Option<&AppPaths>,
+    proxy: &ProxyControl,
 ) -> anyhow::Result<Option<duckify_soloist::Soloist>> {
     if args.demo || cfg.backend != Backend::Soloist {
         return Ok(None);
@@ -218,6 +220,7 @@ fn start_soloist(
     let config = duckify_soloist::SoloistConfig {
         dir: paths.config_dir.join("soloist"),
         cache_dir: paths.cache_dir.join("soloist"),
+        proxy: proxy.for_requests()?,
     };
     let soloist = duckify_soloist::start(config, tokio::runtime::Handle::current())
         .context("cannot start Soloist")?;
@@ -434,6 +437,22 @@ pub fn load_config() -> (Config, Option<AppPaths>) {
     (cfg, paths)
 }
 
+/// Refresh tokens and the proxy password go to the system keyring, never to a file. One
+/// store for all: it writes everything it holds at once.
+pub fn secrets() -> Arc<dyn SecretStore> {
+    Arc::new(KeyringSecretStore::new())
+}
+
+/// The network proxy from `config.toml`; the demo does not use the network.
+pub fn proxy_control(args: &Args, secrets: &Arc<dyn SecretStore>) -> ProxyControl {
+    let store = ConfigStore::system().ok();
+    let config = match &store {
+        Some(s) if !args.demo => s.proxy(),
+        _ => Ok(ProxyConfig::default()),
+    };
+    ProxyControl::new(config, store, secrets.clone())
+}
+
 /// The app, plus the output device switch (none with `--no-audio`, or when the player
 /// uses its own output) and the player choice.
 pub fn build(
@@ -442,8 +461,10 @@ pub fn build(
     paths: Option<AppPaths>,
     eq: &EqControl,
     fade: &FadeControl,
+    secrets: Arc<dyn SecretStore>,
+    proxy: &ProxyControl,
 ) -> anyhow::Result<(App, Outputs, Engine)> {
-    let soloist = start_soloist(args, &cfg, paths.as_ref())?;
+    let soloist = start_soloist(args, &cfg, paths.as_ref(), proxy)?;
     let engine = Engine {
         selected: Mutex::new(cfg.backend),
         captures: soloist
@@ -475,8 +496,6 @@ pub fn build(
         return Ok((app, outputs, engine));
     }
 
-    // Refresh token ide u sistemski keyring, nikad u fajl.
-    let secrets: Arc<dyn SecretStore> = Arc::new(KeyringSecretStore::new());
     let ls_cfg = LibrespotConfig {
         // config.toml may name another app; otherwise Duckify's.
         web_api_client_id: cfg
@@ -487,13 +506,14 @@ pub fn build(
         audio_cache: paths
             .as_ref()
             .and_then(|p| p.cache_file().parent().map(|d| d.join("audio"))),
+        proxy: proxy.relay().context("cannot start the proxy relay")?,
         ..LibrespotConfig::default()
     };
     let (auth, source, recommendations) = duckify_librespot::connect(ls_cfg, secrets)?;
     let auth = Arc::new(auth);
-    let catalog = Cached::new(RateLimited::new(Retrying::new(WebApiCatalog::new(
-        auth.clone(),
-    )?)));
+    let http = ReqwestTransport::through(proxy.for_requests()?)?;
+    let catalog = WebApiCatalog::with_transport(auth.clone(), http);
+    let catalog = Cached::new(RateLimited::new(Retrying::new(catalog)));
     let catalog = Arc::new(catalog);
     let account_cache = catalog.clone();
     let mut builder = App::builder(source, output, catalog, auth)
@@ -516,6 +536,7 @@ pub fn build(
 }
 
 /// Links from the UI to the rest of the app: covers, saving the language, cache folder.
+#[allow(clippy::too_many_arguments)]
 pub fn ui_hooks(
     args: &Args,
     rt: tokio::runtime::Handle,
@@ -524,7 +545,9 @@ pub fn ui_hooks(
     fade: FadeControl,
     accent_palette: duckify_theme::AccentPalette,
     engine: Engine,
-) -> duckify_views::Hooks {
+    proxy: Arc<ProxyControl>,
+) -> anyhow::Result<duckify_views::Hooks> {
+    let requests = proxy.for_requests()?;
     // Without capture the audio never passes through Duckify.
     let shaped = !args.no_audio && (engine.soloist.is_none() || engine.captures);
     // Soloist plays one track at a time, so there is nothing to overlap.
@@ -557,14 +580,14 @@ pub fn ui_hooks(
                 tracing::warn!(error = %e, "accent palette not saved");
             }
         });
-    let lyrics = (!args.demo).then(|| lyrics_lookup(rt.clone()));
-    let store = covers_store(args, rt);
+    let lyrics = (!args.demo).then(|| lyrics_lookup(rt.clone(), requests.clone()));
+    let store = covers_store(args, rt, requests);
     let clear_cache: Option<Arc<dyn Fn() -> Result<(), String> + Send + Sync>> =
         store.as_ref().map(|(s, _)| {
             let s = s.clone();
             Arc::new(move || s.clear().map_err(|e| e.to_string())) as _
         });
-    duckify_views::Hooks {
+    Ok(duckify_views::Hooks {
         accent_palette,
         save_accent_palette: Some(save_accent_palette),
         covers: store.map(|(s, ready)| {
@@ -578,6 +601,7 @@ pub fn ui_hooks(
         crossfade,
         engine,
         engine_changed: Some(engine_changed),
+        proxy: (!args.demo).then_some(proxy as _),
         library_layout: (!args.demo)
             .then(|| {
                 AppPaths::system()
@@ -591,7 +615,7 @@ pub fn ui_hooks(
         window_handle_ready: None,
         #[cfg(target_os = "windows")]
         activation_requests: None,
-    }
+    })
 }
 
 pub fn accent_palette_from_config(palette: ConfigAccentPalette) -> duckify_theme::AccentPalette {
@@ -623,8 +647,11 @@ fn accent_palette_to_config(palette: duckify_theme::AccentPalette) -> ConfigAcce
 }
 
 /// Lyrics from LRCLIB, fetched on the app's runtime.
-fn lyrics_lookup(rt: tokio::runtime::Handle) -> duckify_views::LyricsLookup {
-    let client = duckify_lyrics::LyricsClient::new();
+fn lyrics_lookup(
+    rt: tokio::runtime::Handle,
+    proxy: Option<reqwest::Proxy>,
+) -> duckify_views::LyricsLookup {
+    let client = duckify_lyrics::LyricsClient::new(proxy);
     Arc::new(move |query| {
         let (tx, rx) = tokio::sync::oneshot::channel();
         let client = client.clone();
@@ -643,6 +670,7 @@ fn lyrics_lookup(rt: tokio::runtime::Handle) -> duckify_views::LyricsLookup {
 fn covers_store(
     args: &Args,
     rt: tokio::runtime::Handle,
+    proxy: Option<reqwest::Proxy>,
 ) -> Option<(
     Arc<duckify_images::CoverStore>,
     tokio::sync::mpsc::UnboundedReceiver<()>,
@@ -651,5 +679,5 @@ fn covers_store(
         return None;
     }
     let dir = AppPaths::system().ok()?.cache_dir.join("covers");
-    Some(duckify_images::CoverStore::new(dir, rt))
+    Some(duckify_images::CoverStore::new(dir, rt, proxy))
 }

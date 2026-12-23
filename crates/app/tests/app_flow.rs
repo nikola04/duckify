@@ -460,6 +460,34 @@ fn list_songs() -> Vec<duckify_domain::Track> {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn shuffle_avoids_songs_heard_before_the_restart() {
+    let store = Arc::new(MemKv::default());
+    let source = Arc::new(FakeRecommendations::default());
+    let heard = TrackId::new("t5");
+    {
+        let app = smart_app(store.clone(), source.clone());
+        let h = app.handle();
+        h.play(&list_songs(), 5, PlayContext::SavedTracks);
+        // Known once the player reports the song itself, which is what gets saved.
+        until(&h, |s| s.playback.duration.is_some()).await;
+    }
+    tokio::time::sleep(Duration::from_millis(600)).await;
+
+    let app = smart_app(store, source);
+    let h = app.handle();
+    until(&h, |s| s.playback.track == Some(heard.clone())).await;
+    h.set_shuffle(ShuffleMode::On);
+    let mut songs = list_songs();
+    songs[0].playable = false;
+    h.play_from_start(&songs, PlayContext::Playlist("p1".into()));
+    let s = until(&h, |s| s.queue.next_in_context.len() == 8).await;
+    assert_ne!(s.queue.current, Some(heard.clone()));
+    let next = &s.queue.next_in_context;
+    assert!(!next[..2].contains(&heard), "{next:?}");
+    assert!(!next.contains(&"t0".into()), "cannot be played");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn smart_shuffle_mixes_in_suggested_songs_and_survives_restart() {
     let source = Arc::new(FakeRecommendations::with_tracks(vec![
         fake_track("t3", "Song 3", "ar1", "al1"),
@@ -1093,6 +1121,74 @@ mod artists {
         h.more_artist_albums();
         let s = until(&h, |s| albums(s.library.artist.as_ref().unwrap()) == 23).await;
         assert!(s.library.artist.unwrap().more_albums.is_none());
+    }
+
+    fn songs(s: &AppState) -> Vec<String> {
+        let p = s.library.artist.as_ref();
+        let songs = p.and_then(|p| p.songs.loaded());
+        songs.map_or(vec![], |all| all.iter().map(|t| t.id.to_string()).collect())
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn more_songs_load_without_repeats_and_songs_of_others() {
+        // Every third result is by another artist, every sixth is a song already seen.
+        let tracks = (0..60).map(|i| match i % 6 {
+            2 | 4 => fake_track(&format!("t{i}"), "Tuđa", "ar2", "al0"),
+            5 => fake_track(&format!("t{i}"), "Pesma 0 - 2011 Remaster", "ar1", "al1"),
+            _ => fake_track(&format!("t{i}"), &format!("Pesma {i}"), "ar1", "al0"),
+        });
+        let mut c = FakeCatalog::with_tracks(tracks.collect());
+        c.artists = catalog(1).artists.clone();
+        c.albums = catalog(1).albums.clone();
+        let store = Arc::new(MemKv::default());
+        let expected: Vec<String> = (0..60)
+            .filter(|i| matches!(i % 6, 0 | 1 | 3))
+            .map(|i| format!("t{i}"))
+            .collect();
+        {
+            let app = app(Arc::new(c), store.clone());
+            let h = app.handle();
+            h.open_artist("ar1".into());
+            let s = until(&h, whole).await;
+            assert_eq!(songs(&s), expected[..11], "dopunjeno sa druge strane");
+
+            h.more_artist_songs();
+            h.more_artist_songs();
+            let s = until(&h, |s| songs(s).len() > 11).await;
+            assert_eq!(songs(&s), expected[..21]);
+            assert!(s.library.artist.unwrap().more_songs.is_some());
+            h.more_artist_songs();
+            let s = until(&h, |s| songs(s).len() > 21).await;
+            assert_eq!(songs(&s), expected);
+            assert!(s.library.artist.unwrap().more_songs.is_none());
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        let app = app(Arc::new(FakeCatalog::default()), store);
+        let h = app.handle();
+        h.open_artist("ar1".into());
+        let s = until(&h, whole).await;
+        assert_eq!(songs(&s), expected, "sa diska");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn no_more_songs_when_only_others_are_left() {
+        let mut tracks = vec![fake_track("t0", "Prva", "ar1", "al0")];
+        tracks.extend((1..80).map(|i| fake_track(&format!("t{i}"), "Tuđa", "ar2", "al0")));
+        let mut c = FakeCatalog::with_tracks(tracks);
+        c.artists = catalog(1).artists.clone();
+        c.albums = catalog(1).albums.clone();
+        let app = app(Arc::new(c), Arc::default());
+        let h = app.handle();
+        h.open_artist("ar1".into());
+        let s = until(&h, whole).await;
+        assert!(s.library.artist.unwrap().more_songs.is_some());
+        h.more_artist_songs();
+        let done = |s: &AppState| {
+            let p = s.library.artist.as_ref();
+            p.is_some_and(|p| p.more_songs.is_none() && !p.loading_songs)
+        };
+        let s = until(&h, done).await;
+        assert_eq!(songs(&s), ["t0"]);
     }
 
     #[tokio::test(flavor = "multi_thread")]

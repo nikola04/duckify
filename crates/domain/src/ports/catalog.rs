@@ -1,8 +1,8 @@
 //! Katalog: pretraga i čitanje albuma, izvođača i pesama.
 
 use crate::{
-    Album, AlbumDetails, AlbumId, AlbumRef, Artist, ArtistId, CatalogError, Page, PageReq,
-    SearchKinds, SearchResults, Track, TrackId,
+    Album, AlbumDetails, AlbumId, AlbumRef, Artist, ArtistId, ArtistSongs, CatalogError, Page,
+    PageReq, SearchKinds, SearchResults, Track, TrackId,
 };
 use std::future::Future;
 
@@ -39,12 +39,13 @@ pub trait AlbumReader: Send + Sync {
 
 pub trait ArtistReader: Send + Sync {
     fn artist(&self, id: &ArtistId) -> impl Future<Output = Result<Artist, CatalogError>> + Send;
-    /// The artist's best known songs (at most ten). Takes the whole artist, because
-    /// an adapter may have to look the songs up by name.
+    /// The artist's songs, the best known first. Takes the whole artist, because an
+    /// adapter may have to look the songs up by name.
     fn top_tracks(
         &self,
         artist: &Artist,
-    ) -> impl Future<Output = Result<Vec<Track>, CatalogError>> + Send;
+        page: PageReq,
+    ) -> impl Future<Output = Result<ArtistSongs, CatalogError>> + Send;
     fn artist_albums(
         &self,
         id: &ArtistId,

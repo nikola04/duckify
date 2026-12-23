@@ -8,9 +8,9 @@ use crate::ports::{
     RecommendationsFuture, SavedTracks, SinkEvent, TrackReader, TrackSource,
 };
 use crate::{
-    Album, AlbumDetails, AlbumId, AlbumRef, Artist, ArtistId, ArtistRef, AudioFormat, AuthError,
-    CatalogError, Page, PageReq, Playlist, PlaylistId, SearchKinds, SearchResults, SourceError,
-    Track, TrackId, UserId, UserProfile, UserRef,
+    Album, AlbumDetails, AlbumId, AlbumRef, Artist, ArtistId, ArtistRef, ArtistSongs, AudioFormat,
+    AuthError, CatalogError, Page, PageReq, Playlist, PlaylistId, SearchKinds, SearchResults,
+    SourceError, Track, TrackId, UserId, UserProfile, UserRef,
 };
 use std::collections::HashMap;
 use std::time::Duration;
@@ -411,14 +411,17 @@ impl ArtistReader for FakeCatalog {
             .ok_or(CatalogError::NotFound)
     }
 
-    async fn top_tracks(&self, artist: &Artist) -> Result<Vec<Track>, CatalogError> {
-        Ok(self
-            .tracks
-            .iter()
-            .filter(|t| t.artists.iter().any(|a| a.id == artist.id))
-            .take(10)
-            .cloned()
-            .collect())
+    /// Pages go over the songs of all artists, like a search does.
+    async fn top_tracks(
+        &self,
+        artist: &Artist,
+        page: PageReq,
+    ) -> Result<ArtistSongs, CatalogError> {
+        let page = paginate(&self.tracks, page);
+        let next = page.next();
+        let mut items = page.items;
+        items.retain(|t| t.artists.iter().any(|a| a.id == artist.id));
+        Ok(ArtistSongs { items, next })
     }
 
     async fn artist_albums(

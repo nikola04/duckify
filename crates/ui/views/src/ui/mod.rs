@@ -1,5 +1,6 @@
 //! Prikazi: samo crtaju iz view modela i prosleđuju radnje u `ShellVm` / `AppHandle`.
 
+pub mod about;
 pub mod artist;
 pub mod auth;
 pub mod crossfade;
@@ -12,7 +13,9 @@ pub mod lyrics;
 pub mod menu;
 pub mod notices;
 pub mod player_bar;
+pub mod proxy;
 pub mod queue;
+pub mod queue_scroll;
 pub mod search;
 pub mod settings;
 pub mod shell;

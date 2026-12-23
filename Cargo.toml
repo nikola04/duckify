@@ -12,6 +12,7 @@ members = [
     "crates/integrations/storage",
     "crates/integrations/images",
     "crates/integrations/lyrics",
+    "crates/integrations/net",
     "crates/app",
     "crates/i18n",
     "crates/ui/theme",
@@ -40,6 +41,7 @@ duckify-media-keys = { path = "crates/integrations/media-keys" }
 duckify-storage = { path = "crates/integrations/storage" }
 duckify-images = { path = "crates/integrations/images" }
 duckify-lyrics = { path = "crates/integrations/lyrics" }
+duckify-net = { path = "crates/integrations/net" }
 duckify-app = { path = "crates/app" }
 duckify-i18n = { path = "crates/i18n" }
 duckify-theme = { path = "crates/ui/theme" }

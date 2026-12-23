@@ -210,7 +210,11 @@ impl TrackList {
 pub struct ArtistPage {
     pub id: ArtistId,
     pub artist: Loadable<Artist>,
+    /// Songs loaded so far.
     pub songs: Loadable<Arc<Vec<Track>>>,
+    /// Where to look for more songs (`None` = all are here).
+    pub more_songs: Option<PageReq>,
+    pub loading_songs: bool,
     /// Albums loaded so far.
     pub albums: Loadable<Arc<Vec<Album>>>,
     /// How many albums the artist has on the server.
@@ -227,6 +231,8 @@ impl ArtistPage {
             id,
             artist: Loadable::Loading,
             songs: Loadable::Loading,
+            more_songs: None,
+            loading_songs: false,
             albums: Loadable::Loading,
             total_albums: 0,
             more_albums: None,

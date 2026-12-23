@@ -170,9 +170,18 @@ async fn artist_top_tracks_use_search_and_filter_by_artist() {
     let artist = api.artist(&ArtistId::new(id)).await.unwrap();
     assert_eq!(artist.name, "Daft Punk");
 
-    let top = api.top_tracks(&artist).await.unwrap();
-    assert_eq!(top.len(), 1, "cover verzija drugog izvođača se izbacuje");
-    assert_eq!(top[0].name, "One More Time");
+    let top = api.top_tracks(&artist, PageReq::first(50)).await.unwrap();
+    assert_eq!(
+        top.items.len(),
+        1,
+        "cover verzija drugog izvođača se izbacuje"
+    );
+    assert_eq!(top.items[0].name, "One More Time");
+    assert_eq!(
+        top.next,
+        Some(PageReq::new(10, 10)),
+        "broji i izbačene pesme"
+    );
     assert_eq!(http.count(), 2, "izvođač se ne čita ponovo");
     let search = http
         .requests()

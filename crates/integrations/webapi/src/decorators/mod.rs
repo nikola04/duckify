@@ -67,8 +67,9 @@ macro_rules! delegate_ports {
             async fn top_tracks(
                 &self,
                 artist: &duckify_domain::Artist,
-            ) -> Result<Vec<duckify_domain::Track>, duckify_domain::CatalogError> {
-                self.run(true, || self.inner.top_tracks(artist)).await
+                page: duckify_domain::PageReq,
+            ) -> Result<duckify_domain::ArtistSongs, duckify_domain::CatalogError> {
+                self.run(true, || self.inner.top_tracks(artist, page)).await
             }
 
             async fn artist_albums(

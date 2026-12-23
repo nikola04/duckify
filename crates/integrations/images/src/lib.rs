@@ -44,7 +44,12 @@ pub struct CoverStore {
 impl CoverStore {
     /// `dir` je folder keša; `rt` je tokio runtime u kome idu preuzimanja.
     /// Kanal dobija `()` posle svake preuzete slike.
-    pub fn new(dir: impl Into<PathBuf>, rt: Handle) -> (Arc<Self>, mpsc::UnboundedReceiver<()>) {
+    /// `proxy`: `None` = the system's, if it has one.
+    pub fn new(
+        dir: impl Into<PathBuf>,
+        rt: Handle,
+        proxy: Option<reqwest::Proxy>,
+    ) -> (Arc<Self>, mpsc::UnboundedReceiver<()>) {
         let (ready, rx) = mpsc::unbounded_channel();
         let dir = dir.into();
         let prune_dir = dir.clone();
@@ -54,9 +59,13 @@ impl CoverStore {
                 tracing::info!(removed, "old covers removed");
             }
         });
+        let mut client = reqwest::Client::builder();
+        if let Some(proxy) = proxy {
+            client = client.proxy(proxy);
+        }
         let store = Arc::new(Self {
             dir,
-            client: reqwest::Client::new(),
+            client: client.build().unwrap_or_default(),
             rt,
             limit: Arc::new(Semaphore::new(MAX_PARALLEL)),
             known: Mutex::default(),
@@ -237,7 +246,7 @@ mod tests {
     async fn cached_file_is_returned_without_download() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("abc123.jpg"), b"x").unwrap();
-        let (store, _rx) = CoverStore::new(dir.path(), Handle::current());
+        let (store, _rx) = CoverStore::new(dir.path(), Handle::current(), None);
         let p = store.local("https://i.scdn.co/image/abc123");
         assert_eq!(p, Some(dir.path().join("abc123.jpg")));
     }
@@ -245,7 +254,7 @@ mod tests {
     #[tokio::test]
     async fn failed_cover_is_tried_again_only_after_a_while() {
         let dir = tempfile::tempdir().unwrap();
-        let (store, _rx) = CoverStore::new(dir.path(), Handle::current());
+        let (store, _rx) = CoverStore::new(dir.path(), Handle::current(), None);
         let url = "http://127.0.0.1:1/abc";
         let state = || store.started.lock().unwrap().get(url).copied();
         assert_eq!(store.local(url), None);

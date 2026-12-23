@@ -1,6 +1,6 @@
-//! Jednostavno polje za unos teksta (pretraga).
+//! Jednostavno polje za unos teksta (pretraga, podešavanja).
 //!
-//! Podržava kucanje, Backspace i Escape (briše). Bez selekcije i IME-a; dovoljno za
+//! Podržava kucanje, lepljenje, Backspace i Escape (briše). Bez selekcije i IME-a; dovoljno za
 //! upit pretrage. Emituje [`TextFieldEvent::Changed`] posle svake izmene.
 
 use crate::{Icon, IconName};
@@ -24,6 +24,10 @@ pub struct TextField {
     text: String,
     placeholder: SharedString,
     hint: Option<SharedString>,
+    /// Search icon on the left.
+    icon: bool,
+    /// Dots instead of the text (passwords).
+    masked: bool,
     focus: FocusHandle,
 }
 
@@ -41,6 +45,8 @@ impl TextField {
             text: String::new(),
             placeholder: placeholder.into(),
             hint: None,
+            icon: true,
+            masked: false,
             focus: cx.focus_handle(),
         }
     }
@@ -49,6 +55,15 @@ impl TextField {
     pub fn with_hint(mut self, hint: impl Into<SharedString>) -> Self {
         self.hint = Some(hint.into());
         self
+    }
+
+    pub fn without_icon(mut self) -> Self {
+        self.icon = false;
+        self
+    }
+
+    pub fn set_masked(&mut self) {
+        self.masked = true;
     }
 
     pub fn text(&self) -> &str {
@@ -97,7 +112,20 @@ impl TextField {
             cx.stop_propagation();
             return;
         }
-        let plain = !k.modifiers.control && !k.modifiers.platform && !k.modifiers.alt;
+        if k.key == "v" && k.modifiers.secondary(cx) {
+            let pasted = cx.read_from_clipboard().and_then(|c| c.text());
+            let mut text = self.text.clone();
+            text.extend(
+                pasted
+                    .iter()
+                    .flat_map(|p| p.chars().filter(|c| !c.is_control())),
+            );
+            self.set_text(text, cx);
+            cx.stop_propagation();
+            return;
+        }
+        // Alt (on Windows Ctrl+Alt) is how many keyboards type characters such as @.
+        let plain = !k.modifiers.platform && (!k.modifiers.control || k.modifiers.alt);
         let before = self.text.clone();
         if Self::apply_key(&mut self.text, &k.key, k.key_char.as_deref(), plain) {
             cx.stop_propagation();
@@ -117,6 +145,8 @@ impl Render for TextField {
         let empty = self.text.is_empty();
         let shown: SharedString = if empty {
             self.placeholder.clone()
+        } else if self.masked {
+            "•".repeat(self.text.chars().count()).into()
         } else {
             self.text.clone().into()
         };
@@ -162,9 +192,13 @@ impl Render for TextField {
             .cursor_text()
             .on_click(cx.listener(|this, _, window, cx| {
                 this.focus.focus(window, cx);
+                // The window takes the focus on any other click.
+                cx.stop_propagation();
                 cx.notify();
             }))
-            .child(Icon::new(IconName::Search).size(m.icon_sm))
+            .when(self.icon, |d| {
+                d.child(Icon::new(IconName::Search).size(m.icon_sm))
+            })
             .child(row)
             .when_some(self.hint.clone(), |d, hint| {
                 d.child(

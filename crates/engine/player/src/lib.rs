@@ -27,5 +27,5 @@ pub use policy::repeat::RepeatMode;
 pub use policy::shuffle::{
     BalancedShuffle, RandomShuffle, ShuffleMode, ShuffleStrategy, SmartShuffle,
 };
-pub use queue::Queue;
+pub use queue::{Queue, RECENT_LIMIT};
 pub use state::{transition, Effect, Input, PlaybackError, PlayerState};

@@ -7,13 +7,15 @@
 use crate::command::{PlayContext, QueueItem, QueueLocation};
 use crate::event::QueueSnapshot;
 use crate::policy::repeat::RepeatMode;
-use crate::policy::shuffle::{ShuffleMode, ShuffleStrategy};
+use crate::policy::shuffle::{shuffle_fresh, ShuffleMode, ShuffleStrategy};
 use duckify_domain::TrackId;
 use rand::Rng;
 use std::collections::{HashSet, VecDeque};
 use std::sync::Arc;
 
 const HISTORY_LIMIT: usize = 200;
+/// How many heard songs shuffle takes into account.
+pub const RECENT_LIMIT: usize = 200;
 /// Songs of the list between two suggested ones.
 const MIX_GAP: std::ops::RangeInclusive<usize> = 2..=4;
 /// How much of each list a snapshot carries.
@@ -49,6 +51,9 @@ pub struct Queue {
     context_id: u64,
     current: Option<Entry>,
     history: Vec<Entry>,
+    /// Songs heard in any list, the newest first. Unlike `history` without those that
+    /// were skipped over.
+    recent: VecDeque<TrackId>,
     repeat: RepeatMode,
     shuffle: ShuffleMode,
     strategy: Arc<dyn ShuffleStrategy>,
@@ -73,6 +78,7 @@ impl Queue {
             context_id: 0,
             current: None,
             history: Vec::new(),
+            recent: VecDeque::new(),
             repeat: RepeatMode::Off,
             shuffle: ShuffleMode::Off,
             strategy,
@@ -107,6 +113,37 @@ impl Queue {
         start: usize,
         context: PlayContext,
     ) -> Option<&QueueItem> {
+        self.new_context(items, context);
+        if self.items.is_empty() {
+            return None;
+        }
+        let start = start.min(self.items.len() - 1);
+        self.rebuild_order(Some(start));
+        let pos = self.order.iter().position(|&i| i == start).unwrap_or(0);
+        self.start_at(pos)
+    }
+
+    /// New context from its beginning: the first song, or any with shuffle on.
+    pub fn set_context_from_start(
+        &mut self,
+        items: Vec<QueueItem>,
+        context: PlayContext,
+    ) -> Option<&QueueItem> {
+        self.new_context(items, context);
+        if self.items.is_empty() {
+            return None;
+        }
+        self.rebuild_order(None);
+        self.start_at(0)
+    }
+
+    fn start_at(&mut self, pos: usize) -> Option<&QueueItem> {
+        self.set_current_from_context(pos);
+        self.note_heard();
+        self.current()
+    }
+
+    fn new_context(&mut self, items: Vec<QueueItem>, context: PlayContext) {
         self.push_current_to_history();
         // Pozicije u istoriji važe samo za stari kontekst.
         self.detach_history();
@@ -114,16 +151,14 @@ impl Queue {
         self.context_id += 1;
         self.context = context;
         self.items = items;
-        if self.items.is_empty() {
-            self.order.clear();
-            self.cursor = None;
-            return None;
-        }
-        let start = start.min(self.items.len() - 1);
-        self.rebuild_order(Some(start));
-        let pos = self.order.iter().position(|&i| i == start).unwrap_or(0);
-        self.set_current_from_context(pos);
-        self.current()
+        self.order.clear();
+        self.cursor = None;
+    }
+
+    /// Songs heard before this run of the app, the newest first.
+    pub fn set_recent(&mut self, tracks: Vec<TrackId>) {
+        self.recent = tracks.into();
+        self.recent.truncate(RECENT_LIMIT);
     }
 
     /// Šta bi `advance(false)` vratio, bez menjanja reda (za preload).
@@ -149,6 +184,12 @@ impl Queue {
 
     /// Prelazi na sledeću pesmu. `user = true` (dugme "Next") preskače `RepeatMode::One`.
     pub fn advance(&mut self, user: bool) -> Option<&QueueItem> {
+        self.step(user);
+        self.note_heard();
+        self.current()
+    }
+
+    fn step(&mut self, user: bool) -> Option<&QueueItem> {
         if !user && self.repeat == RepeatMode::One && self.current.is_some() {
             return self.current();
         }
@@ -188,10 +229,11 @@ impl Queue {
             .chain(snapshot.suggested.iter())
             .position(|id| id == target)?;
         for _ in 0..=steps {
-            if self.advance(true)?.id == *target {
+            if self.step(true)?.id == *target {
                 break;
             }
         }
+        self.note_heard();
         self.current()
     }
 
@@ -497,6 +539,15 @@ impl Queue {
         });
     }
 
+    fn note_heard(&mut self) {
+        let Some(id) = self.current.as_ref().map(|e| e.item.id.clone()) else {
+            return;
+        };
+        self.recent.retain(|r| *r != id);
+        self.recent.push_front(id);
+        self.recent.truncate(RECENT_LIMIT);
+    }
+
     fn push_current_to_history(&mut self) {
         if let Some(cur) = self.current.take() {
             self.history.push(cur);
@@ -514,12 +565,16 @@ impl Queue {
         }
         if let Some(f) = first {
             self.order.retain(|&i| i != f);
-            self.strategy
-                .shuffle(&mut self.order, &self.items, &mut self.rng);
+        }
+        shuffle_fresh(
+            self.strategy.as_ref(),
+            &mut self.order,
+            &self.items,
+            &self.recent,
+            &mut self.rng,
+        );
+        if let Some(f) = first {
             self.order.insert(0, f);
-        } else {
-            self.strategy
-                .shuffle(&mut self.order, &self.items, &mut self.rng);
         }
     }
 }
@@ -617,6 +672,51 @@ mod tests {
         let mut all: Vec<_> = items(10).into_iter().map(|i| i.id).collect();
         all.sort();
         assert_eq!(seen, all);
+    }
+
+    #[test]
+    fn from_start_is_the_first_song_or_any_with_shuffle() {
+        let mut q = q();
+        let first = q.set_context_from_start(items(10), PlayContext::None);
+        assert_eq!(id(first), Some("t0".into()));
+        assert_eq!(q.snapshot().next_in_context.len(), 9);
+        q.set_shuffle(ShuffleMode::On);
+        let starts: HashSet<_> = (0..20)
+            .map(|_| id(q.set_context_from_start(items(10), PlayContext::None)))
+            .collect();
+        assert!(starts.len() > 3, "{starts:?}");
+        assert_eq!(q.snapshot().next_in_context.len(), 9);
+        assert_eq!(q.set_context_from_start(vec![], PlayContext::None), None);
+    }
+
+    #[test]
+    fn a_list_played_again_starts_with_songs_not_heard_lately() {
+        let (mut early, rounds) = (0, 50);
+        for seed in 0..rounds {
+            let rng = rand::rngs::StdRng::seed_from_u64(seed);
+            let mut q = Queue::with_rng(Arc::new(RandomShuffle), rng);
+            q.set_shuffle(ShuffleMode::On);
+            q.set_context_from_start(items(20), PlayContext::SavedTracks);
+            while q.advance(false).is_some() {}
+            let last: Vec<_> = q.recent.iter().take(5).cloned().collect();
+            // Another list has the same songs.
+            q.set_context_from_start(items(20), PlayContext::None);
+            let next = q.snapshot().next_in_context;
+            let start = q.current().map(|i| &i.id).into_iter().chain(&next).take(5);
+            early += start.filter(|t| last.contains(t)).count();
+        }
+        // Pure chance gives 1.25 of the last five songs among the first five.
+        assert!((early as f64) < 0.5 * rounds as f64, "{early}");
+    }
+
+    #[test]
+    fn songs_skipped_over_were_not_heard() {
+        let mut q = q();
+        q.set_recent(vec!["old".into(), "t0".into()]);
+        q.set_context(items(5), 0, PlayContext::None);
+        q.advance_to(&"t3".into());
+        let recent: Vec<_> = q.recent.iter().map(|t| t.as_str()).collect();
+        assert_eq!(recent, ["t3", "t0", "old"]);
     }
 
     #[test]

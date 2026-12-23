@@ -1,8 +1,10 @@
 //! Strategije mešanja reda.
 
 use crate::command::QueueItem;
+use duckify_domain::TrackId;
 use rand::seq::SliceRandom;
 use rand::Rng;
+use std::collections::{HashMap, VecDeque};
 
 /// What the shuffle button is set to.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -27,6 +29,69 @@ impl ShuffleMode {
             _ => Self::Off,
         }
     }
+}
+
+/// Orders drawn for one shuffle at most; the freshest of them is played. A short list
+/// gets one for each song: with more, the same order would win every time.
+const CANDIDATES: usize = 30;
+
+/// Shuffles `order` like `strategy` does, with fewer repeats: of several orders the one
+/// played is the one where recently heard songs come latest. `recent` holds the songs
+/// heard so far, the newest first.
+pub(crate) fn shuffle_fresh(
+    strategy: &dyn ShuffleStrategy,
+    order: &mut Vec<usize>,
+    items: &[QueueItem],
+    recent: &VecDeque<TrackId>,
+    rng: &mut dyn rand::RngCore,
+) {
+    let recency = recency(order, items, recent);
+    strategy.shuffle(order, items, rng);
+    if recency.is_empty() {
+        return;
+    }
+    let mut lowest = staleness(order, &recency);
+    for _ in 1..order.len().min(CANDIDATES) {
+        let mut candidate = order.clone();
+        strategy.shuffle(&mut candidate, items, rng);
+        let score = staleness(&candidate, &recency);
+        if score < lowest {
+            lowest = score;
+            *order = candidate;
+        }
+    }
+}
+
+/// How recently each song of `order` was heard: 1 for the last one, down towards 0 for
+/// the one heard the longest ago. Songs that are not in `recent` are left out.
+fn recency(
+    order: &[usize],
+    items: &[QueueItem],
+    recent: &VecDeque<TrackId>,
+) -> HashMap<usize, f64> {
+    let ages: HashMap<&TrackId, usize> = recent.iter().enumerate().map(|(a, id)| (id, a)).collect();
+    let mut heard: Vec<(usize, usize)> = order
+        .iter()
+        .filter_map(|&i| ages.get(&items[i].id).map(|&age| (age, i)))
+        .collect();
+    heard.sort_unstable();
+    let count = heard.len() as f64;
+    heard
+        .into_iter()
+        .enumerate()
+        .map(|(rank, (_, i))| (i, 1.0 - rank as f64 / count))
+        .collect()
+}
+
+/// The points an order loses: more for a song heard more recently, and far more for one
+/// near the start, since the end of a long list is rarely reached.
+fn staleness(order: &[usize], recency: &HashMap<usize, f64>) -> f64 {
+    let len = order.len() as f64;
+    order
+        .iter()
+        .enumerate()
+        .filter_map(|(at, i)| Some(recency.get(i)? * (1.0 - at as f64 / len).powi(4)))
+        .sum()
 }
 
 /// Meša indekse `order` (indeksi u `items`). Sme da koristi metapodatke iz `items`.
@@ -72,8 +137,7 @@ impl ShuffleStrategy for BalancedShuffle {
             return;
         }
         // Grupe po izvođaču; pesme bez izvođača su svaka svoja grupa.
-        let mut groups: std::collections::HashMap<Option<&duckify_domain::ArtistId>, Vec<usize>> =
-            std::collections::HashMap::new();
+        let mut groups: HashMap<Option<&duckify_domain::ArtistId>, Vec<usize>> = HashMap::new();
         let mut loners = Vec::new();
         for &i in order.iter() {
             match items.get(i).and_then(|it| it.artist.as_ref()) {
@@ -141,7 +205,7 @@ fn separate_same_artist(order: &mut [usize], items: &[QueueItem]) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use duckify_domain::{ArtistId, TrackId};
+    use duckify_domain::ArtistId;
     use rand::SeedableRng;
 
     fn item(i: usize, artist: &str) -> QueueItem {
@@ -162,6 +226,40 @@ mod tests {
         let mut sorted = order.clone();
         sorted.sort_unstable();
         assert_eq!(sorted, (0..20).collect::<Vec<_>>());
+    }
+
+    /// The place (0..1) that `song` gets on average.
+    fn mean_place(song: usize, items: &[QueueItem], recent: &VecDeque<TrackId>) -> f64 {
+        let place = |seed| {
+            let mut order: Vec<usize> = (0..items.len()).collect();
+            let mut rng = rand::rngs::StdRng::seed_from_u64(seed);
+            shuffle_fresh(&BalancedShuffle, &mut order, items, recent, &mut rng);
+            let mut sorted = order.clone();
+            sorted.sort_unstable();
+            assert!(sorted.into_iter().eq(0..items.len()));
+            order.iter().position(|&i| i == song).unwrap() as f64 / items.len() as f64
+        };
+        (0..200).map(place).sum::<f64>() / 200.0
+    }
+
+    #[test]
+    fn recently_heard_songs_come_later() {
+        // Also in a list that was just heard to the end.
+        for len in [6, 20] {
+            let items: Vec<_> = (0..len).map(|i| item(i, &format!("a{i}"))).collect();
+            let recent: VecDeque<_> = items.iter().map(|i| i.id.clone()).collect();
+            let (newest, oldest) = (0, len - 1);
+            assert!(mean_place(newest, &items, &recent) > 0.55, "{len}");
+            assert!(mean_place(oldest, &items, &recent) < 0.45, "{len}");
+        }
+    }
+
+    #[test]
+    fn songs_heard_elsewhere_do_not_matter() {
+        let items: Vec<_> = (0..8).map(|i| item(i, "a")).collect();
+        let recent = VecDeque::from([TrackId::new("other")]);
+        assert!(recency(&[0, 1, 2], &items, &recent).is_empty());
+        assert!(recency(&[0, 1, 2], &items, &VecDeque::new()).is_empty());
     }
 
     #[test]

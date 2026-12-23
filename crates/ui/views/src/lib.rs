@@ -55,6 +55,8 @@ pub struct Hooks {
     pub engine: Option<std::sync::Arc<dyn EngineHook>>,
     /// The state behind `engine` changed; the window is then redrawn.
     pub engine_changed: Option<mpsc::UnboundedReceiver<()>>,
+    /// Network proxy in Settings (absent = nothing here uses the network).
+    pub proxy: Option<std::sync::Arc<dyn ProxyHook>>,
     /// Looks up lyrics (LRCLIB) on the app's runtime; the answer comes on the receiver.
     pub lyrics: Option<LyricsLookup>,
     /// Where library folders are kept (`library.json`); without it they last one run.
@@ -123,6 +125,46 @@ pub enum EngineStatus {
     Pairing(String),
     Ready,
     Failed(String),
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ProxyKind {
+    #[default]
+    Http,
+    Socks5,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ProxySettings {
+    /// `false` keeps the rest for when it is turned on again.
+    pub enabled: bool,
+    pub kind: ProxyKind,
+    pub host: String,
+    pub port: u16,
+    /// Empty = the proxy asks for no login.
+    pub user: String,
+}
+
+/// What is wrong with proxy settings.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ProxyProblem {
+    Address,
+    Login,
+    NotRead(String),
+    NotSaved(String),
+}
+
+/// The network proxy as Settings sees it. Saved changes are used from the next start.
+pub trait ProxyHook: Send + Sync {
+    fn saved(&self) -> ProxySettings;
+    /// The saved settings cannot be used, so nothing connects until they are fixed.
+    fn problem(&self) -> Option<ProxyProblem>;
+    /// The saved password, empty if there is none. May wait for the system's keychain.
+    fn password(&self) -> String;
+    /// May wait for the system's keychain.
+    fn save(&self, settings: ProxySettings, password: &str) -> Result<(), ProxyProblem>;
+    /// The saved settings are not the ones in use.
+    fn restart_needed(&self) -> bool;
 }
 
 /// Starts a lyrics lookup; `Ok(None)` = no lyrics known for the song.

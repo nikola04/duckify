@@ -1,0 +1,21 @@
+[package]
+name = "duckify-net"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+thiserror.workspace = true
+tracing.workspace = true
+tokio = { workspace = true, features = ["net", "io-util"] }
+reqwest = { version = "0.13", features = ["socks"] }
+# HTTP CONNECT and SOCKS5 handshakes; the same code reqwest uses.
+hyper-util = { version = "0.1", features = ["client-legacy", "client-proxy", "tokio"] }
+tower-service = "0.3"
+http = "1"
+base64 = "0.22"

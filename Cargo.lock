@@ -1434,6 +1434,7 @@ dependencies = [
  "duckify-lyrics",
  "duckify-media-keys",
  "duckify-mixer",
+ "duckify-net",
  "duckify-player",
  "duckify-soloist",
  "duckify-storage",
@@ -1441,7 +1442,9 @@ dependencies = [
  "duckify-views",
  "duckify-webapi",
  "embed-resource",
+ "reqwest 0.13.5",
  "rustls 0.23.49",
+ "tempfile",
  "tokio",
  "tracing",
  "tracing-subscriber",
@@ -1526,6 +1529,7 @@ dependencies = [
  "protobuf",
  "protobuf-json-mapping",
  "reqwest 0.13.5",
+ "rustls 0.23.49",
  "serde_json",
  "symphonia",
  "thiserror 2.0.21",
@@ -1560,6 +1564,20 @@ version = "0.4.0"
 dependencies = [
  "duckify-domain",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "duckify-net"
+version = "0.4.0"
+dependencies = [
+ "base64 0.22.1",
+ "http",
+ "hyper-util",
+ "reqwest 0.13.5",
+ "thiserror 2.0.21",
+ "tokio",
+ "tower-service",
+ "tracing",
 ]
 
 [[package]]
