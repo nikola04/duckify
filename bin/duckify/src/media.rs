@@ -77,6 +77,8 @@ impl Sent {
 
 async fn follow_state(app: AppHandle, mut controls: Box<dyn MediaControls>) {
     let mut rx = app.subscribe();
+    // A new media session shows a paused song too, without waiting for a change.
+    rx.mark_changed();
     let mut shown_track = None;
     let mut sent: Option<Sent> = None;
     while rx.changed().await.is_ok() {

@@ -594,7 +594,11 @@ impl<T: TrackReader + 'static> PlayerService<T> {
                 }
                 return;
             }
-            PlayerEvent::Position { position, .. } => {
+            PlayerEvent::Position { track, position } => {
+                // Another song can play while the restored one waits.
+                if s.track.as_ref() != Some(track) {
+                    return;
+                }
                 s.position_ms = position.as_millis() as u64;
                 if self.session.last_position.elapsed() >= SAVE_POSITION_EVERY {
                     self.session.save_position();
@@ -912,6 +916,14 @@ mod tests {
                 track: id.into(),
             }));
             assert_eq!(service.session.session.track, Some(id.into()));
+            assert_eq!(service.session.session.position_ms, position);
+        }
+        // Where another song is says nothing about this one.
+        for (id, position) in [("a", 0), ("b", 9_000)] {
+            service.remember(&PlayerEvent::Position {
+                track: id.into(),
+                position: Duration::from_secs(9),
+            });
             assert_eq!(service.session.session.position_ms, position);
         }
     }

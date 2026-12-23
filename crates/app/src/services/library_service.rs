@@ -631,8 +631,7 @@ where
             LibraryRequest::AddToPlaylist { playlist, tracks } => {
                 let r = self.catalog.add(&playlist, &tracks).await;
                 if r.is_ok() {
-                    self.cache
-                        .mark_stale(&ListSource::Playlist(playlist.clone()));
+                    self.list_changed(&ListSource::Playlist(playlist.clone()));
                     self.playlists_at = None;
                     let name = self.playlist_name(&playlist);
                     self.bus.publish(Action::Toast(duckify_i18n::tf(
@@ -665,13 +664,9 @@ where
                 let r = self.catalog.remove(&playlist, &tracks).await;
                 if r.is_ok() {
                     let source = ListSource::Playlist(playlist);
-                    self.cache.mark_stale(&source);
+                    self.list_changed(&source);
                     self.playlists_at = None;
-                    if let Ok(mut c) = self.cursor.lock() {
-                        if let Some(cur) = c.as_mut().filter(|c| c.source == source) {
-                            cur.remove(&tracks);
-                        }
-                    }
+                    self.edit_cursor(&source, |c| c.remove(&tracks));
                     self.bus.publish(Action::TracksRemoved { source, tracks });
                 }
                 self.report(r, "notice.action_remove_from_playlist")
@@ -701,13 +696,21 @@ where
     async fn set_liked(&self, ids: Vec<TrackId>, liked: bool) {
         let state = |v: bool| ids.iter().map(|id| (id.clone(), v)).collect::<Vec<_>>();
         self.bus.publish(Action::LikedState(state(liked)));
+        // Before the request too: a page that arrives meanwhile is already old.
+        self.list_changed(&ListSource::Saved);
         let r = if liked {
             self.catalog.save(&ids).await
         } else {
             self.catalog.unsave(&ids).await
         };
-        self.cache.mark_stale(&ListSource::Saved);
         if r.is_ok() {
+            self.edit_cursor(&ListSource::Saved, |c| {
+                if liked {
+                    c.add_on_top(&ids);
+                } else {
+                    c.remove(&ids);
+                }
+            });
             let key = if liked {
                 "notice.liked"
             } else {
@@ -726,6 +729,22 @@ where
                 "notice.failed",
                 &[("action", &duckify_i18n::t(what)), ("error", &e)],
             )));
+        }
+    }
+
+    /// The list changed on the server: neither its saved copy nor the pages still to
+    /// come may count as current, so the next opening loads it again.
+    fn list_changed(&self, source: &ListSource) {
+        self.edit_cursor(source, |c| c.stale = true);
+        self.cache.mark_stale(source);
+    }
+
+    /// Changes the paging state of `source`, if that list is open.
+    fn edit_cursor(&self, source: &ListSource, f: impl FnOnce(&mut Cursor)) {
+        if let Ok(mut c) = self.cursor.lock() {
+            if let Some(cur) = c.as_mut().filter(|c| c.source == *source) {
+                f(cur);
+            }
         }
     }
 
@@ -860,6 +879,7 @@ where
                 loading: true,
                 failed_at: None,
                 version: known_version.clone(),
+                stale: false,
                 fetch: fetch.clone(),
             },
         };
@@ -1000,6 +1020,8 @@ struct Cursor {
     loading: bool,
     failed_at: Option<std::time::Instant>,
     version: Option<String>,
+    /// The list was changed since it was opened, so it is saved as out of date.
+    stale: bool,
     fetch: PageFetch,
 }
 
@@ -1016,6 +1038,7 @@ impl Cursor {
             loading: false,
             failed_at: None,
             version: c.version.clone(),
+            stale: false,
             fetch,
         }
     }
@@ -1028,6 +1051,16 @@ impl Cursor {
         self.total = self.total.saturating_sub(gone);
         if let Some(next) = &mut self.next {
             next.offset = next.offset.saturating_sub(gone);
+        }
+    }
+
+    /// Songs were added in front of the loaded ones, so the rest of the list moved.
+    fn add_on_top(&mut self, ids: &[TrackId]) {
+        let known = |id: &TrackId| self.tracks.iter().any(|t| t.id == *id);
+        let added = ids.iter().filter(|id| !known(id)).count() as u32;
+        self.total += added;
+        if let Some(next) = &mut self.next {
+            next.offset += added;
         }
     }
 }
@@ -1050,7 +1083,8 @@ struct PageCtx {
 /// Loads one page of the open list, updates the cursor and the (partial) cache.
 async fn fetch_page(ctx: PageCtx, gen: u64, req: PageReq, fetch: PageFetch) {
     let page = fetch(req).await;
-    let saved = {
+    let first = req.offset == 0;
+    let (source, all_liked) = {
         let Ok(mut c) = ctx.cursor.lock() else {
             return;
         };
@@ -1058,10 +1092,11 @@ async fn fetch_page(ctx: PageCtx, gen: u64, req: PageReq, fetch: PageFetch) {
             return;
         };
         cur.loading = false;
+        let mut all_liked = None;
         match &page {
             Ok(p) => {
                 let tracks = Arc::make_mut(&mut cur.tracks);
-                if req.offset == 0 {
+                if first {
                     tracks.clear();
                 }
                 tracks.extend(p.items.iter().cloned());
@@ -1076,24 +1111,34 @@ async fn fetch_page(ctx: PageCtx, gen: u64, req: PageReq, fetch: PageFetch) {
                         tracks: cur.tracks.clone(),
                         total: p.total,
                         scanned: p.offset + p.items.len() as u32,
-                        fetched_at_ms: now_ms(),
-                        version: cur.version.clone(),
+                        fetched_at_ms: if cur.stale { 0 } else { now_ms() },
+                        version: cur.version.clone().filter(|_| !cur.stale),
                     },
                 );
+                // Only a list that nobody changed meanwhile says what is not liked.
+                if cur.source == ListSource::Saved && cur.next.is_none() && !cur.stale {
+                    all_liked = Some(cur.tracks.iter().map(|t| t.id.clone()).collect());
+                }
             }
             Err(e) => {
                 tracing::warn!(error = %e, offset = req.offset, "list page failed");
                 cur.failed_at = Some(std::time::Instant::now());
             }
         }
-        (cur.source.clone(), cur.source == ListSource::Saved)
+        (cur.source.clone(), all_liked)
     };
-    let (source, is_saved) = saved;
-    if let (Ok(p), false) = (&page, is_saved) {
+    if let (Ok(p), false) = (&page, source == ListSource::Saved) {
         (ctx.catalog_liked)(p.items.iter().map(|t| t.id.clone()).collect());
     }
     // Only the newest open gets here: an older one returned above.
-    ctx.bus.publish(Action::ListPage { source, page });
+    ctx.bus.publish(Action::ListPage {
+        source,
+        first,
+        page,
+    });
+    if let Some(ids) = all_liked {
+        ctx.bus.publish(Action::LikedAll(ids));
+    }
 }
 
 /// Koliko dugo se keširana lista smatra svežom (bez ponovnog preuzimanja).

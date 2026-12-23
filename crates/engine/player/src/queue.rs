@@ -410,6 +410,12 @@ impl Queue {
                 break;
             }
             item.mixed_in = true;
+            // After a repeat of the list, played tracks can stand behind this place.
+            for entry in &mut self.history {
+                if let Origin::Context(p) = &mut entry.origin {
+                    *p += usize::from(*p >= place);
+                }
+            }
             self.order.insert(place, self.items.len());
             self.items.push(item);
             place += 1;
@@ -908,6 +914,21 @@ mod tests {
                 .collect::<Vec<_>>(),
             places
         );
+    }
+
+    #[test]
+    fn going_back_past_a_repeat_works_after_songs_were_mixed_in() {
+        let mut q = smart(12);
+        q.set_repeat(RepeatMode::All);
+        let list = q.snapshot().next_in_context;
+        for _ in 0..12 {
+            q.advance(true);
+        }
+        // At the first song again; the ones before it stand at the end of the list.
+        let first = id(q.current());
+        assert!(q.mix_in(suggested(2)));
+        assert_eq!(id(q.previous()), list.last().map(ToString::to_string));
+        assert_eq!(id(q.advance(true)), first);
     }
 
     #[test]

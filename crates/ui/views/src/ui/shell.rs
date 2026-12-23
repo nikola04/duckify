@@ -614,27 +614,27 @@ impl Render for Shell {
             // The sung line glides to a third of the way down (a bit lower in
             // the full window); a new song or layout jumps there at once.
             if let (Some(id), Some(LyricsState::Ready(l))) = (state.playback.track.clone(), lyr) {
-                if let Some(ix) = l.line_at(pos) {
-                    let key = (id, ix, lyrics_full);
-                    if self.lyrics_line.as_ref() != Some(&key) {
-                        let same = self
-                            .lyrics_line
-                            .as_ref()
-                            .is_some_and(|(t, _, f)| *t == key.0 && *f == lyrics_full);
-                        self.lyrics_line = Some(key);
-                        self.lyrics_glide = None;
-                        match lyrics_target(&self.lyrics_scroll, ix, lyrics_full) {
-                            Some(to) if same && !cx.reduce_motion() => {
-                                self.lyrics_glide = Some(LyricsGlide {
-                                    from: self.lyrics_scroll.offset().y,
-                                    to,
-                                    start: std::time::Instant::now(),
-                                })
-                            }
-                            _ => self
-                                .lyrics_scroll
-                                .scroll_to_top_of_item(ix.saturating_sub(3)),
+                // Before the first line, and for lyrics without times: the top.
+                let ix = l.line_at(pos).unwrap_or(0);
+                let key = (id, ix, lyrics_full);
+                if self.lyrics_line.as_ref() != Some(&key) {
+                    let same = self
+                        .lyrics_line
+                        .as_ref()
+                        .is_some_and(|(t, _, f)| *t == key.0 && *f == lyrics_full);
+                    self.lyrics_line = Some(key);
+                    self.lyrics_glide = None;
+                    match lyrics_target(&self.lyrics_scroll, ix, lyrics_full) {
+                        Some(to) if same && !cx.reduce_motion() => {
+                            self.lyrics_glide = Some(LyricsGlide {
+                                from: self.lyrics_scroll.offset().y,
+                                to,
+                                start: std::time::Instant::now(),
+                            })
                         }
+                        _ => self
+                            .lyrics_scroll
+                            .scroll_to_top_of_item(ix.saturating_sub(3)),
                     }
                 }
             }
