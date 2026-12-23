@@ -89,6 +89,9 @@ pub trait EqualizerHook: Send + Sync {
 pub trait CrossfadeHook: Send + Sync {
     fn enabled(&self) -> bool;
     fn set_enabled(&self, on: bool);
+    /// Fits every transition to the two songs; the duration is then not asked for.
+    fn smart(&self) -> bool;
+    fn set_smart(&self, on: bool);
     /// Chosen duration in whole seconds, also while crossfade is off.
     fn seconds(&self) -> u32;
     fn set_seconds(&self, seconds: u32);

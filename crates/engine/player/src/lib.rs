@@ -16,6 +16,7 @@ pub mod player;
 pub mod policy;
 pub mod queue;
 mod remote;
+mod smart;
 pub mod state;
 
 pub use command::{PlayContext, PlayerCommand, QueueItem, QueueLocation};

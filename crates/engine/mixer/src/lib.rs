@@ -15,6 +15,7 @@ pub mod eq;
 pub mod gain;
 pub mod mixer;
 pub mod policy;
+pub mod smart;
 
 pub use curve::{CrossfadeCurve, EqualPower, Linear, NoFade};
 pub use eq::{EqControl, Equalizer, EQ_BANDS, EQ_MAX_DB};

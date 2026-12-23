@@ -279,7 +279,9 @@ impl Mixer {
         plan: FadePlan,
     ) -> Result<(), MixerError> {
         self.check_format(stream.as_ref())?;
-        self.next = Some((Lane::new(track, stream, self.config.format), plan));
+        let mut lane = Lane::new(track, stream, self.config.format);
+        lane.frames = (self.config.format.samples_for(plan.start_at) / self.channels) as u64;
+        self.next = Some((lane, plan));
         Ok(())
     }
 
@@ -436,6 +438,13 @@ impl Mixer {
         }
     }
 
+    /// How much of the current track's end the plan leaves out, in frames.
+    fn trimmed_frames(&self) -> u64 {
+        self.next.as_ref().map_or(0, |(_, plan)| {
+            (self.config.format.samples_for(plan.trim_end) / self.channels) as u64
+        })
+    }
+
     fn frames_until_fade_start(&self) -> Option<usize> {
         if self.fade.is_some() {
             return None;
@@ -445,6 +454,7 @@ impl Mixer {
             return None;
         }
         let rem = self.current.as_ref()?.remaining_frames()?;
+        let fade = fade + self.trimmed_frames();
         (rem > fade).then(|| usize::try_from(rem - fade).unwrap_or(usize::MAX))
     }
 
@@ -470,7 +480,12 @@ impl Mixer {
         let Some(rem) = self.current.as_ref().and_then(Lane::remaining_frames) else {
             return;
         };
-        if rem == 0 || rem > fade {
+        // Already in the part to leave out: go over now, within what is left.
+        let len = match rem.saturating_sub(self.trimmed_frames()) {
+            0 => rem.min(fade),
+            left => left,
+        };
+        if len == 0 || len > fade {
             return;
         }
         let (Some(out_lane), Some((mut in_lane, plan))) = (self.current.take(), self.next.take())
@@ -483,7 +498,7 @@ impl Mixer {
         self.fade = Some(Fade {
             lane: out_lane,
             curve: plan.curve,
-            len: rem,
+            len,
             done: 0,
         });
         self.current = Some(in_lane);

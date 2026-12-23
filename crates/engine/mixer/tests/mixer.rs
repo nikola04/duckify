@@ -258,6 +258,7 @@ fn kasni_preload_skracuje_prelaz() {
     let plan = FadePlan {
         curve: Arc::new(Linear),
         duration: Duration::from_millis(400),
+        ..FadePlan::gapless()
     };
     m.preload(id("b"), TestStream::constant(0.5, 500).boxed(), plan)
         .unwrap();
@@ -274,6 +275,7 @@ fn seek_prekida_prelaz_i_brise_traku_b() {
     let plan = FadePlan {
         curve: Arc::new(Linear),
         duration: Duration::from_millis(400),
+        ..FadePlan::gapless()
     };
     m.preload(id("b"), TestStream::counting(0.0, 2000).boxed(), plan)
         .unwrap();

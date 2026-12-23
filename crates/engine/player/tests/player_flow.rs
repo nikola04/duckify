@@ -457,3 +457,80 @@ fn failure_of_the_fading_track_does_not_stop_the_new_one() {
         .iter()
         .any(|e| matches!(e, PlayerEvent::TrackFailed { .. })));
 }
+
+#[test]
+fn smart_crossfade_leaves_out_silence_between_tracks() {
+    use duckify_domain::ports::{PcmStream, TrackSource};
+    use duckify_domain::testing::SineStream;
+    use duckify_domain::SourceError;
+    use duckify_mixer::{EqualPower, FadeControl, FadePolicy};
+
+    /// Six seconds, with silence outside of `from..to`.
+    struct Padded {
+        inner: SineStream,
+        pos: usize,
+        from: usize,
+        to: usize,
+    }
+    impl PcmStream for Padded {
+        fn read(&mut self, out: &mut [f32]) -> Result<usize, SourceError> {
+            let n = self.inner.read(out)?;
+            for (i, s) in out[..n].iter_mut().enumerate() {
+                if !(self.from..self.to).contains(&(self.pos + i)) {
+                    *s = 0.0;
+                }
+            }
+            self.pos += n;
+            Ok(n)
+        }
+        fn seek(&mut self, pos: Duration) -> Result<(), SourceError> {
+            self.pos = AudioFormat::CD.samples_for(pos);
+            self.inner.seek(pos)
+        }
+        fn format(&self) -> AudioFormat {
+            AudioFormat::CD
+        }
+        fn duration(&self) -> Option<Duration> {
+            self.inner.duration()
+        }
+    }
+    struct Source;
+    impl TrackSource for Source {
+        fn open(&self, id: &TrackId) -> Result<Box<dyn PcmStream>, SourceError> {
+            let (from, to) = if id.as_str() == "a" { (0, 4) } else { (1, 6) };
+            let at = |s| AudioFormat::CD.samples_for(Duration::from_secs(s));
+            Ok(Box::new(Padded {
+                inner: SineStream::new(AudioFormat::CD, 440.0, Duration::from_secs(6)),
+                pos: 0,
+                from: at(from),
+                to: at(to),
+            }))
+        }
+    }
+
+    let sink = SharedSink::new(AudioFormat::CD.samples_for(Duration::from_millis(300)));
+    sink.start_device();
+    let fade = FadeControl::new(true, Duration::from_secs(5));
+    fade.set_smart(true);
+    let mut cfg = PlayerConfig {
+        fade: FadePolicy::controlled(fade, Arc::new(EqualPower)),
+        ..Default::default()
+    };
+    cfg.mixer.preload_ahead = Duration::from_secs(6);
+    let (p, rx) = Player::spawn(Source, sink.clone(), cfg).unwrap();
+    p.send(PlayerCommand::PlayTracks {
+        tracks: items(&["a", "b"]),
+        start: 0,
+        context: PlayContext::None,
+    });
+    wait_for(&rx, |e| matches!(e, PlayerEvent::EndOfQueue));
+    // 4 s of "a" and 5 s of "b" are sound; both have hard edges, so the overlap is
+    // the shortest one, 1.5 s.
+    let written = sink.0.lock().unwrap().written.len();
+    let expected = AudioFormat::CD.samples_for(Duration::from_millis(7500));
+    let slack = AudioFormat::CD.samples_for(Duration::from_millis(120));
+    assert!(
+        written.abs_diff(expected) < slack,
+        "{written} vs {expected}"
+    );
+}

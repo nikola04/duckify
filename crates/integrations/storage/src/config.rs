@@ -106,6 +106,8 @@ impl Default for AudioConfig {
 pub struct CrossfadeConfig {
     /// `false` keeps the chosen duration for when it is turned on again.
     pub enabled: bool,
+    /// Fit each transition to the two tracks; `seconds` is then only the fallback.
+    pub smart: bool,
     /// Trajanje prelaza; 0 = bez prelaza.
     pub seconds: f32,
     pub curve: CrossfadeCurve,
@@ -116,6 +118,7 @@ impl Default for CrossfadeConfig {
     fn default() -> Self {
         Self {
             enabled: true,
+            smart: false,
             seconds: 0.0,
             curve: CrossfadeCurve::default(),
         }
@@ -377,6 +380,7 @@ mod tests {
             },
             crossfade: CrossfadeConfig {
                 enabled: false,
+                smart: true,
                 seconds: 4.5,
                 curve: CrossfadeCurve::Linear,
             },

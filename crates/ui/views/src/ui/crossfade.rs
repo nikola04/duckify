@@ -39,12 +39,21 @@ pub fn render(crossfade: Option<&Arc<dyn CrossfadeHook>>, t: &Theme) -> Div {
         toggle.set_enabled(on);
         cx.refresh_windows();
     });
+    let smart = hook.smart();
+    let fit = hook.clone();
+    let smart_switch = Switch::new("crossfade-smart-switch", smart).on_toggle(move |on, _, cx| {
+        fit.set_smart(on);
+        cx.refresh_windows();
+    });
     let slide = hook.clone();
     div()
         .flex()
         .flex_col()
         .child(row(t, &t_("settings.crossfade"), switch))
         .when(on, |d| {
+            d.child(row(t, &t_("settings.crossfade_smart"), smart_switch))
+        })
+        .when(on && !smart, |d| {
             d.child(row(
                 t,
                 &t_("settings.crossfade_duration"),
@@ -70,13 +79,19 @@ pub fn render(crossfade: Option<&Arc<dyn CrossfadeHook>>, t: &Theme) -> Div {
                         .justify_end(),
                     ),
             ))
-            .child(
+        })
+        .when(on, |d| {
+            d.child(
                 div()
                     .px(m.space_3)
                     .pb(m.space_2)
                     .text_size(m.text_small)
                     .text_color(c.text_muted)
-                    .child(t_("settings.crossfade_about")),
+                    .child(t_(if smart {
+                        "settings.crossfade_smart_about"
+                    } else {
+                        "settings.crossfade_about"
+                    })),
             )
         })
 }

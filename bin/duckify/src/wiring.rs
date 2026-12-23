@@ -304,7 +304,9 @@ pub fn fade_control(args: &Args, cfg: &Config) -> FadeControl {
     } else {
         saved
     };
-    FadeControl::new(cfg.crossfade.active(), duration)
+    let fade = FadeControl::new(cfg.crossfade.active(), duration);
+    fade.set_smart(cfg.crossfade.smart);
+    fade
 }
 
 /// Settings' view of crossfade; every change is written to `config.toml`.
@@ -313,9 +315,11 @@ struct FadeHook(FadeControl);
 impl FadeHook {
     fn save(&self) {
         let (on, seconds) = (self.0.enabled(), self.0.duration().as_secs_f32());
+        let smart = self.0.smart();
         let r = ConfigStore::system().and_then(|s| {
             s.update(|c| {
                 c.crossfade.enabled = on;
+                c.crossfade.smart = smart;
                 c.crossfade.seconds = seconds;
                 // `none` in the file is another way to say "off".
                 if on && c.crossfade.curve == CrossfadeCurve::None {
@@ -342,6 +346,15 @@ impl duckify_views::CrossfadeHook for FadeHook {
         self.save();
     }
 
+    fn smart(&self) -> bool {
+        self.0.smart()
+    }
+
+    fn set_smart(&self, on: bool) {
+        self.0.set_smart(on);
+        self.save();
+    }
+
     fn seconds(&self) -> u32 {
         (self.0.duration().as_secs_f32().round() as u32).clamp(1, self.max_seconds())
     }
@@ -364,6 +377,9 @@ impl duckify_views::CrossfadeHook for FadeHook {
 fn player_config(cfg: &Config, eq: &EqControl, fade: &FadeControl) -> PlayerConfig {
     let mut player = PlayerConfig::default();
     player.mixer.eq = eq.clone();
+    // Smart crossfade measures both tracks first, and may start well before the end
+    // when a track ends in silence.
+    player.mixer.preload_ahead = Duration::from_secs(40);
     let curve: Arc<dyn duckify_mixer::CrossfadeCurve> = match cfg.crossfade.curve {
         CrossfadeCurve::Linear => Arc::new(Linear),
         CrossfadeCurve::EqualPower | CrossfadeCurve::None => Arc::new(EqualPower),
