@@ -165,17 +165,7 @@ pub fn render(eq: &EqView, shell: &Entity<ShellVm>, t: &Theme) -> AnyElement {
             .flex()
             .flex_col()
             .child(presets_section.mt(m.space_4))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(m.space_3)
-                    .mt(m.space_8)
-                    .p(m.space_4)
-                    .rounded(m.radius_lg)
-                    .bg(c.card)
-                    .child(fine_tuning),
-            )
+            .child(super::settings::panel(t).mt(m.space_8).child(fine_tuning))
     } else {
         div()
             .mt(m.space_2)

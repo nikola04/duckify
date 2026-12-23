@@ -1,7 +1,7 @@
 //! Settings: the network proxy. A row in Settings opens the screen, where the changes
 //! wait for "Save", since half an address is of no use to anyone.
 
-use super::settings::{nav_row, row};
+use super::settings::{choice_card, nav_row, panel, row};
 use crate::shell_vm::ShellVm;
 use crate::vm::Route;
 use crate::{Hooks, ProxyHook, ProxyKind, ProxyProblem, ProxySettings};
@@ -244,35 +244,14 @@ impl ProxyForm {
         t: &Theme,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let (c, m) = (t.colors, t.metrics.clone());
-        let chosen = self.kind == kind;
-        div()
-            .id(id)
-            .flex()
-            .flex_1()
-            .min_w(Pixels::ZERO)
-            .flex_col()
-            .gap(m.space_1)
-            .p(m.space_4)
-            .rounded(m.radius_lg)
-            .border_1()
-            .border_color(if chosen { c.accent } else { c.separator })
-            .when(chosen, |d| d.bg(c.selected))
-            .cursor_pointer()
-            .hover(|s| s.bg(c.hover))
-            .child(
-                div()
-                    .text_size(m.text_base)
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(if chosen { c.accent_text } else { c.text })
-                    .child(kind_label(kind)),
-            )
-            .child(muted(t, t_(about)))
+        choice_card(t, id, kind_label(kind), t_(about), self.kind == kind)
             .on_click(cx.listener(move |this, _, _, cx| this.pick(kind, cx)))
     }
 
     fn fields(&self, t: &Theme) -> Div {
         let m = t.metrics.clone();
+        // Labels and the note start where the text in the fields does.
+        let inset = m.space_4 - m.space_1;
         let field = |label: &str, f: &Entity<TextField>| {
             div()
                 .flex()
@@ -280,17 +259,11 @@ impl ProxyForm {
                 .flex_1()
                 .min_w(Pixels::ZERO)
                 .gap(m.space_1)
-                .child(muted(t, t_(label)))
+                .child(muted(t, t_(label)).px(inset))
                 .child(f.clone())
         };
         let line = || div().flex().gap(m.space_3);
-        div()
-            .flex()
-            .flex_col()
-            .gap(m.space_3)
-            .p(m.space_4)
-            .rounded(m.radius_lg)
-            .bg(t.colors.card)
+        panel(t)
             .child(
                 line()
                     .child(field("proxy.host", &self.host))
@@ -301,7 +274,7 @@ impl ProxyForm {
                     .child(field("proxy.user", &self.user))
                     .child(field("proxy.password", &self.password)),
             )
-            .child(muted(t, t_("proxy.password_note")))
+            .child(muted(t, t_("proxy.password_note")).px(inset))
     }
 }
 
