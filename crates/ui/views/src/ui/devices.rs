@@ -152,7 +152,7 @@ fn connect_row(
     shell: &Entity<ShellVm>,
     t: &Theme,
 ) -> AnyElement {
-    let active = if d.own { playing } else { d.active };
+    let active = if d.own { playing } else { d.active && !playing };
     let target = d.target().map(str::to_owned);
     let own = d.own;
     let disabled = !own && target.is_none();
@@ -178,7 +178,7 @@ fn connect_row(
         t,
         move |_, cx| {
             pick.update(cx, |s, cx| match &target {
-                _ if own => s.play_here(cx),
+                _ if own => s.play_here(target.clone(), cx),
                 Some(id) => s.play_on_device(id.clone(), cx),
                 None => {}
             })

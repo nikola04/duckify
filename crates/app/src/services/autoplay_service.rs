@@ -53,6 +53,8 @@ pub struct AutoplayService<C> {
     search: JoinSet<Vec<Track>>,
     search_at: Option<Instant>,
     playing: bool,
+    /// Our queue may be playing on another device.
+    playing_elsewhere: bool,
     ended_at: Option<Instant>,
 }
 
@@ -84,6 +86,7 @@ impl<C: ArtistReader + 'static> AutoplayService<C> {
             search: JoinSet::new(),
             search_at: None,
             playing: false,
+            playing_elsewhere: false,
             ended_at: None,
         }
     }
@@ -149,6 +152,13 @@ impl<C: ArtistReader + 'static> AutoplayService<C> {
                     self.ended_at = None;
                 }
             }
+            PlayerEvent::Elsewhere(e) => {
+                let playing = e.is_some_and(|e| e.playing);
+                if playing == self.playing_elsewhere {
+                    return;
+                }
+                self.playing_elsewhere = playing;
+            }
             // A new track: worth another try even if the last search found nothing.
             PlayerEvent::TrackChanged { .. } if self.search_at.is_some() => self.search_at = None,
             _ => return,
@@ -171,7 +181,7 @@ impl<C: ArtistReader + 'static> AutoplayService<C> {
             self.search_at = None;
             return;
         }
-        let wanted_now = self.playing || self.just_ended();
+        let wanted_now = self.playing || self.playing_elsewhere || self.just_ended();
         let used = &self.used;
         self.from_player.retain(|id| !used.contains(id));
         if !self.from_player.is_empty() {

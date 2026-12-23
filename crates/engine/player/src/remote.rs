@@ -6,13 +6,14 @@
 //! those work as with a `TrackSource`.
 
 use crate::command::PlayerCommand;
+use crate::elsewhere::Other;
 use crate::event::PlayerEvent;
 use crate::player::{Msg, PlayerConfig, MAX_CONSECUTIVE_FAILURES, RESTART_THRESHOLD};
 use crate::queue::Queue;
 use crate::state::{PlaybackError, PlayerState};
 use duckify_domain::ports::{
-    AudioCapture, AudioSink, CaptureState, RemoteCommand, RemoteEvent, RemotePlayer, RemoteStatus,
-    SinkEvent,
+    AudioCapture, AudioSink, CaptureState, ConnectCommand, RemoteCommand, RemoteEvent,
+    RemotePlayer, RemoteStatus, SinkEvent,
 };
 use duckify_domain::{AudioQuality, SourceError, TrackId};
 use duckify_mixer::Equalizer;
@@ -34,6 +35,9 @@ const SETTLE: Duration = Duration::from_secs(1);
 /// this soon after a start is not the listener's.
 const FRESH_STREAM: Duration = Duration::from_millis(2500);
 const VOLUME_RETRY: Duration = Duration::from_secs(1);
+/// Another device gets the track after the last one it has this long before its end.
+/// Not earlier: it would stay in that device's queue if something else is chosen.
+const FEED_BEFORE_END: Duration = Duration::from_secs(15);
 const RELEASE_TIMEOUT: Duration = Duration::from_millis(1500);
 
 struct Pending {
@@ -91,6 +95,19 @@ pub(crate) struct RemoteEngine<R: RemotePlayer, O: AudioSink> {
     unsure: Option<TrackId>,
     /// The player no longer holds our track: resuming means starting it again.
     away: bool,
+    /// The current track was started from another Spotify app, and the player has
+    /// what follows it there.
+    foreign: bool,
+    /// Another device of the account is the active one: what the player is told now
+    /// could reach that device.
+    inactive: bool,
+    elsewhere: Other,
+    /// The last track of our queue that the other device has.
+    sent_last: Option<TrackId>,
+    /// `sent_last` was put in that device's own queue and does not play yet.
+    fed: bool,
+    /// Position reported for `loaded` while it was not ours, and when.
+    loaded_at: Option<(Duration, Instant)>,
     want_paused: bool,
     settle_until: Instant,
     started_at: Instant,
@@ -143,6 +160,12 @@ impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
             enqueue_tried: false,
             unsure: None,
             away: false,
+            foreign: false,
+            inactive: false,
+            elsewhere: Other::new(),
+            sent_last: None,
+            fed: false,
+            loaded_at: None,
             want_paused: false,
             settle_until: now,
             started_at: now,
@@ -177,6 +200,7 @@ impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
         self.follow_capture();
         self.pump();
         self.hand_over_next();
+        self.feed_elsewhere();
         if self
             .pending
             .as_ref()
@@ -216,7 +240,27 @@ impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
     // --- commands ---
 
     fn command(&mut self, cmd: PlayerCommand) {
+        if self.elsewhere.state().is_some() && self.command_elsewhere(&cmd) {
+            return;
+        }
         match cmd {
+            PlayerCommand::ForgetElsewhere => self.forget_elsewhere(),
+            PlayerCommand::SentElsewhere(last) => {
+                self.sent_last = Some(last);
+                self.fed = false;
+            }
+            PlayerCommand::Load {
+                tracks,
+                start,
+                context,
+                position,
+            } => {
+                if let Some(item) = self.queue.set_context(tracks, start, context).cloned() {
+                    self.wait_with(item.id, position);
+                }
+                self.follow_elsewhere();
+                self.emit_queue();
+            }
             PlayerCommand::PlayTracks {
                 tracks,
                 start,
@@ -240,6 +284,13 @@ impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
                 self.failures = 0;
                 match self.queue.advance(true).cloned() {
                     Some(item) => self.play(item.id),
+                    // Nothing in our queue: go on in the one of the other app.
+                    None if self.foreign && !self.away && self.pending.is_none() => {
+                        self.drop_audio();
+                        self.anchor.position = Duration::ZERO;
+                        self.anchor.at = Instant::now();
+                        self.send(RemoteCommand::SkipNext);
+                    }
                     None => {
                         self.stop();
                         self.emit(PlayerEvent::EndOfQueue);
@@ -322,11 +373,121 @@ impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
         }
     }
 
+    // --- another device ---
+
+    /// While another device plays, our queue plays there. `false`: not for it.
+    fn command_elsewhere(&mut self, cmd: &PlayerCommand) -> bool {
+        let playing = self.elsewhere.state().map(|e| e.track);
+        let ours = self.queue.current().map(|i| &i.id) == playing.as_ref();
+        let restart = self.elsewhere.position() > RESTART_THRESHOLD;
+        let track = match cmd {
+            PlayerCommand::Next if self.queue.peek_next().is_some() => self.queue.advance(true),
+            PlayerCommand::Previous if ours && !restart => self.queue.previous(),
+            PlayerCommand::SkipTo(target) => self.queue.advance_to(target),
+            PlayerCommand::BackTo { back, track_id } => self.queue.back_to(*back, track_id),
+            PlayerCommand::PlayTracks {
+                tracks,
+                start,
+                context,
+            } if !tracks.is_empty() => {
+                self.queue
+                    .set_context(tracks.clone(), *start, context.clone())
+            }
+            _ => None,
+        };
+        if let Some(track) = track.map(|i| i.id.clone()) {
+            self.play_elsewhere(track, *cmd == PlayerCommand::Next);
+            self.emit_queue();
+            return true;
+        }
+        if let Some(c) = self.elsewhere.command(cmd) {
+            self.emit(PlayerEvent::ControlElsewhere(c));
+            self.emit_elsewhere();
+            return true;
+        }
+        matches!(cmd, PlayerCommand::SkipTo(_) | PlayerCommand::BackTo { .. })
+    }
+
+    /// `track`, now the current one of our queue, with what follows it.
+    fn play_elsewhere(&mut self, track: TrackId, next: bool) {
+        let tracks = self.queue.snapshot().from_track(track.clone());
+        tracing::info!(%track, count = tracks.len(), "our queue plays on the other device");
+        let command = if next && self.fed && self.sent_last.as_ref() == Some(&track) {
+            // Already the next one there; starting it by name would play it twice.
+            ConnectCommand::Next
+        } else {
+            self.sent_last = tracks.last().cloned();
+            ConnectCommand::PlayTracks(tracks)
+        };
+        self.fed = false;
+        self.wait_with(track.clone(), Duration::ZERO);
+        self.elsewhere.start(track);
+        self.emit(PlayerEvent::ControlElsewhere(command));
+        self.emit_elsewhere();
+    }
+
+    /// The other device went on to a later track of our queue: so does the queue.
+    fn follow_elsewhere(&mut self) {
+        let Some(track) = self.elsewhere.state().map(|e| e.track) else {
+            return;
+        };
+        if self.queue.current().is_some_and(|i| i.id == track) {
+            return;
+        }
+        if self.queue.advance_to(&track).is_some() {
+            if self.sent_last.as_ref() == Some(&track) {
+                self.fed = false;
+            }
+            self.wait_with(track, Duration::ZERO);
+            self.emit_queue();
+        }
+    }
+
+    /// The device has the last track it was given: hand over the one after it.
+    fn feed_elsewhere(&mut self) {
+        let Some(last) = &self.sent_last else {
+            return;
+        };
+        if self.fed
+            || self.elsewhere.settled_track() != Some(last)
+            || !self.elsewhere.playing()
+            || self
+                .elsewhere
+                .remaining()
+                .map_or(true, |left| left > FEED_BEFORE_END)
+        {
+            return;
+        }
+        let Some(next) = self.queue.peek_next().map(|i| i.id.clone()) else {
+            return;
+        };
+        if next == *last {
+            return;
+        }
+        self.sent_last = Some(next.clone());
+        self.fed = true;
+        self.emit(PlayerEvent::ControlElsewhere(ConnectCommand::Enqueue(next)));
+    }
+
+    /// The player here holds nothing; `track` is what resuming here would start.
+    fn wait_with(&mut self, track: TrackId, position: Duration) {
+        self.away = true;
+        self.heard = None;
+        self.duration = None;
+        self.anchor.position = position;
+        self.anchor.running = false;
+        self.set_state(PlayerState::Paused {
+            track,
+            pos: position,
+        });
+    }
+
     fn play(&mut self, track: TrackId) {
         self.play_from(track, None);
     }
 
     fn play_from(&mut self, track: TrackId, seek: Option<Duration>) {
+        self.forget_elsewhere();
         if let Some(old) = self.pending.take() {
             self.superseded.push(old.track);
         }
@@ -423,7 +584,9 @@ impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
         self.want_paused = true;
         self.silence();
         self.settle_until = Instant::now() + SETTLE;
-        self.send(RemoteCommand::Pause);
+        if !self.inactive {
+            self.send(RemoteCommand::Pause);
+        }
         self.go_idle();
     }
 
@@ -450,6 +613,10 @@ impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
 
     /// Routed: the player runs at full level and our output sets the volume.
     fn send_volume(&mut self) {
+        if self.inactive {
+            // Sent once this player is the active device again.
+            return;
+        }
         self.volume_sent = Instant::now();
         let v = self.source_volume();
         self.send(RemoteCommand::SetVolume(v));
@@ -495,12 +662,32 @@ impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
                     self.play_failed(error);
                 }
             }
+            RemoteEvent::Active => {
+                self.inactive = false;
+                self.forget_elsewhere();
+                self.send_volume();
+            }
+            RemoteEvent::Elsewhere(event) => {
+                self.inactive = true;
+                // Ours is on its way and takes the playback over.
+                if self.pending.is_none() {
+                    let shown = self.elsewhere.state();
+                    self.elsewhere.on_event(*event);
+                    if shown != self.elsewhere.state() {
+                        self.emit_elsewhere();
+                        self.follow_elsewhere();
+                    }
+                }
+            }
             RemoteEvent::Inactive => {
+                self.inactive = true;
                 if self.pending.is_none() {
                     self.leave();
                 }
             }
             RemoteEvent::Lost(error) => {
+                self.inactive = false;
+                self.forget_elsewhere();
                 self.ahead.clear();
                 if self.pending.is_some() {
                     self.play_refused(error);
@@ -522,6 +709,21 @@ impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
         }
     }
 
+    fn emit_elsewhere(&mut self) {
+        self.last_position = Instant::now();
+        self.emit(PlayerEvent::Elsewhere(self.elsewhere.state()));
+    }
+
+    fn forget_elsewhere(&mut self) {
+        let shown = self.elsewhere.state().is_some();
+        self.elsewhere = Other::new();
+        self.sent_last = None;
+        self.fed = false;
+        if shown {
+            self.emit_elsewhere();
+        }
+    }
+
     /// Playback is no longer here; the track and position stay for a later resume.
     fn leave(&mut self) {
         self.away = true;
@@ -539,6 +741,7 @@ impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
     fn on_track(&mut self, id: TrackId, duration: Option<Duration>) {
         if self.loaded.as_ref().map(|(loaded, _)| loaded) != Some(&id) {
             self.quality = None;
+            self.loaded_at = None;
         }
         self.loaded = Some((id.clone(), duration));
         if let Some(pending) = &self.pending {
@@ -564,7 +767,7 @@ impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
         } else {
             tracing::info!(track = %id, "track chosen in another Spotify app");
             self.ahead.clear();
-            self.now_playing(id.clone(), id, duration);
+            self.chosen_elsewhere(id, duration);
         }
     }
 
@@ -601,11 +804,23 @@ impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
         }
     }
 
+    /// Started from another Spotify app. If it is a track further on in our queue
+    /// (which went along to that device), our queue follows.
+    fn chosen_elsewhere(&mut self, id: TrackId, duration: Option<Duration>) {
+        let current = self.queue.current().is_some_and(|i| i.id == id);
+        if !current && self.queue.advance_to(&id).is_some() {
+            self.emit_queue();
+        }
+        self.now_playing(id.clone(), id, duration);
+        self.foreign = true;
+    }
+
     /// `track` is the ID in our queue, `heard` the one the player reports.
     fn now_playing(&mut self, track: TrackId, heard: TrackId, duration: Option<Duration>) {
         self.heard = Some(heard);
         self.duration = duration;
         self.away = false;
+        self.foreign = false;
         self.want_paused = false;
         self.enqueue_tried = false;
         self.unsure = None;
@@ -715,7 +930,11 @@ impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
             if status == RemoteStatus::Playing && Instant::now() >= self.settle_until {
                 if let Some((id, duration)) = self.loaded.clone() {
                     self.sink.set_paused(false);
-                    self.now_playing(id.clone(), id, duration);
+                    self.chosen_elsewhere(id, duration);
+                    if let Some((position, at)) = self.loaded_at.take() {
+                        self.anchor.position = position;
+                        self.anchor.at = at;
+                    }
                 }
             }
             return;
@@ -762,7 +981,12 @@ impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
     }
 
     fn on_position(&mut self, position: Duration) {
-        if self.pending.is_some() || self.away || self.state.track().is_none() {
+        if self.pending.is_some() {
+            return;
+        }
+        if self.away || self.state.track().is_none() {
+            // Moved here in the middle of a track: used once that plays.
+            self.loaded_at = Some((position, Instant::now()));
             return;
         }
         // Repeat one: the same track starts again, so no track change is reported.
@@ -1017,6 +1241,13 @@ impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
     }
 
     fn report_position(&mut self) {
+        if self.elsewhere.state().is_some() {
+            let due = self.last_position.elapsed() >= self.position_interval;
+            if self.elsewhere.playing() && due {
+                self.emit_elsewhere();
+            }
+            return;
+        }
         if !self.state.is_rendering() || self.last_position.elapsed() < self.position_interval {
             return;
         }

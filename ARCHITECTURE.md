@@ -344,6 +344,7 @@ A second player, in case Spotify refuses the audio keys that librespot requests.
 - **Process:** Duckify downloads the official `soloist` from Spotify's servers (it must not be shipped with the app), starts it and controls it over a local WebSocket. A build is valid for 90 days, so it is refreshed after 30. The process must not outlive Duckify.
 - **Key and pairing:** each user creates their own API key (Premium) and selects the "Duckify" device once in the Spotify app. Soloist itself stores the key in its own folder.
 - **Ports:** `RemotePlayer` (commands and events) and `AudioCapture` (audio captured from the system). `duckify-player` drives them through `RemoteEngine`: the queue, shuffle and repeat stay ours, and Soloist is given one track at a time.
+- **Other devices:** while another Spotify Connect device is active, Soloist reports what it plays. The player bar shows that and its buttons control that device over the Web API; Duckify's own queue waits (`PlayerEvent::Elsewhere`).
 - **Audio:** Soloist does not provide PCM. On macOS 14.2+ its output is captured by a Core Audio process tap, so the equalizer and output selection work just as they do with librespot. On other systems Soloist plays to its own output, without the equalizer or output selection. Crossfade does not work, because the tracks do not go through our mixer.
 
 ---

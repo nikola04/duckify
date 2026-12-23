@@ -231,6 +231,10 @@ pub fn track_source_contract<T: TrackSource>(src: &T, id: &TrackId) {
 /// Katalog u memoriji sa fiksnim podacima (pretraga po podnizu imena).
 #[derive(Debug, Default)]
 pub struct FakeCatalog {
+    /// Tracks of every move to another Connect device.
+    pub moved: std::sync::Mutex<Vec<Vec<TrackId>>>,
+    /// What the active Connect device was told.
+    pub controlled: std::sync::Mutex<Vec<crate::ports::ConnectCommand>>,
     pub tracks: Vec<Track>,
     pub albums: Vec<Album>,
     pub artists: Vec<Artist>,
@@ -519,6 +523,7 @@ impl crate::ports::ConnectDevices for FakeCatalog {
             kind: "Smartphone".into(),
             active: false,
             restricted: false,
+            volume: None,
             own: false,
         }])
     }
@@ -526,9 +531,15 @@ impl crate::ports::ConnectDevices for FakeCatalog {
     async fn play_on(
         &self,
         _device_id: &str,
-        _track: Option<&TrackId>,
+        tracks: &[TrackId],
         _position: std::time::Duration,
     ) -> Result<(), CatalogError> {
+        self.moved.lock().expect("lock").push(tracks.to_vec());
+        Ok(())
+    }
+
+    async fn control(&self, command: &crate::ports::ConnectCommand) -> Result<(), CatalogError> {
+        self.controlled.lock().expect("lock").push(command.clone());
         Ok(())
     }
 }

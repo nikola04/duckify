@@ -12,8 +12,8 @@
 use crate::http::{HttpRequest, HttpResponse, HttpTransport, Method, ReqwestTransport};
 use crate::mapping;
 use duckify_domain::ports::{
-    AlbumReader, ArtistReader, AuthProvider, CatalogSearch, PlaylistReader, PlaylistWriter,
-    SavedTracks, TopArtists, TrackReader,
+    AlbumReader, ArtistReader, AuthProvider, CatalogSearch, ConnectCommand, PlaylistReader,
+    PlaylistWriter, SavedTracks, TopArtists, TrackReader,
 };
 use duckify_domain::{
     Album, AlbumDetails, AlbumId, AlbumRef, Artist, ArtistId, ArtistSongs, AuthError, CatalogError,
@@ -358,26 +358,56 @@ impl<A: AuthProvider, H: HttpTransport> duckify_domain::ports::ConnectDevices
     async fn play_on(
         &self,
         device_id: &str,
-        track: Option<&TrackId>,
+        tracks: &[TrackId],
         position: std::time::Duration,
     ) -> Result<(), CatalogError> {
-        match track {
-            Some(t) => {
-                let body = serde_json::json!({
-                    "uris": [mapping::track_uri(t)],
-                    "position_ms": position.as_millis() as u64,
-                })
-                .to_string();
-                let q = [("device_id", device_id.to_string())];
-                self.call(Method::Put, "me/player/play", &q, Some(body))
-                    .await?;
-            }
-            None => {
-                let body =
-                    serde_json::json!({ "device_ids": [device_id], "play": true }).to_string();
-                self.call(Method::Put, "me/player", &[], Some(body)).await?;
-            }
+        if tracks.is_empty() {
+            let body = serde_json::json!({ "device_ids": [device_id], "play": true }).to_string();
+            self.call(Method::Put, "me/player", &[], Some(body)).await?;
+            return Ok(());
         }
+        let uris: Vec<_> = tracks.iter().map(mapping::track_uri).collect();
+        let body = serde_json::json!({
+            "uris": uris,
+            "position_ms": position.as_millis() as u64,
+        })
+        .to_string();
+        let q = [("device_id", device_id.to_string())];
+        self.call(Method::Put, "me/player/play", &q, Some(body))
+            .await?;
+        Ok(())
+    }
+
+    async fn control(&self, command: &ConnectCommand) -> Result<(), CatalogError> {
+        let (method, path, query) = match command {
+            ConnectCommand::PlayTracks(tracks) => {
+                let uris: Vec<_> = tracks.iter().map(mapping::track_uri).collect();
+                let body = serde_json::json!({ "uris": uris }).to_string();
+                self.call(Method::Put, "me/player/play", &[], Some(body))
+                    .await?;
+                return Ok(());
+            }
+            ConnectCommand::Enqueue(track) => (
+                Method::Post,
+                "me/player/queue",
+                Some(("uri", mapping::track_uri(track))),
+            ),
+            ConnectCommand::Play => (Method::Put, "me/player/play", None),
+            ConnectCommand::Pause => (Method::Put, "me/player/pause", None),
+            ConnectCommand::Next => (Method::Post, "me/player/next", None),
+            ConnectCommand::Previous => (Method::Post, "me/player/previous", None),
+            ConnectCommand::Seek(p) => (
+                Method::Put,
+                "me/player/seek",
+                Some(("position_ms", p.as_millis().to_string())),
+            ),
+            ConnectCommand::SetVolume(v) => {
+                let percent = (v.clamp(0.0, 1.0) * 100.0).round() as u8;
+                let query = ("volume_percent", percent.to_string());
+                (Method::Put, "me/player/volume", Some(query))
+            }
+        };
+        self.call(method, path, query.as_slice(), None).await?;
         Ok(())
     }
 }

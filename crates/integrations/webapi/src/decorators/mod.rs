@@ -204,10 +204,18 @@ macro_rules! delegate_ports {
             async fn play_on(
                 &self,
                 device_id: &str,
-                track: Option<&duckify_domain::TrackId>,
+                tracks: &[duckify_domain::TrackId],
                 position: std::time::Duration,
             ) -> Result<(), duckify_domain::CatalogError> {
-                self.run(true, || self.inner.play_on(device_id, track, position))
+                self.run(true, || self.inner.play_on(device_id, tracks, position))
+                    .await
+            }
+
+            async fn control(
+                &self,
+                command: &duckify_domain::ports::ConnectCommand,
+            ) -> Result<(), duckify_domain::CatalogError> {
+                self.run(command.is_idempotent(), || self.inner.control(command))
                     .await
             }
         }

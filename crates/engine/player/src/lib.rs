@@ -11,6 +11,7 @@
 //! Aplikacioni sloj pravi most ka tokio-u.
 
 pub mod command;
+mod elsewhere;
 pub mod event;
 pub mod player;
 pub mod policy;
@@ -20,7 +21,7 @@ mod smart;
 pub mod state;
 
 pub use command::{PlayContext, PlayerCommand, QueueItem, QueueLocation};
-pub use event::{PlayerEvent, QueueSnapshot};
+pub use event::{Elsewhere, PlayerEvent, QueueSnapshot};
 pub use player::{Player, PlayerConfig, PlayerHandle};
 pub use policy::repeat::RepeatMode;
 pub use policy::shuffle::{

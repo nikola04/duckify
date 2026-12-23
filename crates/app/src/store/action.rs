@@ -8,6 +8,8 @@ use std::sync::Arc;
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
     Player(PlayerEvent),
+    /// The device that was playing elsewhere is not active any more.
+    ElsewhereGone,
     Session(SessionStatus),
     /// The user logged out: everything that belongs to the account goes away.
     SignedOut,
@@ -65,6 +67,8 @@ pub enum Action {
     Restored {
         track: duckify_domain::TrackId,
         position: std::time::Duration,
+        /// The rest of its queue.
+        next: Vec<duckify_domain::TrackId>,
     },
     /// Da li su pesme omiljene: posle izmene (odmah, pre odgovora servera),
     /// provere na serveru ili vraćanja izmene koja nije uspela.

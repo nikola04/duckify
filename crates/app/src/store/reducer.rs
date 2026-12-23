@@ -2,8 +2,9 @@
 
 use super::action::Action;
 use super::state::*;
+use duckify_domain::ports::ConnectCommand;
 use duckify_domain::{Track, TrackId};
-use duckify_player::{PlayerEvent, PlayerState};
+use duckify_player::{Elsewhere, PlayerEvent, PlayerState};
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
@@ -12,6 +13,7 @@ use std::time::Duration;
 pub fn reduce(state: &mut AppState, action: Action) {
     match action {
         Action::Player(e) => reduce_player(state, e),
+        Action::ElsewhereGone => {}
         Action::Session(s) => {
             if s == SessionStatus::LoggedOut {
                 state.library = LibraryState::default();
@@ -23,10 +25,12 @@ pub fn reduce(state: &mut AppState, action: Action) {
             state.search = SearchState::default();
         }
         Action::PlaybackCleared => {
-            state.playback.track = None;
-            state.playback.position = Duration::ZERO;
-            state.playback.duration = None;
-            state.playback.quality = None;
+            state.restored_next.clear();
+            let pb = state.local_mut();
+            pb.track = None;
+            pb.position = Duration::ZERO;
+            pb.duration = None;
+            pb.quality = None;
         }
         Action::SearchStarted { query } => {
             state.search.query = query;
@@ -67,6 +71,10 @@ pub fn reduce(state: &mut AppState, action: Action) {
         }
         Action::ConnectLoading => state.library.connect = Loadable::Loading,
         Action::ConnectLoaded(r) => {
+            let active = r.iter().flatten().find(|d| d.active && !d.own);
+            if let (true, Some(v)) = (state.plays_elsewhere(), active.and_then(|d| d.volume)) {
+                state.playback.volume = v;
+            }
             state.library.connect = match r {
                 Ok(d) => Loadable::Loaded(d),
                 Err(e) => Loadable::Failed(e.to_string()),
@@ -193,10 +201,16 @@ pub fn reduce(state: &mut AppState, action: Action) {
                 }
             }
         }
-        Action::Restored { track, position } => {
-            state.playback.track = Some(track);
-            state.playback.position = position;
-            state.playback.status = PlaybackStatus::Paused;
+        Action::Restored {
+            track,
+            position,
+            next,
+        } => {
+            state.restored_next = next;
+            let pb = state.local_mut();
+            pb.track = Some(track);
+            pb.position = position;
+            pb.status = PlaybackStatus::Paused;
         }
         Action::LikedState(ids) => set_liked(&mut state.library.liked, ids),
         Action::LikedAll(ids) => state.library.liked = Arc::new(ids.into_iter().collect()),
@@ -213,7 +227,7 @@ pub fn reduce(state: &mut AppState, action: Action) {
 }
 
 fn reduce_player(state: &mut AppState, e: PlayerEvent) {
-    let pb = &mut state.playback;
+    let pb = state.local_mut();
     match e {
         PlayerEvent::StateChanged(s) => {
             pb.status = match &s {
@@ -262,8 +276,22 @@ fn reduce_player(state: &mut AppState, e: PlayerEvent) {
         PlayerEvent::QueueChanged(q) => state.queue = q,
         PlayerEvent::Suggestions(_) => {}
         PlayerEvent::VolumeChanged(v) => pb.volume = v,
-        PlayerEvent::ShuffleChanged(s) => pb.shuffle = s,
-        PlayerEvent::RepeatChanged(r) => pb.repeat = r,
+        // These belong to Duckify's own queue, whatever is shown.
+        PlayerEvent::ShuffleChanged(s) => {
+            pb.shuffle = s;
+            state.playback.shuffle = s;
+        }
+        PlayerEvent::RepeatChanged(r) => {
+            pb.repeat = r;
+            state.playback.repeat = r;
+        }
+        PlayerEvent::Elsewhere(e) => reduce_elsewhere(state, e),
+        PlayerEvent::ControlElsewhere(ConnectCommand::SetVolume(v)) => {
+            if state.local.is_some() {
+                state.playback.volume = v;
+            }
+        }
+        PlayerEvent::ControlElsewhere(_) => {}
         PlayerEvent::TrackFailed { track, error } => {
             let name = state
                 .tracks
@@ -275,12 +303,43 @@ fn reduce_player(state: &mut AppState, e: PlayerEvent) {
             );
         }
         PlayerEvent::Underrun => {}
-        PlayerEvent::DeviceChanged { name } => pb.device = name,
+        PlayerEvent::DeviceChanged { name } => {
+            pb.device = name.clone();
+            state.playback.device = name;
+        }
         PlayerEvent::EndOfQueue => {
             pb.status = PlaybackStatus::Idle;
             pb.position = Duration::ZERO;
         }
     }
+}
+
+/// Shows another device's playback in place of our own, or brings ours back.
+fn reduce_elsewhere(state: &mut AppState, e: Option<Elsewhere>) {
+    let e = e.filter(|_| matches!(state.session, SessionStatus::LoggedIn(_)));
+    let Some(e) = e else {
+        if let Some(local) = state.local.take() {
+            state.playback = *local;
+        }
+        return;
+    };
+    let local = state
+        .local
+        .get_or_insert_with(|| Box::new(state.playback.clone()));
+    state.playback = PlaybackState {
+        status: if e.playing {
+            PlaybackStatus::Playing
+        } else {
+            PlaybackStatus::Paused
+        },
+        track: Some(e.track),
+        position: e.position,
+        duration: e.duration,
+        // From the device list, or as set here (`ControlElsewhere`).
+        volume: state.playback.volume,
+        quality: None,
+        ..(**local).clone()
+    };
 }
 
 /// Menja samo ono što je drugačije: bez stvarne promene UI zadržava isti skup.
@@ -513,6 +572,72 @@ mod tests {
             Action::Player(PlayerEvent::DurationChanged { track: t, duration }),
         );
         assert_eq!(s.playback.duration, Some(duration));
+    }
+
+    #[test]
+    fn another_devices_playback_is_shown_and_ours_comes_back() {
+        let mut s = AppState::default();
+        let elsewhere = |playing| {
+            Action::Player(PlayerEvent::Elsewhere(Some(Elsewhere {
+                track: "phone".into(),
+                duration: Some(Duration::from_secs(100)),
+                playing,
+                position: Duration::from_secs(30),
+            })))
+        };
+        // Nobody is logged in: not shown.
+        reduce(&mut s, elsewhere(true));
+        assert!(!s.plays_elsewhere());
+
+        s.session = SessionStatus::LoggedIn(duckify_domain::UserProfile {
+            id: "me".into(),
+            display_name: None,
+            premium: true,
+        });
+        let restored = Action::Restored {
+            track: "mine".into(),
+            position: Duration::from_secs(5),
+            next: Vec::new(),
+        };
+        reduce(&mut s, restored);
+        s.playback.volume = 0.5;
+        reduce(&mut s, elsewhere(true));
+        assert_eq!(s.playback.track, Some("phone".into()));
+        assert_eq!(s.playback.position, Duration::from_secs(30));
+        assert_eq!(s.playback.status, PlaybackStatus::Playing);
+
+        let phone = duckify_domain::ConnectDevice {
+            id: Some("p".into()),
+            name: "Phone".into(),
+            kind: "Smartphone".into(),
+            active: true,
+            restricted: false,
+            volume: Some(0.8),
+            own: false,
+        };
+        reduce(&mut s, Action::ConnectLoaded(Ok(vec![phone])));
+        assert_eq!(s.playback.volume, 0.8);
+        let louder = PlayerEvent::ControlElsewhere(ConnectCommand::SetVolume(0.9));
+        reduce(&mut s, Action::Player(louder));
+        reduce(&mut s, elsewhere(false));
+        assert_eq!(s.playback.volume, 0.9);
+        assert_eq!(s.playback.status, PlaybackStatus::Paused);
+        // Our own player's events and settings stay behind it.
+        reduce(&mut s, Action::Player(PlayerEvent::VolumeChanged(0.4)));
+        reduce(
+            &mut s,
+            Action::Player(PlayerEvent::ShuffleChanged(
+                duckify_player::ShuffleMode::Smart,
+            )),
+        );
+        assert_eq!(s.playback.volume, 0.9);
+        assert!(s.playback.shuffle.is_on());
+
+        reduce(&mut s, Action::Player(PlayerEvent::Elsewhere(None)));
+        assert_eq!(s.playback.track, Some("mine".into()));
+        assert_eq!(s.playback.position, Duration::from_secs(5));
+        assert_eq!(s.playback.volume, 0.4);
+        assert!(s.playback.shuffle.is_on() && !s.plays_elsewhere());
     }
 
     #[test]

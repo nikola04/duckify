@@ -284,11 +284,15 @@ pub struct PlayerService<T: TrackReader> {
     stopped: bool,
     /// Sačuvana pesma koja čeka prvi „Pusti“ (ne pušta se sama pri pokretanju).
     restore: Option<SavedSession>,
+    /// `restore.track` is what the player plays now, started from another app.
+    restore_plays: bool,
     /// Posle nastavka sačuvane pesme: skok na sačuvanu poziciju kad krene.
     pending_seek: Option<(TrackId, Duration)>,
     /// Logged out, and the player has not confirmed the empty queue yet. Events it
     /// sent before that still carry the old track.
     signing_out: bool,
+    /// Track on another device of the account, while that is the active one.
+    elsewhere: Option<TrackId>,
 }
 
 impl<T: TrackReader> PlayerService<T> {
@@ -343,10 +347,13 @@ impl<T: TrackReader + 'static> PlayerService<T> {
             session,
             suggestions: Suggestions::new(None),
             save_at: None,
-            stopped: false,
+            // Nothing is loaded yet.
+            stopped: true,
             restore,
+            restore_plays: false,
             pending_seek: None,
             signing_out: false,
+            elsewhere: None,
         })
     }
 
@@ -379,7 +386,9 @@ impl<T: TrackReader + 'static> PlayerService<T> {
                     track: track.clone(),
                     position: Duration::from_millis(s.position_ms),
                 }));
+                let next = s.queue.iter().skip_while(|i| i.id != track).skip(1);
                 self.bus.publish(Action::Restored {
+                    next: next.map(|i| i.id.clone()).collect(),
                     track: track.clone(),
                     position: Duration::from_millis(s.position_ms),
                 });
@@ -401,11 +410,38 @@ impl<T: TrackReader + 'static> PlayerService<T> {
         self.player.send(play)
     }
 
+    /// The saved queue goes to the player without playing: another device plays, and
+    /// that queue is what "next" plays there.
+    fn load_saved(&mut self) {
+        let Some(saved) = self.restore.take() else {
+            return;
+        };
+        if let Some(PlayerCommand::PlayTracks {
+            tracks,
+            start,
+            context,
+        }) = saved.resume_command()
+        {
+            self.restore_plays = false;
+            self.suggestions.list_changed();
+            self.player.send(PlayerCommand::Load {
+                tracks,
+                start,
+                context,
+                position: Duration::from_millis(saved.position_ms),
+            });
+        }
+    }
+
     /// Komanda korisnika; dok čeka sačuvana pesma, „Pusti“ nju nastavlja.
     fn command(&mut self, cmd: PlayerCommand) -> bool {
+        if self.elsewhere.is_some() && cmd.controls_playback() {
+            // For the other device: the saved track here stays as it is.
+            return self.player.send(cmd);
+        }
         if let Some(mut saved) = self.restore.take() {
             match &cmd {
-                PlayerCommand::TogglePause | PlayerCommand::Resume => {
+                PlayerCommand::TogglePause | PlayerCommand::Resume if self.stopped => {
                     let at = Duration::from_millis(saved.position_ms);
                     if self.play_saved(&saved, at) {
                         return true;
@@ -531,12 +567,21 @@ impl<T: TrackReader + 'static> PlayerService<T> {
             }
             // Izabrana pesma koja ne uspe da se otvori i dalje je na traci: „Pusti“
             // treba nju da proba ponovo, a ne prethodnu.
-            PlayerEvent::StateChanged(PlayerState::Loading { track }) => {
-                if s.track.as_ref() != Some(track) {
+            PlayerEvent::StateChanged(
+                PlayerState::Loading { track } | PlayerState::Paused { track, .. },
+            ) => {
+                let changed = s.track.as_ref() != Some(track);
+                if changed {
                     s.track = Some(track.clone());
                     s.meta = self.metas.get(track).cloned();
                     s.position_ms = 0;
                     s.mixed_in = self.suggestions.offered(track) && !s.in_queue(track);
+                }
+                match e {
+                    PlayerEvent::StateChanged(PlayerState::Loading { .. }) => {}
+                    // Our queue went on while another device played it.
+                    _ if changed => self.save_session_soon(),
+                    _ => self.session.save_position(),
                 }
                 return;
             }
@@ -545,10 +590,6 @@ impl<T: TrackReader + 'static> PlayerService<T> {
                 if self.session.last_position.elapsed() >= SAVE_POSITION_EVERY {
                     self.session.save_position();
                 }
-                return;
-            }
-            PlayerEvent::StateChanged(PlayerState::Paused { .. }) => {
-                self.session.save_position();
                 return;
             }
             // Sledeći put kreće od početka, ne od poslednje sekunde.
@@ -618,6 +659,9 @@ impl<T: TrackReader + 'static> PlayerService<T> {
                 a = self.actions.recv() => match a {
                     Ok(Action::TracksKnown(ts)) => self.learn(ts),
                     Ok(Action::SignedOut) => self.sign_out(),
+                    Ok(Action::ElsewhereGone) => {
+                        self.player.send(PlayerCommand::ForgetElsewhere);
+                    }
                     Ok(Action::ListPage { page: Ok(p), .. }) => self.learn(p.items),
                     Ok(Action::ListOpened { cached: Some(c), .. }) => self.learn(c.tracks.iter().cloned()),
                     Ok(Action::SearchFinished { result: Ok(r), .. }) => self.learn(r.tracks.items),
@@ -639,6 +683,23 @@ impl<T: TrackReader + 'static> PlayerService<T> {
                 }
             }
         }
+        // Moved here from another app before anything was played: the saved queue goes
+        // on from that track, if it is in there.
+        if let Some(saved) = &mut self.restore {
+            let in_queue = |t: &TrackId| saved.queue.iter().any(|i| i.id == *t);
+            match &e {
+                PlayerEvent::TrackChanged { track, .. } if in_queue(track) => {
+                    saved.track = Some(track.clone());
+                    self.restore_plays = true;
+                }
+                PlayerEvent::TrackChanged { .. } => self.restore_plays = false,
+                PlayerEvent::EndOfQueue if std::mem::take(&mut self.restore_plays) => {
+                    self.command(PlayerCommand::Next);
+                    return;
+                }
+                _ => {}
+            }
+        }
         // Dok čeka sačuvana pesma, početne vrednosti plejera ne brišu njenu poziciju.
         if self.restore.is_none() || !matches!(e, PlayerEvent::TrackChanged { .. }) {
             self.remember(&e);
@@ -654,6 +715,18 @@ impl<T: TrackReader + 'static> PlayerService<T> {
         }
         let wanted: Vec<TrackId> = match &e {
             PlayerEvent::TrackChanged { track, .. } => vec![track.clone()],
+            PlayerEvent::Elsewhere(e) => {
+                let track = e.as_ref().map(|e| e.track.clone());
+                if self.elsewhere == track {
+                    Vec::new()
+                } else {
+                    self.elsewhere = track.clone();
+                    if track.is_some() {
+                        self.load_saved();
+                    }
+                    track.into_iter().collect()
+                }
+            }
             PlayerEvent::QueueChanged(q) => q
                 .current
                 .iter()

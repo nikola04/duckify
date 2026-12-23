@@ -169,7 +169,7 @@ pub struct Playlist {
 }
 
 /// A Spotify Connect device on the user's account (phone, watch, speaker...).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ConnectDevice {
     /// `None` when Spotify sends the device without an ID: it is shown, but playback
     /// cannot be moved there.
@@ -181,6 +181,8 @@ pub struct ConnectDevice {
     pub active: bool,
     /// Cannot be controlled through the Web API.
     pub restricted: bool,
+    /// 0.0 ..= 1.0; `None` = not known.
+    pub volume: Option<f32>,
     /// Duckify itself, listed because its player is a Connect device too.
     pub own: bool,
 }

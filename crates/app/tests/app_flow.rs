@@ -4,8 +4,8 @@ use duckify_app::{
     App, AppHandle, AppState, ListSource, PlayContext, PlaybackStatus, SessionStatus, ShuffleMode,
 };
 use duckify_domain::ports::{
-    AccessToken, AuthEvent, AuthObserver, AuthProvider, AuthState, BrowserPrompt, RemoteCommand,
-    RemoteEvent, RemotePlayer,
+    AccessToken, AuthEvent, AuthObserver, AuthProvider, AuthState, BrowserPrompt, ConnectCommand,
+    RemoteCommand, RemoteEvent, RemotePlayer, RemoteStatus,
 };
 use duckify_domain::testing::{
     fake_playlist, fake_track, FakeAuth, FakeCatalog, FakeRecommendations, FakeSink,
@@ -847,6 +847,177 @@ async fn saved_playlists_of_another_account_go_away_after_login() {
     })
     .await;
     assert!(!store.0.lock().unwrap().contains_key("playlists"));
+}
+
+/// Reports what the test sends.
+struct ToldRemote(std::sync::mpsc::Receiver<RemoteEvent>);
+
+impl RemotePlayer for ToldRemote {
+    fn send(&mut self, _: RemoteCommand) -> Result<(), SourceError> {
+        Ok(())
+    }
+    fn poll(&mut self) -> Vec<RemoteEvent> {
+        self.0.try_iter().collect()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn playback_on_the_phone_is_shown_and_controlled() {
+    let (tx, events) = std::sync::mpsc::channel();
+    let catalog = catalog();
+    let app = App::builder(
+        FakeTrackSource::new(),
+        FakeSink::new(AudioFormat::CD),
+        catalog.clone(),
+        Arc::new(FakeAuth::default()),
+    )
+    .remote_player(Box::new(ToldRemote(events)), None, "Duckify")
+    .build()
+    .unwrap();
+    let h = app.handle();
+    h.login();
+    until(&h, |s| matches!(s.session, SessionStatus::LoggedIn(_))).await;
+    for e in [
+        RemoteEvent::Track {
+            id: TrackId::new("t2"),
+            duration: None,
+        },
+        RemoteEvent::Status(RemoteStatus::Playing),
+    ] {
+        tx.send(RemoteEvent::Elsewhere(Box::new(e))).unwrap();
+    }
+    // The track has its name, and the device list came without being asked for.
+    let s = until(&h, |s| {
+        s.current_track().is_some() && s.library.connect.loaded().is_some()
+    })
+    .await;
+    assert!(s.plays_elsewhere() && s.playback.is_playing());
+    assert_eq!(s.playback.track, Some(TrackId::new("t2")));
+
+    h.toggle_pause();
+    until(&h, |s| s.playback.status == PlaybackStatus::Paused).await;
+    // Dragging the slider: far fewer requests than steps, and the last one counts.
+    for v in 0..=50 {
+        h.set_volume(v as f32 / 100.0);
+    }
+    let told = || catalog.controlled.lock().unwrap().clone();
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while told().last() != Some(&ConnectCommand::SetVolume(0.5)) {
+        assert!(std::time::Instant::now() < deadline, "{:?}", told());
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert_eq!(told()[0], ConnectCommand::Pause);
+    assert!(told().len() < 6, "{:?}", told());
+    assert_eq!(h.state().playback.volume, 0.5);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn queue_goes_along_to_another_device() {
+    let (tx, events) = std::sync::mpsc::channel();
+    let catalog = catalog();
+    let app = App::builder(
+        FakeTrackSource::new(),
+        FakeSink::new(AudioFormat::CD),
+        catalog.clone(),
+        Arc::new(FakeAuth::default()),
+    )
+    .remote_player(Box::new(ToldRemote(events)), None, "Duckify")
+    .build()
+    .unwrap();
+    let h = app.handle();
+    let ids = |ids: &[&str]| ids.iter().map(|i| TrackId::new(*i)).collect::<Vec<_>>();
+    h.play_ids(ids(&["t1", "t2", "t3"]), 1);
+    tx.send(RemoteEvent::Track {
+        id: TrackId::new("t2"),
+        duration: None,
+    })
+    .unwrap();
+    until(&h, |s| s.playback.is_playing() && s.queue.current.is_some()).await;
+    h.play_on_device("phone".into());
+    until(&h, |s| s.library.connect.loaded().is_some()).await;
+    assert_eq!(*catalog.moved.lock().unwrap(), [ids(&["t2", "t3"])]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn saved_queue_goes_to_another_device_and_back() {
+    let store = Arc::new(MemKv::default());
+    play_playlist_and_quit(&store).await;
+    let (tx, events) = std::sync::mpsc::channel();
+    let catalog = catalog();
+    let app = App::builder(
+        FakeTrackSource::new(),
+        FakeSink::new(AudioFormat::CD),
+        catalog.clone(),
+        Arc::new(FakeAuth::default()),
+    )
+    .store(store)
+    .remote_player(Box::new(ToldRemote(events)), None, "Duckify")
+    .build()
+    .unwrap();
+    let h = app.handle();
+    let (t1, t3) = (TrackId::new("t1"), TrackId::new("t3"));
+    until(&h, |s| s.playback.track == Some(t1.clone())).await;
+    h.play_on_device("phone".into());
+    until(&h, |s| s.library.connect.loaded().is_some()).await;
+    assert_eq!(
+        *catalog.moved.lock().unwrap(),
+        [vec![t1.clone(), t3.clone()]]
+    );
+
+    // It comes back before anything was played here in this run.
+    tx.send(RemoteEvent::Track {
+        id: t1.clone(),
+        duration: Some(Duration::from_secs(100)),
+    })
+    .unwrap();
+    tx.send(RemoteEvent::Status(RemoteStatus::Playing)).unwrap();
+    until(&h, |s| s.playback.status == PlaybackStatus::Playing).await;
+    h.toggle_pause();
+    until(&h, |s| s.playback.status == PlaybackStatus::Paused).await;
+    h.next();
+    until(&h, |s| s.playback.track == Some(t3.clone())).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn saved_queue_plays_on_the_phone_after_a_restart() {
+    let store = Arc::new(MemKv::default());
+    play_playlist_and_quit(&store).await;
+    let (tx, events) = std::sync::mpsc::channel();
+    let catalog = catalog();
+    let app = App::builder(
+        FakeTrackSource::new(),
+        FakeSink::new(AudioFormat::CD),
+        catalog.clone(),
+        Arc::new(FakeAuth::default()),
+    )
+    .store(store)
+    .remote_player(Box::new(ToldRemote(events)), None, "Duckify")
+    .build()
+    .unwrap();
+    let h = app.handle();
+    h.login();
+    until(&h, |s| matches!(s.session, SessionStatus::LoggedIn(_))).await;
+    for e in [
+        RemoteEvent::Track {
+            id: TrackId::new("t2"),
+            duration: None,
+        },
+        RemoteEvent::Status(RemoteStatus::Playing),
+    ] {
+        tx.send(RemoteEvent::Elsewhere(Box::new(e))).unwrap();
+    }
+    // Nothing was played here in this run, and the queue panel has the saved queue.
+    until(&h, |s| s.plays_elsewhere() && s.queue.current.is_some()).await;
+    h.next();
+    let t3 = TrackId::new("t3");
+    let s = until(&h, |s| s.playback.track == Some(t3.clone())).await;
+    assert!(s.plays_elsewhere() && s.playback.is_playing());
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let wanted = ConnectCommand::PlayTracks(vec![t3]);
+    while catalog.controlled.lock().unwrap().last() != Some(&wanted) {
+        assert!(std::time::Instant::now() < deadline);
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
 }
 
 mod artists {

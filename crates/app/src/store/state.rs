@@ -12,11 +12,19 @@ use std::time::Duration;
 
 /// UI dobija kopiju posle svake promene (dok pesma svira i 4 puta u sekundi), pa su
 /// velike kolekcije u `Arc`: kopija je tada jeftina bez obzira na broj pesama.
+/// Most tracks of the last session's queue sent to another device.
+const MAX_RESTORED: usize = 100;
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct AppState {
     pub session: SessionStatus,
+    /// What plays now, here or on another device of the account.
     pub playback: PlaybackState,
+    /// This computer's own playback while `playback` shows another device's.
+    pub local: Option<Box<PlaybackState>>,
     pub queue: QueueSnapshot,
+    /// What follows the track of the last session, until the player gets a queue.
+    pub restored_next: Vec<TrackId>,
     pub search: SearchState,
     pub library: LibraryState,
     /// Poznati metapodaci pesama (za prikaz reda i "now playing").
@@ -28,6 +36,26 @@ pub struct AppState {
 }
 
 impl AppState {
+    /// `playback` is that of another device of the account.
+    pub fn plays_elsewhere(&self) -> bool {
+        self.local.is_some()
+    }
+
+    /// `track` and what follows it in Duckify's queue, for another device.
+    pub(crate) fn queue_from(&self, track: TrackId) -> Vec<TrackId> {
+        let mut tracks = self.queue.from_track(track);
+        if self.queue.current.is_none() {
+            tracks.extend(self.restored_next.iter().cloned());
+            tracks.truncate(MAX_RESTORED);
+        }
+        tracks
+    }
+
+    /// Playback of the player on this computer.
+    pub(crate) fn local_mut(&mut self) -> &mut PlaybackState {
+        self.local.as_deref_mut().unwrap_or(&mut self.playback)
+    }
+
     /// Metapodaci trenutne pesme, ako su poznati.
     pub fn current_track(&self) -> Option<&Track> {
         self.playback

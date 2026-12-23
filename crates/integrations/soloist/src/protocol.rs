@@ -77,20 +77,23 @@ impl Protocol {
             "device_changed" => self.activity(message, out),
             "playback_state" => {
                 self.activity(message, out);
-                // Without being active these describe another device.
-                if self.here() {
+                if self.other_media(message, out) {
+                    return;
+                }
+                self.playback(out, |out| {
                     track(&message["item"], out);
                     quality(&message["audio_quality"], out);
                     position(&message["position"], out);
                     status(message, out);
-                }
-                volume(message, out);
+                    volume(message, out);
+                });
             }
-            "track_changed" if self.here() => track(&message["item"], out),
-            "playback_changed" if self.here() => status(message, out),
-            "position_sync" if self.here() => position(&message["position"], out),
+            "track_changed" if self.other_media(message, out) => {}
+            "track_changed" => self.playback(out, |out| track(&message["item"], out)),
+            "playback_changed" => self.playback(out, |out| status(message, out)),
+            "position_sync" => self.playback(out, |out| position(&message["position"], out)),
             "queue_changed" if self.here() => waiting(message, out),
-            "volume_changed" => volume(message, out),
+            "volume_changed" => self.playback(out, |out| volume(message, out)),
             "command_result" => {
                 let name = message["command"].as_str().unwrap_or_default();
                 if let Some(i) = self.waiting.iter().position(|c| *c == name) {
@@ -128,12 +131,49 @@ impl Protocol {
         self.active != Some(false)
     }
 
+    /// Without being active, what Soloist reports describes another device.
+    fn playback(&self, out: &mut Vec<RemoteEvent>, read: impl Fn(&mut Vec<RemoteEvent>)) {
+        if self.here() {
+            return read(out);
+        }
+        let mut events = Vec::new();
+        read(&mut events);
+        out.extend(
+            events
+                .into_iter()
+                // The volume is that of the player on this computer.
+                .filter(|e| !matches!(e, RemoteEvent::Quality(_) | RemoteEvent::Volume(_)))
+                .map(|e| RemoteEvent::Elsewhere(Box::new(e))),
+        );
+    }
+
+    /// A podcast or a local file on another device: nothing Duckify can show.
+    fn other_media(&self, message: &Value, out: &mut Vec<RemoteEvent>) -> bool {
+        let other = !self.here()
+            && message["item"]["uri"]
+                .as_str()
+                .is_some_and(|uri| !uri.starts_with("spotify:track:"));
+        if other {
+            let idle = RemoteEvent::Status(RemoteStatus::Idle);
+            out.push(RemoteEvent::Elsewhere(Box::new(idle)));
+        }
+        other
+    }
+
+    /// Another device has playback, so its state is worth asking for often.
+    pub(crate) fn elsewhere(&self) -> bool {
+        self.logged_in && !self.here()
+    }
+
     fn activity(&mut self, message: &Value, out: &mut Vec<RemoteEvent>) {
         let Some(active) = message["is_active"].as_bool() else {
             return;
         };
         if self.active == Some(true) && !active {
             out.push(RemoteEvent::Inactive);
+        }
+        if self.active == Some(false) && active {
+            out.push(RemoteEvent::Active);
         }
         self.active = Some(active);
     }
@@ -326,11 +366,29 @@ mod tests {
             decode(&mut p, json!({"type":"device_changed","is_active":false})),
             [RemoteEvent::Inactive]
         );
-        assert!(decode(
-            &mut p,
-            json!({"type":"playback_changed","status":"playing"})
-        )
-        .is_empty());
+        let elsewhere = |e| RemoteEvent::Elsewhere(Box::new(e));
+        assert!(p.active == Some(false) && !p.elsewhere());
+        let state = |uri: &str| {
+            json!({"type":"playback_state","status":"playing","is_active":false,"volume":11,
+                "audio_quality":{"tier":"lossless"},
+                "item":{"uri":uri,"decorations":{"playback":{"duration_ms":1000}}},
+                "position":{"position_ms":500,"timestamp_ms":0,"speed":1}})
+        };
+        assert_eq!(
+            decode(&mut p, state("spotify:track:b")),
+            [
+                elsewhere(RemoteEvent::Track {
+                    id: TrackId::new("b"),
+                    duration: Some(Duration::from_secs(1))
+                }),
+                elsewhere(RemoteEvent::Position(Duration::from_millis(500))),
+                elsewhere(RemoteEvent::Status(RemoteStatus::Playing)),
+            ]
+        );
+        assert_eq!(
+            decode(&mut p, state("spotify:episode:c")),
+            [elsewhere(RemoteEvent::Status(RemoteStatus::Idle))]
+        );
         // Playing here again takes the account's playback back first.
         let sent = p.encode(&RemoteCommand::Play(TrackId::new("a")));
         assert_eq!(sent[0]["command"], "activate");
@@ -338,6 +396,10 @@ mod tests {
         let sent = p.encode(&RemoteCommand::Resume);
         assert_eq!(sent[0]["command"], "activate");
         assert_eq!(sent[1]["command"], "play");
+        assert_eq!(
+            decode(&mut p, json!({"type":"device_changed","is_active":true})),
+            [RemoteEvent::Active]
+        );
     }
 
     #[test]

@@ -18,6 +18,8 @@ const START_TIMEOUT: Duration = Duration::from_secs(20);
 /// Waiting for a message is also how long a command may wait to be sent.
 const READ_TIMEOUT: Duration = Duration::from_millis(15);
 const REFRESH: Duration = Duration::from_secs(30);
+/// While another device plays. Asks only the program on this computer.
+const REFRESH_ELSEWHERE: Duration = Duration::from_secs(3);
 /// Soloist drops its API connection now and then. Twice this quickly is a fault.
 const RECONNECT_WINDOW: Duration = Duration::from_secs(30);
 /// Pauses between restarts; after the last one the user has to ask for a retry.
@@ -267,7 +269,7 @@ impl Runner {
         process: &mut Process,
         rx: &Receiver<Msg>,
     ) -> Result<End, Broken> {
-        let mut refresh = Instant::now();
+        let mut refreshed: Option<Instant> = None;
         let mut checked = Instant::now();
         let mut events = Vec::new();
         loop {
@@ -286,8 +288,13 @@ impl Runner {
                 }
             }
             let now = Instant::now();
-            if now >= refresh {
-                refresh = now + REFRESH;
+            let every = if protocol.elsewhere() {
+                REFRESH_ELSEWHERE
+            } else {
+                REFRESH
+            };
+            if refreshed.map_or(true, |t| now >= t + every) {
+                refreshed = Some(now);
                 send(socket, &Protocol::query("get_auth_state"))?;
                 if protocol.logged_in {
                     send(socket, &Protocol::query("get_state"))?;
@@ -333,6 +340,10 @@ impl Runner {
                             .send(RemoteEvent::Lost(SourceError::NotAuthenticated));
                     }
                 }
+            }
+            if message["type"] == "device_changed" && protocol.logged_in {
+                // What plays now that the active device is another one.
+                send(socket, &Protocol::query("get_state"))?;
             }
             if message["type"] == "track_changed" && protocol.logged_in {
                 // Whether it was the track we handed over shows in what still waits.

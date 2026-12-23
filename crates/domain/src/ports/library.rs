@@ -61,17 +61,47 @@ pub trait TopArtists: Send + Sync {
     ) -> impl Future<Output = Result<Page<Artist>, CatalogError>> + Send;
 }
 
-/// Spotify Connect: the account's other devices and moving playback to them.
+/// What the account's active Connect device should do.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ConnectCommand {
+    Play,
+    Pause,
+    Next,
+    Previous,
+    Seek(std::time::Duration),
+    /// 0.0 ..= 1.0
+    SetVolume(f32),
+    /// Plays these in place of what it has, from the start of the first one.
+    PlayTracks(Vec<TrackId>),
+    /// Plays this one after the current one.
+    Enqueue(TrackId),
+}
+
+impl ConnectCommand {
+    /// Whether sending it twice does the same as once.
+    pub fn is_idempotent(&self) -> bool {
+        !matches!(self, Self::Next | Self::Previous | Self::Enqueue(_))
+    }
+}
+
+/// Spotify Connect: the account's other devices, moving playback to them and
+/// controlling it there.
 pub trait ConnectDevices: Send + Sync {
     fn devices(
         &self,
     ) -> impl Future<Output = Result<Vec<crate::ConnectDevice>, CatalogError>> + Send;
-    /// Starts playing on `device_id`: `track` from `position` if given (continues
-    /// what Duckify was playing), otherwise moves the account's current playback.
+    /// Starts playing on `device_id`: `tracks`, the first one from `position`
+    /// (continues what Duckify was playing). Without any, moves the account's current
+    /// playback there.
     fn play_on(
         &self,
         device_id: &str,
-        track: Option<&crate::TrackId>,
+        tracks: &[crate::TrackId],
         position: std::time::Duration,
+    ) -> impl Future<Output = Result<(), CatalogError>> + Send;
+    /// `NotFound` when no device is active any more.
+    fn control(
+        &self,
+        command: &ConnectCommand,
     ) -> impl Future<Output = Result<(), CatalogError>> + Send;
 }

@@ -3,7 +3,8 @@
 use crate::bus::EventBus;
 use crate::store::{Action, CachedList, CachedPlaylists, ListSource, SessionStatus};
 use duckify_domain::ports::{
-    AlbumReader, ConnectDevices, KeyValueStore, PlaylistReader, PlaylistWriter, SavedTracks,
+    AlbumReader, ConnectCommand, ConnectDevices, KeyValueStore, PlaylistReader, PlaylistWriter,
+    SavedTracks,
 };
 use duckify_domain::{
     Album, AlbumId, CatalogError, ConnectDevice, Page, PageReq, Playlist, PlaylistId, Track,
@@ -13,21 +14,21 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use tokio::sync::{mpsc, OnceCell};
 use tokio::task::JoinHandle;
 
 const PAGE: u32 = 50;
 /// A playlist list load this recent is reused instead of loading again.
-const PLAYLISTS_DEDUPE: std::time::Duration = std::time::Duration::from_secs(30);
+const PLAYLISTS_DEDUPE: Duration = Duration::from_secs(30);
 /// Pause before a failed refresh is tried again while the saved playlist list is shown.
-const PLAYLISTS_RETRY: std::time::Duration = std::time::Duration::from_secs(60);
+const PLAYLISTS_RETRY: Duration = Duration::from_secs(60);
 /// Disk key of the playlist list, shown at the next start before the login ends.
 const PLAYLISTS_KEY: &str = "playlists";
 /// Zaštita od beskonačnih lista.
 const MAX_PAGES: usize = 400;
 /// Koliko dugo keširana lista važi na disku (posle toga se ne prikazuje).
-pub(super) const LIST_CACHE_TTL: std::time::Duration =
-    std::time::Duration::from_secs(30 * 24 * 3600);
+pub(super) const LIST_CACHE_TTL: Duration = Duration::from_secs(30 * 24 * 3600);
 
 /// Ključ liste u kešu (memorija i disk).
 fn cache_key(source: &ListSource) -> String {
@@ -174,11 +175,11 @@ pub enum LibraryRequest {
     Unsave(Vec<TrackId>),
     ClearCache,
     LoadDevices,
-    /// Continue `track` at `position` on a Connect device (`None` = move the
-    /// account's current playback there).
+    /// Continue with `tracks`, the first at `position`, on a Connect device (none =
+    /// move the account's current playback there).
     PlayOn {
         device: String,
-        track: Option<TrackId>,
+        tracks: Vec<TrackId>,
         position: std::time::Duration,
     },
     AddToPlaylist {
@@ -196,6 +197,65 @@ pub enum LibraryRequest {
     },
     /// Takes the playlist out of the library (unfollow).
     DeletePlaylist(PlaylistId),
+}
+
+/// Spotify's list shows a change of the active device a moment later.
+const DEVICES_SETTLE: Duration = Duration::from_secs(1);
+/// Pause after a volume change: dragging the slider gives dozens of them.
+const VOLUME_EVERY: Duration = Duration::from_millis(300);
+
+/// Tells the active device what the user wants. Of several volumes or seeks that
+/// wait in a row only the last one is sent.
+async fn control_device<C: ConnectDevices>(
+    mut commands: mpsc::UnboundedReceiver<ConnectCommand>,
+    catalog: Arc<C>,
+    bus: EventBus,
+) {
+    let mut next = None;
+    loop {
+        let mut command = match next.take() {
+            Some(c) => c,
+            None => match commands.recv().await {
+                Some(c) => c,
+                None => return,
+            },
+        };
+        while let Ok(c) = commands.try_recv() {
+            let replaces = matches!(
+                (&command, &c),
+                (ConnectCommand::SetVolume(_), ConnectCommand::SetVolume(_))
+                    | (ConnectCommand::Seek(_), ConnectCommand::Seek(_))
+                    | (ConnectCommand::PlayTracks(_), ConnectCommand::PlayTracks(_))
+            );
+            if !replaces {
+                next = Some(c);
+                break;
+            }
+            command = c;
+        }
+        let mut result = catalog.control(&command).await;
+        if command == ConnectCommand::Previous && result == Err(CatalogError::Forbidden) {
+            // Nothing to go back to there: from the start, as in Spotify.
+            let start = ConnectCommand::Seek(Duration::ZERO);
+            result = catalog.control(&start).await;
+        }
+        if let Err(e) = result {
+            tracing::warn!(error = %e, "the other device refused a command");
+            if e == CatalogError::NotFound {
+                bus.publish(Action::ElsewhereGone);
+            }
+            bus.publish(Action::Notice(duckify_i18n::tf(
+                "notice.failed",
+                &[
+                    ("action", &duckify_i18n::t("notice.action_control_device")),
+                    ("error", &e),
+                ],
+            )));
+        }
+        if matches!(command, ConnectCommand::SetVolume(_)) {
+            tokio::time::sleep(VOLUME_EVERY).await;
+        }
+    }
 }
 
 /// The account's devices, with Duckify's own one marked and put first.
@@ -239,6 +299,12 @@ pub struct LibraryService<C> {
     account: Option<UserId>,
     playlist_names: HashMap<PlaylistId, String>,
     own_device: Option<String>,
+    /// Track on another device, as last reported by the player.
+    elsewhere: Option<TrackId>,
+    /// Quiet refresh of the device list under way.
+    devices_task: Option<JoinHandle<()>>,
+    /// Commands for the active device, sent one at a time.
+    control: mpsc::UnboundedSender<ConnectCommand>,
 }
 
 impl<C> LibraryService<C>
@@ -252,6 +318,8 @@ where
         cache: ListCache,
     ) -> Self {
         let events = bus.subscribe();
+        let (control, commands) = mpsc::unbounded_channel();
+        tokio::spawn(control_device(commands, catalog.clone(), bus.clone()));
         Self {
             inbox,
             catalog,
@@ -270,10 +338,13 @@ where
             account: None,
             playlist_names: HashMap::new(),
             own_device: None,
+            elsewhere: None,
+            devices_task: None,
+            control,
         }
     }
 
-    /// Connect name of the player on this computer; left out of the device list.
+    /// Connect name of the player on this computer, marked in the device list.
     pub(crate) fn own_device(mut self, name: Option<String>) -> Self {
         self.own_device = name;
         self
@@ -312,6 +383,12 @@ where
                     // Srce u traci: proveri pesmu koja je upravo krenula.
                     Ok(Action::Player(duckify_player::PlayerEvent::TrackChanged { track, .. })) => {
                         self.check_liked(vec![track]);
+                    }
+                    Ok(Action::Player(duckify_player::PlayerEvent::Elsewhere(e))) => {
+                        self.follow_elsewhere(e.map(|e| e.track));
+                    }
+                    Ok(Action::Player(duckify_player::PlayerEvent::ControlElsewhere(c))) => {
+                        let _ = self.control.send(c);
                     }
                     Ok(Action::PlaylistsLoaded(result)) => self.playlists_loaded(result),
                     // Odgovor za prethodni nalog ne sme da stigne posle odjave.
@@ -529,13 +606,13 @@ where
             }
             LibraryRequest::PlayOn {
                 device,
-                track,
+                tracks,
                 position,
             } => {
                 let (c, bus) = (self.catalog.clone(), self.bus.clone());
                 let own = self.own_device.clone();
                 tokio::spawn(async move {
-                    let r = c.play_on(&device, track.as_ref(), position).await;
+                    let r = c.play_on(&device, &tracks, position).await;
                     if let Err(e) = r {
                         bus.publish(Action::Notice(duckify_i18n::tf(
                             "notice.failed",
@@ -680,6 +757,30 @@ where
     }
 
     /// Pita server koje od ovih pesama su omiljene (u pozadini).
+    /// Another device started, changed the track or stopped being the active one.
+    fn follow_elsewhere(&mut self, track: Option<TrackId>) {
+        if self.elsewhere == track || self.account.is_none() {
+            return;
+        }
+        self.elsewhere = track.clone();
+        if let Some(track) = track {
+            self.check_liked(vec![track]);
+        }
+        // Which device it is; the list on screen stays until the answer.
+        if let Some(t) = self.devices_task.take() {
+            t.abort();
+        }
+        let (c, bus) = (self.catalog.clone(), self.bus.clone());
+        let own = self.own_device.clone();
+        self.devices_task = Some(tokio::spawn(async move {
+            tokio::time::sleep(DEVICES_SETTLE).await;
+            match connect_devices(&*c, own).await {
+                Ok(list) => bus.publish(Action::ConnectLoaded(Ok(list))),
+                Err(e) => tracing::debug!(error = %e, "devices not refreshed"),
+            }
+        }));
+    }
+
     fn check_liked(&self, ids: Vec<TrackId>) {
         check_liked(self.catalog.clone(), self.bus.clone(), ids);
     }
@@ -878,7 +979,7 @@ type PageFuture = Pin<Box<dyn Future<Output = Result<Page<Track>, CatalogError>>
 type PageFetch = Arc<dyn Fn(PageReq) -> PageFuture + Send + Sync>;
 
 /// Back off after a failed page so scrolling does not retry every frame.
-const LOAD_MORE_BACKOFF: std::time::Duration = std::time::Duration::from_secs(10);
+const LOAD_MORE_BACKOFF: Duration = Duration::from_secs(10);
 
 /// What the page of a list shows above its tracks.
 struct Header {
@@ -996,7 +1097,7 @@ async fn fetch_page(ctx: PageCtx, gen: u64, req: PageReq, fetch: PageFetch) {
 }
 
 /// Koliko dugo se keširana lista smatra svežom (bez ponovnog preuzimanja).
-const LIST_FRESH: std::time::Duration = std::time::Duration::from_secs(15 * 60);
+const LIST_FRESH: Duration = Duration::from_secs(15 * 60);
 
 pub(super) fn now_ms() -> u64 {
     std::time::SystemTime::now()

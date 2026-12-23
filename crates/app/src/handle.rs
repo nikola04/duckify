@@ -249,15 +249,28 @@ impl AppHandle {
     }
 
     /// Moves playback to a Connect device: pauses here and continues the current
-    /// track at the same position there.
+    /// track at the same position there, followed by what is next in the queue.
     pub fn play_on_device(&self, device: String) {
         let s = self.state();
+        if s.plays_elsewhere() {
+            // From one device to another, with the queue it has there.
+            self.lib(LibraryRequest::PlayOn {
+                device,
+                tracks: Vec::new(),
+                position: Duration::ZERO,
+            });
+            return;
+        }
         let track = s.playback.track.clone();
+        let tracks = track.map_or_else(Vec::new, |t| s.queue_from(t));
         let position = s.playback.position;
         self.pause();
+        if let Some(last) = tracks.last() {
+            self.cmd(PlayerCommand::SentElsewhere(last.clone()));
+        }
         self.lib(LibraryRequest::PlayOn {
             device,
-            track,
+            tracks,
             position,
         });
     }
