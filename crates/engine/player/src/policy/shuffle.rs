@@ -37,23 +37,24 @@ const CANDIDATES: usize = 30;
 
 /// Shuffles `order` like `strategy` does, with fewer repeats: of several orders the one
 /// played is the one where recently heard songs come latest. `recent` holds the songs
-/// heard so far, the newest first.
+/// heard so far, the newest first. `keep_first` is as in [`ShuffleStrategy::shuffle`].
 pub(crate) fn shuffle_fresh(
     strategy: &dyn ShuffleStrategy,
     order: &mut Vec<usize>,
     items: &[QueueItem],
     recent: &VecDeque<TrackId>,
+    keep_first: bool,
     rng: &mut dyn rand::RngCore,
 ) {
     let recency = recency(order, items, recent);
-    strategy.shuffle(order, items, rng);
+    strategy.shuffle(order, items, keep_first, rng);
     if recency.is_empty() {
         return;
     }
     let mut lowest = staleness(order, &recency);
     for _ in 1..order.len().min(CANDIDATES) {
         let mut candidate = order.clone();
-        strategy.shuffle(&mut candidate, items, rng);
+        strategy.shuffle(&mut candidate, items, keep_first, rng);
         let score = staleness(&candidate, &recency);
         if score < lowest {
             lowest = score;
@@ -96,7 +97,15 @@ fn staleness(order: &[usize], recency: &HashMap<usize, f64>) -> f64 {
 
 /// Meša indekse `order` (indeksi u `items`). Sme da koristi metapodatke iz `items`.
 pub trait ShuffleStrategy: Send + Sync + std::fmt::Debug {
-    fn shuffle(&self, order: &mut [usize], items: &[QueueItem], rng: &mut dyn rand::RngCore);
+    /// With `keep_first` the song at the start plays already: it stays there, and the
+    /// others are placed with it in mind.
+    fn shuffle(
+        &self,
+        order: &mut [usize],
+        items: &[QueueItem],
+        keep_first: bool,
+        rng: &mut dyn rand::RngCore,
+    );
 }
 
 /// Obično nasumično mešanje (Fisher–Yates).
@@ -104,19 +113,15 @@ pub trait ShuffleStrategy: Send + Sync + std::fmt::Debug {
 pub struct RandomShuffle;
 
 impl ShuffleStrategy for RandomShuffle {
-    fn shuffle(&self, order: &mut [usize], _items: &[QueueItem], rng: &mut dyn rand::RngCore) {
-        order.shuffle(rng);
-    }
-}
-
-/// Nasumično, ali ne pušta istog izvođača dvaput zaredom kad god je to moguće.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct SmartShuffle;
-
-impl ShuffleStrategy for SmartShuffle {
-    fn shuffle(&self, order: &mut [usize], items: &[QueueItem], rng: &mut dyn rand::RngCore) {
-        order.shuffle(rng);
-        separate_same_artist(order, items);
+    fn shuffle(
+        &self,
+        order: &mut [usize],
+        _items: &[QueueItem],
+        keep_first: bool,
+        rng: &mut dyn rand::RngCore,
+    ) {
+        let start = usize::from(keep_first).min(order.len());
+        order[start..].shuffle(rng);
     }
 }
 
@@ -126,16 +131,23 @@ impl ShuffleStrategy for SmartShuffle {
 /// Svaka grupa (izvođač) od `n` pesama dobija pozicije na `[0, 1)`: nasumičan
 /// početni pomak u `[0, 1/n)`, pa korak `1/n`, uz malo šuma (±15% koraka) da
 /// redosled ne bude mehanički. Sve pesme se onda sortiraju po poziciji. Na kraju
-/// isti prolaz kao [`SmartShuffle`] razdvaja preostale susede istog izvođača.
+/// još jedan prolaz razdvaja preostale susede istog izvođača.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct BalancedShuffle;
 
 impl ShuffleStrategy for BalancedShuffle {
-    fn shuffle(&self, order: &mut [usize], items: &[QueueItem], rng: &mut dyn rand::RngCore) {
+    fn shuffle(
+        &self,
+        order: &mut [usize],
+        items: &[QueueItem],
+        keep_first: bool,
+        rng: &mut dyn rand::RngCore,
+    ) {
         if order.len() < 3 {
-            order.shuffle(rng);
+            RandomShuffle.shuffle(order, items, keep_first, rng);
             return;
         }
+        let first = order[0];
         // Grupe po izvođaču; pesme bez izvođača su svaka svoja grupa.
         let mut groups: HashMap<Option<&duckify_domain::ArtistId>, Vec<usize>> = HashMap::new();
         let mut loners = Vec::new();
@@ -150,10 +162,20 @@ impl ShuffleStrategy for BalancedShuffle {
             group.shuffle(rng);
             let n = group.len() as f64;
             let step = 1.0 / n;
-            let offset = rng.gen_range(0.0..step);
+            // The artist of the song that plays already counts its places from it.
+            let playing = group.iter().position(|&i| keep_first && i == first);
+            let offset = match playing {
+                Some(at) => {
+                    group.swap(0, at);
+                    0.0
+                }
+                None => rng.gen_range(0.0..step),
+            };
             for (k, &i) in group.iter().enumerate() {
                 let jitter = rng.gen_range(-0.15..0.15) * step;
-                placed.push((offset + k as f64 * step + jitter, i));
+                let place = offset + k as f64 * step + jitter;
+                let stays = k == 0 && playing.is_some();
+                placed.push((if stays { f64::NEG_INFINITY } else { place }, i));
             }
         };
         // Stabilan redosled grupa (HashMap nije), da isto seme da isti rezultat.
@@ -169,14 +191,14 @@ impl ShuffleStrategy for BalancedShuffle {
         for (slot, (_, i)) in order.iter_mut().zip(placed) {
             *slot = i;
         }
-        separate_same_artist(order, items);
+        separate_same_artist(order, items, keep_first);
     }
 }
 
 /// Razdvaja susede istog izvođača kad god je moguće: menja pesmu sa najbližom
 /// kasnijom drugog izvođača (da se ne pokvari raspored), a na repu liste je
 /// ubacuje ranije, između dve pesme drugih izvođača.
-fn separate_same_artist(order: &mut [usize], items: &[QueueItem]) {
+fn separate_same_artist(order: &mut [usize], items: &[QueueItem], keep_first: bool) {
     let artist = |i: usize| items.get(i).and_then(|it| it.artist.as_ref());
     for i in 1..order.len() {
         let prev = artist(order[i - 1]);
@@ -189,7 +211,7 @@ fn separate_same_artist(order: &mut [usize], items: &[QueueItem]) {
         }
         let x = artist(order[i]);
         let next = order.get(i + 1).and_then(|&n| artist(n));
-        let k = (0..i.saturating_sub(1)).find(|&k| {
+        let k = (usize::from(keep_first)..i.saturating_sub(1)).find(|&k| {
             let y = artist(order[k]);
             y != x
                 && (next.is_none() || y != next)
@@ -222,7 +244,7 @@ mod tests {
         let items: Vec<_> = (0..20).map(|i| item(i, "a")).collect();
         let mut order: Vec<usize> = (0..20).collect();
         let mut rng = rand::rngs::StdRng::seed_from_u64(1);
-        RandomShuffle.shuffle(&mut order, &items, &mut rng);
+        RandomShuffle.shuffle(&mut order, &items, false, &mut rng);
         let mut sorted = order.clone();
         sorted.sort_unstable();
         assert_eq!(sorted, (0..20).collect::<Vec<_>>());
@@ -233,7 +255,7 @@ mod tests {
         let place = |seed| {
             let mut order: Vec<usize> = (0..items.len()).collect();
             let mut rng = rand::rngs::StdRng::seed_from_u64(seed);
-            shuffle_fresh(&BalancedShuffle, &mut order, items, recent, &mut rng);
+            shuffle_fresh(&BalancedShuffle, &mut order, items, recent, false, &mut rng);
             let mut sorted = order.clone();
             sorted.sort_unstable();
             assert!(sorted.into_iter().eq(0..items.len()));
@@ -272,7 +294,7 @@ mod tests {
         for seed in 0..50 {
             let mut order: Vec<usize> = (0..30).collect();
             let mut rng = rand::rngs::StdRng::seed_from_u64(seed);
-            BalancedShuffle.shuffle(&mut order, &items, &mut rng);
+            BalancedShuffle.shuffle(&mut order, &items, false, &mut rng);
             let mut sorted = order.clone();
             sorted.sort_unstable();
             assert_eq!(sorted, (0..30).collect::<Vec<_>>());
@@ -288,18 +310,85 @@ mod tests {
         }
     }
 
-    #[test]
-    fn smart_avoids_same_artist_in_a_row() {
-        let items: Vec<_> = (0..30).map(|i| item(i, ["a", "b", "c"][i % 3])).collect();
-        for seed in 0..50 {
-            let mut order: Vec<usize> = (0..30).collect();
+    /// Songs of artists `a0`, `a1`…, as many of each as in `counts`.
+    fn songs(counts: &[usize]) -> Vec<QueueItem> {
+        let artists = counts.iter().enumerate();
+        artists
+            .flat_map(|(a, &n)| std::iter::repeat(format!("a{a}")).take(n))
+            .enumerate()
+            .map(|(i, artist)| item(i, &artist))
+            .collect()
+    }
+
+    /// Shuffles all of `items` 200 times, with song 0 already playing if `keep_first`.
+    fn shuffles(
+        items: &[QueueItem],
+        recent: &VecDeque<TrackId>,
+        keep_first: bool,
+    ) -> Vec<Vec<usize>> {
+        let shuffled = |seed| {
+            let mut order: Vec<usize> = (0..items.len()).collect();
             let mut rng = rand::rngs::StdRng::seed_from_u64(seed);
-            SmartShuffle.shuffle(&mut order, &items, &mut rng);
-            for w in order.windows(2) {
-                assert_ne!(
-                    items[w[0]].artist, items[w[1]].artist,
-                    "seed {seed}: {order:?}"
-                );
+            shuffle_fresh(
+                &BalancedShuffle,
+                &mut order,
+                items,
+                recent,
+                keep_first,
+                &mut rng,
+            );
+            let mut sorted = order.clone();
+            sorted.sort_unstable();
+            assert!(sorted.into_iter().eq(0..items.len()));
+            assert!(!keep_first || order[0] == 0);
+            order
+        };
+        (0..200).map(shuffled).collect()
+    }
+
+    #[test]
+    fn artists_stay_spread_with_recent_songs_and_one_playing() {
+        let items = songs(&[10, 10, 10, 10]);
+        let half: VecDeque<_> = items.iter().step_by(2).map(|i| i.id.clone()).collect();
+        for recent in [VecDeque::new(), half] {
+            for keep_first in [false, true] {
+                for order in shuffles(&items, &recent, keep_first) {
+                    // Every quarter of the list has its share of each artist.
+                    for quarter in order.chunks(10) {
+                        for a in 0..4 {
+                            let count = quarter.iter().filter(|&&i| i / 10 == a).count();
+                            assert!((1..=4).contains(&count), "{keep_first} {order:?}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_song_after_the_playing_one_is_by_another_artist() {
+        for counts in [&[10, 10, 10, 10][..], &[4, 3, 3], &[3, 2, 1], &[2, 1]] {
+            let items = songs(counts);
+            for order in shuffles(&items, &VecDeque::new(), true) {
+                assert_ne!(items[order[1]].artist, items[0].artist, "{order:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn short_lists_one_artist_and_songs_without_an_artist() {
+        let mut unknown = songs(&[1; 12]);
+        for i in &mut unknown {
+            i.artist = None;
+        }
+        let lists = [vec![], songs(&[1]), songs(&[1, 1]), songs(&[12]), unknown];
+        for items in lists {
+            let recent: VecDeque<_> = items.iter().take(4).map(|i| i.id.clone()).collect();
+            for keep_first in [false, !items.is_empty()] {
+                let all = shuffles(&items, &recent, keep_first);
+                // Still random: long enough lists get many different orders.
+                let different: std::collections::HashSet<_> = all.iter().collect();
+                assert!(items.len() < 12 || different.len() > 100);
             }
         }
     }
