@@ -8,7 +8,7 @@ use duckify_domain::ports::{
     RemoteCommand, RemoteEvent, RemotePlayer, RemoteStatus,
 };
 use duckify_domain::testing::{
-    fake_playlist, fake_track, FakeAuth, FakeCatalog, FakeRecommendations, FakeSink,
+    fake_device, fake_playlist, fake_track, FakeAuth, FakeCatalog, FakeRecommendations, FakeSink,
     FakeTrackSource,
 };
 use duckify_domain::{AudioFormat, AuthError, CatalogError, SourceError, TrackId, UserProfile};
@@ -1360,4 +1360,115 @@ async fn unmute_after_dragging_to_zero_brings_back_the_volume_before_the_drag() 
     assert!(!h.keep_volume(), "a click on the speaker keeps nothing new");
     h.toggle_mute();
     until(&h, |s| s.playback.volume == 0.4).await;
+}
+
+/// Logged in, with a track that plays on another device of the account.
+async fn playing_elsewhere(
+    catalog: Arc<FakeCatalog>,
+) -> (App, std::sync::mpsc::Sender<RemoteEvent>) {
+    let (tx, events) = std::sync::mpsc::channel();
+    let app = App::builder(
+        FakeTrackSource::new(),
+        FakeSink::new(AudioFormat::CD),
+        catalog,
+        Arc::new(FakeAuth::default()),
+    )
+    .remote_player(Box::new(ToldRemote(events)), None, "Duckify")
+    .build()
+    .unwrap();
+    let h = app.handle();
+    h.login();
+    until(&h, |s| matches!(s.session, SessionStatus::LoggedIn(_))).await;
+    for e in [
+        RemoteEvent::Track {
+            id: TrackId::new("t2"),
+            duration: None,
+        },
+        RemoteEvent::Status(RemoteStatus::Playing),
+    ] {
+        tx.send(RemoteEvent::Elsewhere(Box::new(e))).unwrap();
+    }
+    until(&h, |s| {
+        s.plays_elsewhere() && s.library.connect.loaded().is_some()
+    })
+    .await;
+    (app, tx)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn unmute_does_not_mix_the_volume_here_with_that_of_the_phone() {
+    let catalog = catalog();
+    *catalog.connect.lock().unwrap() = Some(vec![fake_device("Phone", true, Some(0.9))]);
+    let (app, tx) = playing_elsewhere(catalog).await;
+    let h = app.handle();
+    let volume = |v: f32| until(&h, move |s| s.playback.volume == v);
+    volume(0.9).await;
+    let send = |e| tx.send(e).unwrap();
+
+    // Muted here, and the phone louder and muted since.
+    send(RemoteEvent::Active);
+    until(&h, |s| !s.plays_elsewhere()).await;
+    h.set_volume(0.3);
+    volume(0.3).await;
+    h.toggle_mute();
+    volume(0.0).await;
+    for e in [
+        RemoteEvent::Track {
+            id: TrackId::new("t1"),
+            duration: None,
+        },
+        RemoteEvent::Status(RemoteStatus::Playing),
+    ] {
+        send(RemoteEvent::Elsewhere(Box::new(e)));
+    }
+    volume(0.9).await;
+    h.toggle_mute();
+    volume(0.0).await;
+
+    send(RemoteEvent::Active);
+    until(&h, |s| !s.plays_elsewhere()).await;
+    h.toggle_mute();
+    until(&h, |s| s.playback.volume > 0.0).await;
+    assert_eq!(h.state().playback.volume, 0.3);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn device_that_playback_moved_to_is_shown_once_spotify_lists_it() {
+    let list = |phone, tv| {
+        vec![
+            fake_device("Phone", phone, Some(0.9)),
+            fake_device("TV", tv, Some(0.2)),
+        ]
+    };
+    let catalog = catalog();
+    *catalog.connect.lock().unwrap() = Some(list(true, false));
+    let (app, _tx) = playing_elsewhere(catalog.clone()).await;
+    let h = app.handle();
+    until(&h, |s| s.playback.volume == 0.9).await;
+
+    // Right after the move the list still has the old one.
+    h.play_on_device("tv".into());
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(catalog.moved.lock().unwrap().len(), 1);
+    *catalog.connect.lock().unwrap() = Some(list(false, true));
+    let s = until(&h, |s| s.playback.volume == 0.2).await;
+    let devices = s.library.connect.loaded().unwrap();
+    assert!(devices.iter().all(|d| d.active == (d.name == "TV")));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn refused_volume_goes_back_to_the_one_the_device_has() {
+    let catalog = catalog();
+    *catalog.connect.lock().unwrap() = Some(vec![fake_device("TV", true, Some(0.9))]);
+    *catalog.control_fails.lock().unwrap() = Some(CatalogError::Forbidden);
+    let (app, _tx) = playing_elsewhere(catalog.clone()).await;
+    let h = app.handle();
+    until(&h, |s| s.playback.volume == 0.9).await;
+    for v in [0.6, 0.4, 0.2] {
+        h.set_volume(v);
+    }
+    until(&h, |s| s.playback.volume == 0.2).await;
+    let s = until(&h, |s| s.playback.volume == 0.9).await;
+    assert!(!s.notices.is_empty());
+    assert!(s.library.connect.loaded().is_some());
 }

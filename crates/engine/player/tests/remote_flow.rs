@@ -685,17 +685,49 @@ fn next_goes_on_from_the_track_another_device_got_to() {
     r.expect(RemoteCommand::Play(id("d")));
 }
 
-#[test]
-fn next_without_an_own_queue_uses_the_one_of_the_other_app() {
+/// Started from the phone, with nothing in Duckify's own queue.
+fn started_from_the_phone(t: &str) -> Rig {
     let r = rig();
     std::thread::sleep(Duration::from_millis(50));
-    r.track("x");
+    r.track(t);
     r.report([RemoteEvent::Status(RemoteStatus::Playing)]);
-    r.changed_to("x");
+    r.changed_to(t);
+    r
+}
+
+#[test]
+fn next_without_an_own_queue_uses_the_one_of_the_other_app() {
+    let r = started_from_the_phone("x");
     r.player.send(PlayerCommand::Next);
     r.expect(RemoteCommand::SkipNext);
     r.track("y");
     r.changed_to("y");
+}
+
+#[test]
+fn list_started_from_the_other_app_goes_on_after_a_track_ends() {
+    let r = started_from_the_phone("x");
+    // What the player would play once that list ends.
+    r.report([RemoteEvent::Suggestions(vec![id("s")])]);
+    for next in ["y", "z"] {
+        r.near_end();
+        r.track(next);
+        r.wait(|e| {
+            assert_ne!(*e, PlayerEvent::EndOfQueue);
+            matches!(e, PlayerEvent::TrackChanged { track, .. } if *track == id(next))
+        });
+    }
+    r.silent();
+}
+
+#[test]
+fn players_suggestions_do_not_follow_the_list_of_the_other_app() {
+    let r = started_from_the_phone("x");
+    r.report([RemoteEvent::Suggestions(vec![id("s")])]);
+    r.near_end();
+    r.track("s");
+    r.expect(RemoteCommand::Pause);
+    r.wait(|e| *e == PlayerEvent::EndOfQueue);
 }
 
 /// The phone is told to play these, and Duckify shows the first one at once.

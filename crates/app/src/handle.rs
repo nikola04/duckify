@@ -23,7 +23,8 @@ pub struct AppHandle {
     pub(crate) state: watch::Receiver<AppState>,
     pub(crate) bus: EventBus,
     pub(crate) suggests: bool,
-    pub(crate) mute_volume: Arc<Mutex<Option<f32>>>,
+    /// Volume to unmute to: on this computer, and on the other device that plays.
+    pub(crate) mute_volume: Arc<Mutex<[Option<f32>; 2]>>,
 }
 
 impl AppHandle {
@@ -140,7 +141,7 @@ impl AppHandle {
     pub fn keep_volume(&self) -> bool {
         let volume = self.state.borrow().playback.volume;
         if volume > 0.0 {
-            *self.mute_volume.lock().unwrap_or_else(|e| e.into_inner()) = Some(volume);
+            self.with_mute_volume(|v| *v = Some(volume));
         }
         volume > 0.0
     }
@@ -151,14 +152,16 @@ impl AppHandle {
         if self.keep_volume() {
             self.set_volume(0.0);
         } else {
-            let previous = self
-                .mute_volume
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .take()
-                .unwrap_or(0.7);
+            let previous = self.with_mute_volume(Option::take).unwrap_or(0.7);
             self.set_volume(previous);
         }
+    }
+
+    /// Of the place where the music plays now.
+    fn with_mute_volume<R>(&self, f: impl FnOnce(&mut Option<f32>) -> R) -> R {
+        let place = usize::from(self.state.borrow().plays_elsewhere());
+        let mut volumes = self.mute_volume.lock().unwrap_or_else(|e| e.into_inner());
+        f(&mut volumes[place])
     }
 
     pub fn set_shuffle(&self, mode: ShuffleMode) {
