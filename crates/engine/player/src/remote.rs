@@ -846,8 +846,14 @@ impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
             self.stop();
             return;
         }
+        let paused = self.want_paused;
         match self.queue.advance(false).cloned() {
-            Some(next) => self.play(next.id),
+            Some(next) => {
+                self.play(next.id);
+                if paused {
+                    self.pause();
+                }
+            }
             None => {
                 self.stop();
                 self.emit(PlayerEvent::EndOfQueue);

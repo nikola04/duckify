@@ -346,6 +346,22 @@ fn pause_while_loading_stays_paused() {
 }
 
 #[test]
+fn track_that_fails_while_paused_does_not_start_the_next_one() {
+    let r = rig();
+    r.play(&["a", "b"]);
+    r.expect(RemoteCommand::Play(id("a")));
+    r.player.send(PlayerCommand::Pause);
+    r.expect(RemoteCommand::Pause);
+    r.report([RemoteEvent::PlayFailed(SourceError::NotFound)]);
+    r.expect(RemoteCommand::Play(id("b")));
+    r.track("b");
+    r.expect(RemoteCommand::Pause);
+    r.wait(|e| {
+        matches!(e, PlayerEvent::StateChanged(PlayerState::Paused { track, .. }) if *track == id("b"))
+    });
+}
+
+#[test]
 fn unavailable_player_keeps_the_track_for_the_next_try() {
     let r = rig();
     *r.refuse.lock().unwrap() = Some(SourceError::NotAuthenticated);
