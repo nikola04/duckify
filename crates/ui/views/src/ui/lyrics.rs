@@ -76,11 +76,17 @@ pub fn render(
         (_, Some(LyricsState::Ready(Lyrics::Plain(text)))) => text
             .lines()
             .map(|l| {
+                // The full window is a flex column: without `flex_none` the lines
+                // shrink to `min_h` and overlap. A wrapped line stays tighter than
+                // the gap to the next one; an empty line separates verses.
                 div()
+                    .flex_none()
                     .w_full()
                     .when(full, |d| d.text_center())
-                    .min_h(big * 0.6)
+                    .min_h(big * 0.8)
+                    .py(big * 0.3)
                     .text_size(big * 0.8)
+                    .line_height(big * 1.04)
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(c.text)
                     .child(l.to_string())
