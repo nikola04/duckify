@@ -333,6 +333,10 @@ impl Runner {
                     }
                 }
             }
+            if message["type"] == "track_changed" && protocol.logged_in {
+                // Whether it was the track we handed over shows in what still waits.
+                send(socket, &Protocol::query("get_queue"))?;
+            }
             for e in events.drain(..) {
                 let _ = self.events.send(e);
             }

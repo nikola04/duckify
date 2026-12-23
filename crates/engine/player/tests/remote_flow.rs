@@ -397,3 +397,59 @@ fn quality_follows_the_track_that_plays() {
         |e| matches!(e, PlayerEvent::QualityChanged { quality, .. } if *quality == lossless(16)),
     );
 }
+
+#[test]
+fn tracks_left_in_the_players_queue_are_skipped() {
+    let r = rig();
+    r.play(&["a", "b", "c"]);
+    r.start("a");
+    r.near_end();
+    r.expect(RemoteCommand::Enqueue(id("b")));
+    r.report([RemoteEvent::Enqueued]);
+    // Two tracks from an earlier run come before ours.
+    r.track("old1");
+    r.report([RemoteEvent::Waiting(vec![id("old2"), id("b")])]);
+    r.expect(RemoteCommand::SkipNext);
+    r.expect(RemoteCommand::SkipNext);
+    r.track("old2");
+    r.track("b");
+    r.report([RemoteEvent::Waiting(vec![])]);
+    r.changed_to("b");
+    r.near_end();
+    r.expect(RemoteCommand::Enqueue(id("c")));
+    r.report([RemoteEvent::Enqueued]);
+    r.track("c");
+    r.changed_to("c");
+    r.silent();
+}
+
+#[test]
+fn skip_that_lands_on_an_old_track_goes_on_to_the_right_one() {
+    let r = rig();
+    r.play(&["a", "b"]);
+    r.start("a");
+    r.near_end();
+    r.expect(RemoteCommand::Enqueue(id("b")));
+    r.report([RemoteEvent::Enqueued]);
+    std::thread::sleep(Duration::from_millis(50));
+    r.player.send(PlayerCommand::Next);
+    r.expect(RemoteCommand::SkipNext);
+    r.track("old");
+    r.report([RemoteEvent::Waiting(vec![id("b")])]);
+    r.expect(RemoteCommand::SkipNext);
+    r.silent();
+}
+
+#[test]
+fn substitute_for_the_handed_over_track_is_left_playing() {
+    let r = rig();
+    r.play(&["a", "b", "c"]);
+    r.start("a");
+    r.near_end();
+    r.expect(RemoteCommand::Enqueue(id("b")));
+    r.report([RemoteEvent::Enqueued]);
+    r.track("b2");
+    r.report([RemoteEvent::Waiting(vec![])]);
+    r.changed_to("b");
+    r.silent();
+}

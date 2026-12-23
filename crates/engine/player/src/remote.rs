@@ -40,6 +40,8 @@ struct Pending {
     track: TrackId,
     since: Instant,
     seek: Option<Duration>,
+    /// Reached by skipping in the player's own queue, not by naming the track.
+    skipped: bool,
 }
 
 /// Position known at a moment; runs on by itself while playing.
@@ -84,6 +86,9 @@ pub(crate) struct RemoteEngine<R: RemotePlayer, O: AudioSink> {
     /// What we put in the player's own queue, and whether it was accepted.
     ahead: VecDeque<(TrackId, bool)>,
     enqueue_tried: bool,
+    /// Taken as playing although the player reported another ID: a substitute, or a
+    /// track left in its queue from earlier. `Waiting` tells which.
+    unsure: Option<TrackId>,
     /// The player no longer holds our track: resuming means starting it again.
     away: bool,
     want_paused: bool,
@@ -136,6 +141,7 @@ impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
             },
             ahead: VecDeque::new(),
             enqueue_tried: false,
+            unsure: None,
             away: false,
             want_paused: false,
             settle_until: now,
@@ -314,6 +320,7 @@ impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
             track: track.clone(),
             since: Instant::now(),
             seek,
+            skipped: command == RemoteCommand::SkipNext,
         });
         self.set_state(PlayerState::Loading { track });
         if let Err(error) = self.remote.send(command) {
@@ -451,6 +458,7 @@ impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
                     self.ahead.remove(i);
                 }
             }
+            RemoteEvent::Waiting(tracks) => self.on_waiting(&tracks),
             RemoteEvent::PlayFailed(error) => {
                 if self.pending.is_some() {
                     self.play_failed(error);
@@ -536,7 +544,9 @@ impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
         self.superseded.clear();
         self.failures = 0;
         let paused = self.want_paused;
+        let unsure = pending.skipped && id != pending.track;
         self.now_playing(pending.track.clone(), id, duration);
+        self.unsure = unsure.then_some(pending.track);
         if let Some(position) = pending.seek {
             self.seek(position);
         }
@@ -552,6 +562,7 @@ impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
         self.away = false;
         self.want_paused = false;
         self.enqueue_tried = false;
+        self.unsure = None;
         self.started_at = Instant::now();
         self.settle_until = self.started_at + SETTLE;
         self.anchor = Anchor {
@@ -594,7 +605,11 @@ impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
                     *id == next.id || handed_over.is_some_and(|(t, ok)| ok && t == next.id)
                 });
                 match right {
-                    Some((id, duration)) => self.now_playing(next.id, id, duration),
+                    Some((id, duration)) => {
+                        let unsure = (id != next.id).then(|| next.id.clone());
+                        self.now_playing(next.id, id, duration);
+                        self.unsure = unsure;
+                    }
                     None => self.play(next.id),
                 }
             }
@@ -611,6 +626,38 @@ impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
             }
         }
         self.emit_queue();
+    }
+
+    /// A track that should be playing but still waits has older ones in front of it.
+    /// Skip to it, or everything after it would be heard one track late.
+    fn on_waiting(&mut self, tracks: &[TrackId]) {
+        let Some(track) = self.unsure.take() else {
+            return;
+        };
+        if self.pending.is_some() || self.away || self.state.track() != Some(&track) {
+            return;
+        }
+        let Some(before) = tracks.iter().position(|t| *t == track) else {
+            return;
+        };
+        tracing::info!(%track, before, "older tracks in the player's queue, skipping them");
+        self.superseded.extend(self.heard.clone());
+        self.superseded.extend_from_slice(&tracks[..before]);
+        self.superseded.retain(|t| *t != track);
+        self.drop_audio();
+        self.pending = Some(Pending {
+            track: track.clone(),
+            since: Instant::now(),
+            seek: None,
+            skipped: true,
+        });
+        let paused = self.want_paused;
+        if !paused {
+            self.set_state(PlayerState::Loading { track });
+        }
+        for _ in 0..=before {
+            self.send(RemoteCommand::SkipNext);
+        }
     }
 
     fn on_status(&mut self, status: RemoteStatus) {
