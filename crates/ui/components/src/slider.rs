@@ -39,7 +39,27 @@ pub struct ThinSlider {
 struct SliderState {
     dragging: bool,
     preview: Option<f32>,
+    /// Value before the commit and the committed one, until the model moves.
     pending_commit: Option<(f32, f32)>,
+}
+
+impl SliderState {
+    /// What a slider with `on_commit` shows while the model says `model`: the value
+    /// under the mouse, then the committed one until the model first moves. After that
+    /// the commit is over, also when the model comes back to where it was before
+    /// (the next song starts from the same place).
+    fn shown(&mut self, model: f32) -> f32 {
+        let near = |v: f32| (model - v).abs() < 0.001;
+        if self
+            .pending_commit
+            .is_some_and(|(before, target)| !near(before) || near(target))
+        {
+            self.pending_commit = None;
+        }
+        self.preview
+            .or(self.pending_commit.map(|(_, target)| target))
+            .unwrap_or(model)
+    }
 }
 
 impl ThinSlider {
@@ -84,15 +104,7 @@ impl RenderOnce for ThinSlider {
         let deferred = self.on_commit.is_some();
         let model_value = self.value;
         let value = if deferred {
-            let state_now = state.read(cx);
-            state_now.preview.unwrap_or_else(|| {
-                state_now
-                    .pending_commit
-                    .filter(|(before, target)| {
-                        (self.value - before).abs() < 0.001 && (self.value - target).abs() >= 0.001
-                    })
-                    .map_or(self.value, |(_, target)| target)
-            })
+            state.update(cx, |state, _| state.shown(model_value))
         } else {
             self.value
         };
@@ -249,7 +261,7 @@ impl RenderOnce for ThinSlider {
 
 #[cfg(test)]
 mod tests {
-    use super::fraction;
+    use super::{fraction, SliderState};
 
     #[test]
     fn fraction_clamps() {
@@ -257,5 +269,21 @@ mod tests {
         assert_eq!(fraction(-5.0, 0.0, 100.0), 0.0);
         assert_eq!(fraction(500.0, 0.0, 100.0), 1.0);
         assert_eq!(fraction(10.0, 0.0, 0.0), 0.0);
+    }
+
+    #[test]
+    fn committed_value_shows_only_until_the_model_moves() {
+        let mut state = SliderState {
+            preview: Some(0.7),
+            ..SliderState::default()
+        };
+        assert_eq!(state.shown(0.0), 0.7, "under the mouse");
+        state.preview = None;
+        state.pending_commit = Some((0.0, 0.8));
+        assert_eq!(state.shown(0.0), 0.8, "the seek is on its way");
+        assert_eq!(state.shown(0.8), 0.8);
+        // The next song starts at the value the seek started from.
+        assert_eq!(state.shown(0.0), 0.0);
+        assert_eq!(state.shown(0.1), 0.1);
     }
 }
