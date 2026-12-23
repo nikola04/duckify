@@ -38,3 +38,6 @@ jobs:
           for script in scripts/*.sh; do
             bash -n "$script"
           done
+
+      - name: Check the macOS app icon
+        run: python3 scripts/check-icons.py
