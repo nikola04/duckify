@@ -285,9 +285,10 @@ impl Mixer {
         &mut self,
         track: TrackId,
         stream: Box<dyn PcmStream>,
-        plan: FadePlan,
+        mut plan: FadePlan,
     ) -> Result<(), MixerError> {
         self.check_format(stream.as_ref())?;
+        self.fit_to_remaining(&mut plan);
         let mut lane = Lane::new(track, stream, self.config.format);
         lane.frames = (self.config.format.samples_for(plan.start_at) / self.channels) as u64;
         self.next = Some((lane, plan));
@@ -453,6 +454,24 @@ impl Mixer {
             }
             self.current = Some(lane);
             self.drained = false;
+        }
+    }
+
+    /// After a seek close to the end the transition should already be under way. The
+    /// listener chose that place, so play on from it: half of what is left, then a
+    /// shorter overlap up to the real end.
+    fn fit_to_remaining(&self, plan: &mut FadePlan) {
+        let Some(rem) = self.current.as_ref().and_then(Lane::remaining_frames) else {
+            return;
+        };
+        let samples = usize::try_from(rem).unwrap_or(usize::MAX);
+        let left = self
+            .config
+            .format
+            .duration_of(samples.saturating_mul(self.channels));
+        if !plan.curve.is_gapless() && left < plan.duration + plan.trim_end {
+            plan.trim_end = Duration::ZERO;
+            plan.duration = plan.duration.min(left / 2);
         }
     }
 
