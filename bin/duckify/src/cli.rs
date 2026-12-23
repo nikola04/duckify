@@ -220,7 +220,8 @@ fn print_queue(state: &AppState) {
     for (i, id) in q.up_next.iter().enumerate() {
         println!("  R{}. {}", i + 1, name(state, id));
     }
-    for (i, id) in q.next_in_context.iter().take(10).enumerate() {
+    let next = q.next_in_context.iter().chain(&q.suggested);
+    for (i, id) in next.take(10).enumerate() {
         println!("  {:>2}. {}", i + 1, name(state, id));
     }
 }

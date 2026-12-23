@@ -1,4 +1,4 @@
-//! Desni panel: šta svira i šta sledi.
+//! Desni panel: šta svira, šta sledi i šta je već pušteno.
 
 use super::Route;
 use duckify_app::AppState;
@@ -25,6 +25,10 @@ pub struct QueueVm {
     pub up_next: Vec<QueueEntry>,
     /// Sledeće iz konteksta.
     pub next_in_context: Vec<QueueEntry>,
+    /// Added by Duckify to go on after the context.
+    pub suggested: Vec<QueueEntry>,
+    /// Already played, the most recent one last.
+    pub history: Vec<QueueEntry>,
 }
 
 /// Koliko stavki iz konteksta panel prikazuje.
@@ -61,6 +65,9 @@ fn entry(s: &AppState, id: &TrackId) -> QueueEntry {
 impl QueueVm {
     pub fn from_state(s: &AppState) -> Self {
         let q = &s.queue;
+        // They follow the whole context, so not after a list that is cut short.
+        let cut = q.next_in_context.len() > CONTEXT_LIMIT;
+        let suggested = if cut { &[][..] } else { &q.suggested };
         Self {
             current: q
                 .current
@@ -74,11 +81,17 @@ impl QueueVm {
                 .take(CONTEXT_LIMIT)
                 .map(|id| entry(s, id))
                 .collect(),
+            suggested: suggested.iter().map(|id| entry(s, id)).collect(),
+            history: q.history.iter().map(|id| entry(s, id)).collect(),
         }
     }
 
+    pub fn has_next(&self) -> bool {
+        !self.up_next.is_empty() || !self.next_in_context.is_empty() || !self.suggested.is_empty()
+    }
+
     pub fn is_empty(&self) -> bool {
-        self.current.is_none() && self.up_next.is_empty() && self.next_in_context.is_empty()
+        self.current.is_none() && !self.has_next() && self.history.is_empty()
     }
 }
 
@@ -100,6 +113,11 @@ mod tests {
         assert_eq!(vm.up_next[0].title, "x", "nepoznata pesma prikazuje ID");
         assert_eq!(vm.next_in_context.len(), CONTEXT_LIMIT);
         assert!(!vm.is_empty());
+
+        s.queue.suggested = vec![TrackId::new("s")];
+        assert!(QueueVm::from_state(&s).suggested.is_empty());
+        s.queue.next_in_context.truncate(CONTEXT_LIMIT);
+        assert_eq!(QueueVm::from_state(&s).suggested.len(), 1);
         assert!(QueueVm::from_state(&AppState::default()).is_empty());
     }
 }

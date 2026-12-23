@@ -4,14 +4,14 @@ use crate::bus::EventBus;
 use crate::error::AppError;
 use crate::handle::AppHandle;
 use crate::services::{
-    ArtistService, LibraryService, ListCache, PlayerService, SearchService, SessionService,
-    SignOutHook,
+    ArtistService, AutoplayService, LibraryService, ListCache, PlayerService, SearchService,
+    SessionService, SignOutHook,
 };
 use crate::store::spawn_store;
 use duckify_domain::ports::{
     AlbumReader, ArtistReader, AudioCapture, AudioSink, AuthProvider, CatalogSearch,
-    ConnectDevices, KeyValueStore, PlaylistReader, PlaylistWriter, RemotePlayer, SavedTracks,
-    TopArtists, TrackReader, TrackSource,
+    ConnectDevices, KeyValueStore, PlaylistReader, PlaylistWriter, Recommendations, RemotePlayer,
+    SavedTracks, TopArtists, TrackReader, TrackSource,
 };
 use duckify_player::{Player, PlayerConfig};
 use std::sync::Arc;
@@ -57,6 +57,7 @@ pub struct AppBuilder<S, O, C, A> {
     search_debounce: Duration,
     store: Option<Arc<dyn KeyValueStore>>,
     remote: Option<Remote>,
+    recommendations: Option<Arc<dyn Recommendations>>,
     on_sign_out: Option<SignOutHook>,
 }
 
@@ -107,6 +108,12 @@ where
         self
     }
 
+    /// Where suggested songs come from; without it nothing is suggested.
+    pub fn recommendations(mut self, source: Arc<dyn Recommendations>) -> Self {
+        self.recommendations = Some(source);
+        self
+    }
+
     /// Runs after a logout, for account data kept outside the app (Web API cache).
     pub fn on_sign_out(mut self, f: SignOutHook) -> Self {
         self.on_sign_out = Some(f);
@@ -138,8 +145,18 @@ where
             bus.clone(),
             self.store.clone(),
         )?;
+        // Before the player's events start to flow.
+        let autoplay = AutoplayService::new(
+            player_tx.clone(),
+            state.clone(),
+            bus.clone(),
+            self.catalog.clone(),
+            self.recommendations.clone(),
+            own_device.is_some(),
+        );
         let tasks = vec![
             store_task,
+            tokio::spawn(autoplay.run()),
             tokio::spawn(player_service.run()),
             tokio::spawn(
                 SearchService::new(
@@ -182,6 +199,7 @@ where
             session: session_tx,
             state,
             bus,
+            suggests: self.recommendations.is_some(),
             mute_volume: Arc::new(std::sync::Mutex::new(None)),
         };
         Ok(App {
@@ -215,6 +233,7 @@ impl App {
             search_debounce: Duration::from_millis(450),
             store: None,
             remote: None,
+            recommendations: None,
             on_sign_out: None,
         }
     }

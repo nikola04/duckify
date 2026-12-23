@@ -20,6 +20,7 @@ pub struct AppHandle {
     pub(crate) session: mpsc::UnboundedSender<SessionRequest>,
     pub(crate) state: watch::Receiver<AppState>,
     pub(crate) bus: EventBus,
+    pub(crate) suggests: bool,
     pub(crate) mute_volume: Arc<Mutex<Option<f32>>>,
 }
 
@@ -34,6 +35,11 @@ impl AppHandle {
     /// Kopija trenutnog stanja.
     pub fn state(&self) -> AppState {
         self.state.borrow().clone()
+    }
+
+    /// Whether there is a source of suggested songs.
+    pub fn can_suggest(&self) -> bool {
+        self.suggests
     }
 
     // --- puštanje ---
@@ -101,6 +107,11 @@ impl AppHandle {
             pos.saturating_sub(delta)
         };
         self.seek(target);
+    }
+
+    /// Goes back to a played track: `back` counts from the last one (1).
+    pub fn back_to(&self, back: usize, track_id: TrackId) {
+        self.cmd(PlayerCommand::BackTo { back, track_id });
     }
 
     pub fn set_volume(&self, volume: f32) {

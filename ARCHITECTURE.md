@@ -199,6 +199,8 @@ pub enum PlayerCommand {
     SetRepeat(RepeatMode),
     Enqueue(Vec<TrackId>),
     PlayNext(Vec<TrackId>),
+    BackTo { back: usize, track_id: TrackId },
+    Suggest { context_id: u64, tracks: Vec<TrackId> },
 }
 ```
 
@@ -219,7 +221,7 @@ pub fn transition(s: PlayerState, e: Input) -> (PlayerState, Vec<Effect>);
 
 An `Effect` describes what needs to be done (e.g. "open the track", "start the fade"). It is not executed inside the function itself, so there are no hidden side effects.
 
-**Queue (`Queue`):** a pure structure with no I/O. It holds `history`, `current`, `up_next` (added manually) and `context` (an album or playlist).
+**Queue (`Queue`):** a pure structure with no I/O. It holds `history`, `current`, `up_next` (added manually), `context` (an album or playlist) and `suggested` (similar tracks that follow the context; repeat and shuffle leave them alone).
 
 **Strategy:**
 - `ShuffleStrategy`: `RandomShuffle`, `SmartShuffle` (does not play the same artist twice in a row).
@@ -353,6 +355,7 @@ app/src/
 ├─ services/
 │  ├─ artist_service.rs   # actor: artist page, top artists
 │  ├─ player_service.rs   # actor: PlayerCommand → Player
+│  ├─ autoplay_service.rs # actor: adds similar tracks when the queue runs low
 │  ├─ library_service.rs  # actor: library, playlists
 │  ├─ search_service.rs   # actor: search + debounce
 │  └─ session_service.rs  # actor: login, logout, connection state
