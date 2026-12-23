@@ -93,10 +93,6 @@ impl IconName {
 pub const SPOTIFY_ICON_PATH: &str = "brand/spotify-icon.svg";
 const SPOTIFY_ICON_SVG: &[u8] = include_bytes!("../assets/brand/spotify-icon.svg");
 
-/// Duckify's own icon, in colour (for `img`, not for `svg`).
-pub const APP_ICON_PATH: &str = "brand/duckify.svg";
-const APP_ICON_SVG: &[u8] = include_bytes!("../../../../packaging/icons/duckify.svg");
-
 /// Izvor sredstava za `Application::with_assets`: služi ugrađene ikone.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct IconAssets;
@@ -105,9 +101,6 @@ impl AssetSource for IconAssets {
     fn load(&self, path: &str) -> anyhow::Result<Option<Cow<'static, [u8]>>> {
         if path == SPOTIFY_ICON_PATH {
             return Ok(Some(Cow::Borrowed(SPOTIFY_ICON_SVG)));
-        }
-        if path == APP_ICON_PATH {
-            return Ok(Some(Cow::Borrowed(APP_ICON_SVG)));
         }
         Ok(IconName::from_path(path).map(|i| Cow::Owned(i.svg_source().into_bytes())))
     }
