@@ -16,6 +16,8 @@ const SCRATCH_FRAMES: usize = 4096;
 const QUEUE_CAP: usize = 16;
 /// Najviše događaja koje jedan korak petlje u `render`-u može da napravi.
 const MAX_EVENTS_PER_STEP: usize = 5;
+/// How long the level takes to come back after two loud tracks were turned down.
+const LIMIT_RELEASE: Duration = Duration::from_millis(200);
 
 #[derive(Clone, Debug)]
 pub struct MixerConfig {
@@ -212,6 +214,10 @@ pub struct Mixer {
     scratch: Vec<f32>,
     drained: bool,
     preload_ahead_frames: u64,
+    /// Two loud tracks together can exceed full scale; this brings the sum back.
+    /// Exactly 1.0 outside of an overlap, so a single track is never changed.
+    limit: f32,
+    limit_step: f32,
 }
 
 impl Mixer {
@@ -238,6 +244,8 @@ impl Mixer {
             scratch: vec![0.0; SCRATCH_FRAMES * channels],
             drained: true,
             preload_ahead_frames,
+            limit: 1.0,
+            limit_step: 1.0 / (format.samples_for(LIMIT_RELEASE) / channels).max(1) as f32,
         }
     }
 
@@ -263,6 +271,7 @@ impl Mixer {
         stream: Box<dyn PcmStream>,
     ) -> Result<(), MixerError> {
         self.check_format(stream.as_ref())?;
+        self.limit = 1.0;
         self.fade = None;
         self.next = None;
         self.events.clear();
@@ -346,9 +355,12 @@ impl Mixer {
             };
 
             if m > 0 {
-                source_error = self
-                    .mix_fade(&mut out[f * ch..(f + m) * ch])
-                    .or(source_error);
+                let overlaps = self.fade.is_some();
+                let mixed = &mut out[f * ch..(f + m) * ch];
+                source_error = self.mix_fade(mixed).or(source_error);
+                if overlaps || self.limit < 1.0 {
+                    self.limit_peaks(mixed, overlaps);
+                }
             }
             f += m;
 
@@ -416,6 +428,22 @@ impl Mixer {
             }
         }
         error
+    }
+
+    /// Turns the sum down as far as its peaks need, and back up slowly.
+    fn limit_peaks(&mut self, out: &mut [f32], overlaps: bool) {
+        for frame in out.chunks_mut(self.channels) {
+            self.limit = (self.limit + self.limit_step).min(1.0);
+            if overlaps {
+                let peak = frame.iter().fold(0.0f32, |p, s| p.max(s.abs()));
+                if peak * self.limit > 1.0 {
+                    self.limit = 1.0 / peak;
+                }
+            }
+            for s in frame {
+                *s *= self.limit;
+            }
+        }
     }
 
     fn promote_next(&mut self) {
@@ -542,6 +570,7 @@ impl Mixer {
         if lane.preload_ev.is_none() {
             lane.preload_ev = Some(lane.id.clone());
         }
+        self.limit = 1.0;
         if let Some(fd) = self.fade.take() {
             self.events.push(MixerEvent::TrackFinished(fd.lane.id));
         }
@@ -583,6 +612,7 @@ impl Mixer {
     pub fn stop(&mut self) {
         self.current = None;
         self.next = None;
+        self.limit = 1.0;
         self.fade = None;
         self.events.clear();
         self.drained = true;

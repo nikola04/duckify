@@ -426,3 +426,30 @@ fn mnogo_kratkih_pesama_ne_gubi_dogadjaje() {
     );
     assert_eq!(all.iter().filter(|e| **e == MixerEvent::Drained).count(), 1);
 }
+
+#[test]
+fn overlap_of_loud_tracks_does_not_clip_and_the_rest_is_untouched() {
+    let mut m = mixer(0);
+    m.play_now(id("a"), TestStream::constant(0.9, 2000).boxed())
+        .unwrap();
+    m.preload(
+        id("b"),
+        TestStream::constant(0.9, 2000).boxed(),
+        FadePlan {
+            curve: Arc::new(EqualPower),
+            duration: Duration::from_millis(500),
+            ..FadePlan::gapless()
+        },
+    )
+    .unwrap();
+    let mut out = vec![0.0; 3500 * 2];
+    let mut at = 0;
+    while at < out.len() {
+        at += m.render(&mut out[at..]).written.max(2);
+    }
+    let peak = out.iter().fold(0.0f32, |p, s| p.max(s.abs()));
+    assert!(peak <= 1.0001, "{peak}");
+    // Before the overlap, and once the level is back after it: bit for bit.
+    assert!(out[..1500 * 2].iter().all(|s| *s == 0.9));
+    assert!(out[2250 * 2..].iter().all(|s| *s == 0.9));
+}
