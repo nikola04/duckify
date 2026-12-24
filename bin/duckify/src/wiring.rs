@@ -209,6 +209,7 @@ fn start_soloist(
     cfg: &Config,
     paths: Option<&AppPaths>,
     proxy: &ProxyControl,
+    output: Option<duckify_soloist::OutputDevice>,
 ) -> anyhow::Result<Option<duckify_soloist::Soloist>> {
     if args.demo || cfg.backend != Backend::Soloist {
         return Ok(None);
@@ -221,6 +222,7 @@ fn start_soloist(
         dir: paths.config_dir.join("soloist"),
         cache_dir: paths.cache_dir.join("soloist"),
         proxy: proxy.for_requests()?,
+        output,
     };
     let soloist = duckify_soloist::start(config, tokio::runtime::Handle::current())
         .context("cannot start Soloist")?;
@@ -244,9 +246,9 @@ fn make_output(args: &Args, cfg: &Config) -> anyhow::Result<(Box<dyn AudioSink>,
 }
 
 /// Device switch that also remembers the choice in `config.toml`.
-struct SavedOutput(duckify_audio_out::DeviceSwitch);
+struct SavedOutput<T>(T);
 
-impl OutputSelector for SavedOutput {
+impl<T: OutputSelector> OutputSelector for SavedOutput<T> {
     fn devices(&self) -> Vec<String> {
         self.0.devices()
     }
@@ -454,7 +456,7 @@ pub fn proxy_control(args: &Args, secrets: &Arc<dyn SecretStore>) -> ProxyContro
 }
 
 /// The app, plus the output device switch (none with `--no-audio`, or when the player
-/// uses its own output) and the player choice.
+/// uses an output of its own that cannot be chosen) and the player choice.
 pub fn build(
     args: &Args,
     cfg: Config,
@@ -464,7 +466,20 @@ pub fn build(
     secrets: Arc<dyn SecretStore>,
     proxy: &ProxyControl,
 ) -> anyhow::Result<(App, Outputs, Engine)> {
-    let soloist = start_soloist(args, &cfg, paths.as_ref(), proxy)?;
+    // On Windows Soloist opens the chosen output by itself.
+    #[cfg(target_os = "windows")]
+    let direct = Arc::new(crate::direct_output::DirectOutput::new(
+        cfg.audio.device.clone(),
+        duckify_audio_out::endpoint_id,
+    ));
+    #[cfg(target_os = "windows")]
+    let device: Option<duckify_soloist::OutputDevice> = {
+        let direct = direct.clone();
+        Some(Arc::new(move || direct.identifier()))
+    };
+    #[cfg(not(target_os = "windows"))]
+    let device = None;
+    let soloist = start_soloist(args, &cfg, paths.as_ref(), proxy, device)?;
     let engine = Engine {
         selected: Mutex::new(cfg.backend),
         captures: soloist
@@ -475,10 +490,16 @@ pub fn build(
     let own_output = soloist.as_ref().is_some_and(|s| s.capture.is_none());
     let (output, outputs): (Box<dyn AudioSink>, Outputs) = if own_output {
         let format = AudioFormat::CD;
-        (
-            Box::new(NullSink::new(format, Duration::from_millis(200))),
-            None,
-        )
+        #[cfg(target_os = "windows")]
+        {
+            let sink = crate::direct_output::DirectSink::new(format, direct.clone());
+            (Box::new(sink), Some(Arc::new(SavedOutput(direct)) as _))
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            let sink = NullSink::new(format, Duration::from_millis(200));
+            (Box::new(sink), None)
+        }
     } else {
         make_output(args, &cfg)?
     };

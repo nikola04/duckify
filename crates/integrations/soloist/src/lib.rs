@@ -53,7 +53,14 @@ pub struct SoloistConfig {
     /// For downloading Soloist; `None` = the system's, if it has one. Soloist has no
     /// proxy setting, so its own connections do not use it.
     pub proxy: Option<reqwest::Proxy>,
+    /// Where Soloist plays by itself; `None` = always the system default output.
+    pub output: Option<OutputDevice>,
 }
+
+/// Gives the system's identifier of the output to play on, `None` for the system
+/// default. Asked every second, so a new choice and a device that is gone or back
+/// are both noticed.
+pub type OutputDevice = Arc<dyn Fn() -> Option<String> + Send + Sync>;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Status {
@@ -207,6 +214,7 @@ pub fn start(config: SoloistConfig, runtime: tokio::runtime::Handle) -> std::io:
     let runner = runner::Runner {
         config,
         new_key: None,
+        refused_output: None,
         runtime,
         shared: shared.clone(),
         events: event_tx,

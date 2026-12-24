@@ -125,3 +125,25 @@ impl<T: AudioSink + ?Sized> AudioSink for Box<T> {
         (**self).drain_events()
     }
 }
+
+impl<T: OutputSelector + ?Sized> OutputSelector for std::sync::Arc<T> {
+    fn devices(&self) -> Vec<String> {
+        (**self).devices()
+    }
+
+    fn current(&self) -> Option<String> {
+        (**self).current()
+    }
+
+    fn system_default(&self) -> Option<String> {
+        (**self).system_default()
+    }
+
+    fn selected(&self) -> Option<String> {
+        (**self).selected()
+    }
+
+    fn select(&self, device: Option<String>) {
+        (**self).select(device);
+    }
+}
