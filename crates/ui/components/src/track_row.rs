@@ -137,7 +137,7 @@ impl RenderOnce for TrackRow {
             .gap(m.space_3)
             .h(m.row_height)
             .px(m.space_3)
-            .rounded(m.radius_md + px(2.))
+            .rounded(m.radius_lg)
             .text_size(m.text_base)
             .text_color(muted)
             .hover(move |s| s.bg(hover))

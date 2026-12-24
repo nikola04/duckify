@@ -21,14 +21,19 @@ fn slider_from_volume(volume: f32) -> f32 {
     volume.clamp(0.0, 1.0).sqrt()
 }
 
+/// Height of the quality badge.
+const BADGE: Pixels = px(24.);
+
 /// Oznaka kvaliteta (npr. „Ogg Vorbis · 320 kbps“).
 fn quality_badge(q: String, t: &Theme) -> Div {
     let (c, m) = (t.colors, t.metrics.clone());
     div()
         .flex_none()
         .px(m.space_2 + m.space_1)
-        .py(px(2.))
-        .rounded(px(10.))
+        .h(BADGE)
+        .flex()
+        .items_center()
+        .rounded(m.control_radius(BADGE))
         .border_1()
         .border_color(c.separator)
         .text_size(m.text_xs)
@@ -50,7 +55,7 @@ fn quality_icon(q: String, t: &Theme) -> Div {
         .items_center()
         .justify_center()
         .size(m.bar_button)
-        .rounded(m.bar_button / 2.)
+        .rounded(m.control_radius(m.bar_button))
         .child(Icon::new(IconName::Quality).size(m.icon_md))
         .child(
             div()
@@ -319,7 +324,7 @@ pub fn render(
                 Cover::new(vm.cover_seed.clone(), m.bar_cover)
                     .url(vm.cover_url.clone())
                     // Concentric with the bar's rounded corner.
-                    .radius((m.radius_bar - (m.bar_height - m.bar_cover) / 2.).max(m.radius_sm)),
+                    .radius((m.radius_xl - (m.bar_height - m.bar_cover) / 2.).max(m.radius_sm)),
             ),
         )
         .child(
@@ -581,7 +586,7 @@ pub fn render(
         .gap(m.space_4)
         .pl(m.space_3 + m.space_1)
         .pr(m.space_4)
-        .rounded(m.radius_bar)
+        .rounded(m.radius_xl)
         .bg(c.bar)
         .border(px(0.5))
         .border_color(c.bar_border)

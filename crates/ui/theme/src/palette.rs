@@ -1,15 +1,13 @@
 //! Boje. Plavo-ljubičasta paleta sa indigo akcentom.
 
-use crate::{AccentPalette, Appearance, Platform};
+use crate::{AccentPalette, Appearance};
 use gpui::{hsla, rgba, Hsla};
 
 /// Sve boje koje UI koristi. Komponente ne izmišljaju svoje.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Palette {
-    /// Pozadina prozora.
+    /// The one background of the window: title bar, icon rail and page.
     pub window_bg: Hsla,
-    /// Pozadina glavnog sadržaja (na Windows-u zaobljen panel).
-    pub panel: Hsla,
     pub sidebar: Hsla,
     /// Prozirna pozadina donje trake plejera.
     pub bar: Hsla,
@@ -65,14 +63,10 @@ fn tint(color: Hsla, accent: u32, amount: f32) -> Hsla {
 }
 
 impl Palette {
-    pub fn new(platform: Platform, appearance: Appearance) -> Self {
-        let base = match appearance {
+    pub fn new(appearance: Appearance) -> Self {
+        match appearance {
             Appearance::Dark => Self::dark(),
             Appearance::Light => Self::light(),
-        };
-        match platform {
-            Platform::Windows => base.windows(appearance),
-            Platform::MacOs | Platform::Linux => base,
         }
     }
 
@@ -128,7 +122,6 @@ impl Palette {
         if !matches!(palette, AccentPalette::Indigo | AccentPalette::Cover) {
             let surface_accent = accent;
             self.window_bg = tint(self.window_bg, surface_accent, 0.025);
-            self.panel = tint(self.panel, surface_accent, 0.02);
             self.sidebar = tint(self.sidebar, surface_accent, 0.025);
             self.card = tint(self.card, surface_accent, 0.03);
             self.card_hover = tint(self.card_hover, surface_accent, 0.035);
@@ -140,10 +133,8 @@ impl Palette {
     }
 
     fn dark() -> Self {
-        let bg = c(0x17171fff);
         Self {
-            window_bg: bg,
-            panel: bg,
+            window_bg: c(0x17171fff),
             sidebar: c(0x1f1f2aff),
             bar: c(0x242430e8),
             bar_border: c(0xffffff1a),
@@ -169,10 +160,8 @@ impl Palette {
     }
 
     fn light() -> Self {
-        let bg = c(0xffffffff);
         Self {
-            window_bg: bg,
-            panel: bg,
+            window_bg: c(0xffffffff),
             sidebar: c(0xf2f2f7ff),
             bar: c(0xf4f4f8e8),
             bar_border: c(0x0000001a),
@@ -195,15 +184,6 @@ impl Palette {
             card: c(0xf2f2f7ff),
             card_hover: c(0xe8e8efff),
         }
-    }
-
-    /// Windows: neprovidne površine da tema ne zavisi od sistemske Mica boje.
-    fn windows(mut self, appearance: Appearance) -> Self {
-        self.panel = match appearance {
-            Appearance::Dark => c(0x1c1c26ff),
-            Appearance::Light => c(0xfbfbfdff),
-        };
-        self
     }
 }
 
@@ -231,24 +211,24 @@ mod tests {
     #[test]
     fn text_contrast_is_readable() {
         for ap in [Appearance::Dark, Appearance::Light] {
-            let p = Palette::new(Platform::MacOs, ap);
-            assert!(contrast(p.text, p.panel) >= 7.0, "{ap:?} tekst");
-            assert!(contrast(p.text_muted, p.panel) >= 4.5, "{ap:?} sekundarni");
-            assert!(contrast(p.accent_text, p.panel) >= 4.5, "{ap:?} akcenat");
+            let p = Palette::new(ap);
+            assert!(contrast(p.text, p.window_bg) >= 7.0, "{ap:?} tekst");
+            assert!(
+                contrast(p.text_muted, p.window_bg) >= 4.5,
+                "{ap:?} sekundarni"
+            );
+            assert!(
+                contrast(p.accent_text, p.window_bg) >= 4.5,
+                "{ap:?} akcenat"
+            );
             assert!(contrast(p.on_accent, p.accent) >= 4.5, "{ap:?} na akcentu");
         }
     }
 
     #[test]
     fn accent_is_indigo() {
-        assert_eq!(
-            Palette::new(Platform::MacOs, Appearance::Dark).accent,
-            c(0x5e5ce6ff)
-        );
-        assert_eq!(
-            Palette::new(Platform::MacOs, Appearance::Light).accent,
-            c(0x5856d6ff)
-        );
+        assert_eq!(Palette::new(Appearance::Dark).accent, c(0x5e5ce6ff));
+        assert_eq!(Palette::new(Appearance::Light).accent, c(0x5856d6ff));
     }
 
     #[test]
@@ -262,9 +242,9 @@ mod tests {
             AccentPalette::Doomsday,
         ] {
             for appearance in [Appearance::Dark, Appearance::Light] {
-                let p = Palette::new(Platform::MacOs, appearance).with_accent(palette, appearance);
+                let p = Palette::new(appearance).with_accent(palette, appearance);
                 assert!(
-                    contrast(p.accent_text, p.panel) >= 4.5,
+                    contrast(p.accent_text, p.window_bg) >= 4.5,
                     "{palette:?} {appearance:?} accent text"
                 );
                 assert!(
@@ -278,7 +258,7 @@ mod tests {
     #[test]
     fn non_indigo_palettes_tint_large_surfaces() {
         for appearance in [Appearance::Dark, Appearance::Light] {
-            let base = Palette::new(Platform::MacOs, appearance);
+            let base = Palette::new(appearance);
             let green = base.with_accent(AccentPalette::Green, appearance);
             let red = base.with_accent(AccentPalette::Red, appearance);
             assert_ne!(green.window_bg, base.window_bg);
@@ -293,18 +273,17 @@ mod tests {
     fn player_bar_is_translucent_but_readable() {
         // Providna, ali dovoljno gusta (bez zamućenja) da tekst ispod ne smeta čitanju.
         for ap in [Appearance::Dark, Appearance::Light] {
-            let a = Palette::new(Platform::MacOs, ap).bar.a;
+            let a = Palette::new(ap).bar.a;
             assert!(a > 0.8 && a < 0.95);
         }
     }
 
     #[test]
-    fn windows_uses_opaque_surfaces() {
+    fn surfaces_are_opaque() {
         for appearance in [Appearance::Dark, Appearance::Light] {
-            let p = Palette::new(Platform::Windows, appearance);
+            let p = Palette::new(appearance);
             assert_eq!(p.window_bg.a, 1.0);
             assert_eq!(p.sidebar.a, 1.0);
-            assert_eq!(p.panel.a, 1.0);
         }
     }
 

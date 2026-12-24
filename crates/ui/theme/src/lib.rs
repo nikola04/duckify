@@ -1,11 +1,11 @@
 //! Tema: boje, razmaci, radijusi, tipografija. Bez magičnih brojeva u komponentama.
 //!
 //! Jedna deljena tema sa dve platformske varijante:
-//! - **macOS**: SF sistemski font 13 px, mekši radijusi (7/10/14 px), semafor dugmad levo,
-//!   prozirna donja traka.
-//! - **Windows**: Segoe UI 14 px, oštriji radijusi (4/8 px), dugmad prozora desno, naslovna
-//!   traka sa nazad + ime + pretraga, obojena traka levo kod izabrane stavke i neprovidne
-//!   pozadine koje dosledno prate izabranu temu.
+//! - **macOS**: SF sistemski font 13 px, mekši radijusi (kartice 22 px, okrugla dugmad),
+//!   semafor dugmad levo, prozirna donja traka.
+//! - **Windows**: Segoe UI 14 px, umereni radijusi (kartice 16 px, dugmad 10 px), dugmad prozora
+//!   desno, naslovna traka sa nazad + ime + pretraga i neprovidne pozadine koje dosledno
+//!   prate izabranu temu.
 //!
 //! Paleta je plavo-ljubičasta (indigo akcenat `#5E5CE6` tamno, `#5856D6` svetlo).
 //!
@@ -108,7 +108,7 @@ impl Theme {
             appearance,
             accent_palette,
             cover: None,
-            colors: Palette::new(platform, appearance).with_accent(accent_palette, appearance),
+            colors: Palette::new(appearance).with_accent(accent_palette, appearance),
             metrics: Metrics::for_platform(platform),
         }
     }
@@ -182,7 +182,7 @@ mod tests {
         let mac = Theme::new(Platform::MacOs, Appearance::Dark);
         let win = Theme::new(Platform::Windows, Appearance::Dark);
         assert_ne!(mac.metrics.font_family, win.metrics.font_family);
-        assert!(win.metrics.radius_md < mac.metrics.radius_md);
+        assert!(win.metrics.radius_xl < mac.metrics.radius_xl);
         assert_eq!(mac.metrics.chrome, PlatformChrome::MacTrafficLights);
         assert_eq!(win.metrics.chrome, PlatformChrome::WindowsCaption);
     }

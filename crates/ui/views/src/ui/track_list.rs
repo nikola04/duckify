@@ -136,7 +136,7 @@ fn hero(vm: &TrackListVm, shell: &Entity<ShellVm>, t: &Theme) -> Div {
         _ => None,
     };
     let s_menu = shell.clone();
-    let cover_radius = m.radius_xl - px(6.);
+    let cover_radius = m.radius_inner;
     let cover: gpui::AnyElement = if vm.context == PlayContext::SavedTracks {
         div()
             .flex()

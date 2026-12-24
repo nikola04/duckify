@@ -93,8 +93,8 @@ pub(super) fn section_title(text: impl Into<SharedString>, t: &Theme) -> Div {
     )
 }
 
-/// Round white play button laid over a cover.
-fn play_disc(id: impl Into<gpui::ElementId>, size: Pixels) -> Stateful<Div> {
+/// White play button laid over a cover.
+fn play_button(id: impl Into<gpui::ElementId>, size: Pixels, t: &Theme) -> Stateful<Div> {
     div()
         .id(id)
         .flex()
@@ -102,7 +102,7 @@ fn play_disc(id: impl Into<gpui::ElementId>, size: Pixels) -> Stateful<Div> {
         .items_center()
         .justify_center()
         .size(size)
-        .rounded(size / 2.)
+        .rounded(t.metrics.control_radius(size))
         .bg(gpui::white())
         .cursor_pointer()
         .shadow_md()
@@ -215,7 +215,7 @@ fn hero(h: &Hero, shell: &Entity<ShellVm>, t: &Theme, available_width: Pixels) -
     let artwork: AnyElement = if art {
         Cover::new(seed.clone(), art_size)
             .url(cover)
-            .radius(m.radius_xl - px(6.))
+            .radius(m.radius_inner)
             .into_any_element()
     } else {
         div()
@@ -224,7 +224,7 @@ fn hero(h: &Hero, shell: &Entity<ShellVm>, t: &Theme, available_width: Pixels) -
             .items_center()
             .justify_center()
             .size(art_size)
-            .rounded(m.radius_xl - px(6.))
+            .rounded(m.radius_inner)
             .bg(linear_gradient(
                 135.,
                 linear_color_stop(c.accent, 0.),
@@ -323,7 +323,7 @@ fn feature_card(p: &PlaylistEntry, shell: &Entity<ShellVm>, t: &Theme) -> AnyEle
     let (c, m) = (t.colors, t.metrics.clone());
     let (open, play, menu) = (shell.clone(), shell.clone(), shell.clone());
     let (id, id2, id3) = (p.id.clone(), p.id.clone(), p.id.clone());
-    let radius = m.radius_xl - px(4.);
+    let radius = m.radius_inner;
     div()
         .id(SharedString::from(format!("feat-{}", p.id)))
         .relative()
@@ -421,14 +421,17 @@ fn feature_card(p: &PlaylistEntry, shell: &Entity<ShellVm>, t: &Theme) -> AnyEle
                         .child(duckify_i18n::tn("list.tracks", u64::from(p.tracks))),
                 )
                 .child(
-                    play_disc(SharedString::from(format!("feat-play-{}", p.id)), px(40.)).on_click(
-                        move |_, _, cx| {
-                            cx.stop_propagation();
-                            play.update(cx, |s, cx| {
-                                s.open_and_play(Route::Playlist(id2.clone()), cx)
-                            })
-                        },
-                    ),
+                    play_button(
+                        SharedString::from(format!("feat-play-{}", p.id)),
+                        px(40.),
+                        t,
+                    )
+                    .on_click(move |_, _, cx| {
+                        cx.stop_propagation();
+                        play.update(cx, |s, cx| {
+                            s.open_and_play(Route::Playlist(id2.clone()), cx)
+                        })
+                    }),
                 ),
         )
         .hover(|s| s.opacity(0.95))
@@ -463,7 +466,7 @@ pub(super) fn tile(
         .gap(m.space_3)
         .w(TILE + m.space_3 * 2.)
         .p(m.space_3)
-        .rounded(m.radius_xl - px(6.))
+        .rounded(m.radius_inner)
         .cursor_pointer()
         .hover(move |s| s.bg(hover))
         .when(selected, |d| d.bg(c.selected))
@@ -508,7 +511,7 @@ fn playlist_tile(p: &PlaylistEntry, shell: &Entity<ShellVm>, t: &Theme) -> AnyEl
         SharedString::from(format!("lib-pl-{}", p.id)),
         Cover::new(p.id.to_string(), TILE)
             .url(p.cover_url_large.clone())
-            .radius(m.radius_lg + px(2.)),
+            .radius(m.radius_lg),
         tile_title(p.name.clone(), t),
         p.subtitle.clone(),
         p.selected,
@@ -552,7 +555,7 @@ fn saved_tile(selected: bool, shell: &Entity<ShellVm>, t: &Theme) -> AnyElement 
             .items_center()
             .justify_center()
             .size(TILE)
-            .rounded(m.radius_lg + px(2.))
+            .rounded(m.radius_lg)
             .bg(linear_gradient(
                 135.,
                 linear_color_stop(c.accent, 0.),
@@ -609,7 +612,7 @@ fn folder_tiles(
         .items_center()
         .justify_center()
         .size(TILE)
-        .rounded(m.radius_lg + px(2.))
+        .rounded(m.radius_lg)
         .bg(c.card_hover)
         .child(
             Icon::new(IconName::Folder)
@@ -654,7 +657,7 @@ fn folder_tiles(
         .items_start()
         // In the full library grid an open folder takes a whole row and wraps.
         .when(wrap, |d| d.w_full().flex_wrap())
-        .rounded(m.radius_xl - px(4.))
+        .rounded(m.radius_inner)
         .bg(c.hover)
         .child(card)
         .children(children.iter().map(|p| playlist_tile(p, shell, t)))

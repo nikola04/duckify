@@ -3,7 +3,10 @@
 use duckify_app::{AppHandle, Notice};
 use duckify_components::{Icon, IconName};
 use duckify_theme::Theme;
-use gpui::{div, prelude::*, px, relative, SharedString};
+use gpui::{div, prelude::*, px, relative, Pixels, SharedString};
+
+/// Height of a short confirmation.
+const TOAST: Pixels = px(34.);
 
 pub fn render(notices: &[Notice], app: &AppHandle, t: &Theme) -> impl IntoElement {
     let (c, m) = (t.colors, t.metrics.clone());
@@ -34,7 +37,7 @@ pub fn render(notices: &[Notice], app: &AppHandle, t: &Theme) -> impl IntoElemen
                 .pl(m.space_4)
                 .pr(m.space_4 + m.space_1)
                 .py(m.space_2 + px(2.))
-                .rounded(px(18.))
+                .rounded(m.radius_inner)
                 .bg(c.bar)
                 .border(px(0.5))
                 .border_color(c.bar_border)
@@ -68,8 +71,10 @@ pub fn render(notices: &[Notice], app: &AppHandle, t: &Theme) -> impl IntoElemen
                 app.dismiss_notice(id);
             })
             .px(m.space_4)
-            .py(m.space_2 + px(2.))
-            .rounded(px(999.))
+            .h(TOAST)
+            .flex()
+            .items_center()
+            .rounded(m.control_radius(TOAST))
             .bg(c.text)
             .text_color(c.window_bg)
             .text_size(m.text_small)

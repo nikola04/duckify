@@ -75,7 +75,7 @@ impl RenderOnce for IconButton {
             .items_center()
             .justify_center()
             .size(size)
-            .rounded(size / 2.)
+            .rounded(m.control_radius(size))
             .cursor_pointer()
             .hover(move |s| s.bg(hover))
             .child(
@@ -154,10 +154,10 @@ impl RenderOnce for PillButton {
             PillStyle::Primary => (c.accent, c.on_accent),
             PillStyle::Secondary => (c.fill, c.text),
         };
-        let radius = if t.is_windows() {
-            m.radius_md
+        let height = if self.compact {
+            m.pill_height - px(2.)
         } else {
-            m.pill_height / 2.
+            m.pill_height + px(4.)
         };
         let mut el = div()
             .id(self.id)
@@ -170,12 +170,8 @@ impl RenderOnce for PillButton {
             } else {
                 m.space_2 + m.space_1
             })
-            .h(if self.compact {
-                m.pill_height - px(2.)
-            } else {
-                m.pill_height + px(4.)
-            })
-            .rounded(radius)
+            .h(height)
+            .rounded(m.control_radius(height))
             .bg(bg)
             .text_color(fg)
             .text_size(if self.compact {

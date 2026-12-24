@@ -47,7 +47,7 @@ pub fn render(
         .flex()
         .flex_col()
         .gap(m.space_4)
-        .rounded(px(22.))
+        .rounded(m.radius_xl)
         .border(px(0.5))
         .border_color(c.bar_border)
         .bg(c.card)

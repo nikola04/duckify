@@ -134,7 +134,7 @@ fn entry_row(
         .gap(m.space_4 - m.space_1)
         .px(m.space_2)
         .py(m.space_2)
-        .rounded(m.radius_md + gpui::px(2.))
+        .rounded(m.radius_lg)
         .child(Cover::new(e.cover_seed.clone(), m.row_cover).url(e.cover_url.clone()))
         .child(
             div()
@@ -229,7 +229,7 @@ pub fn render(
                     .child(
                         Cover::new(cur.cover_seed.clone(), inner)
                             .url(cur.cover_url_large.clone())
-                            .radius(m.radius_lg + gpui::px(2.)),
+                            .radius(m.radius_inner),
                     )
                     .child(
                         div()

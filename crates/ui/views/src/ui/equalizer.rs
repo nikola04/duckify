@@ -4,7 +4,8 @@ use crate::shell_vm::ShellVm;
 use duckify_components::{Switch, ThinSlider};
 use duckify_theme::Theme;
 use gpui::{
-    div, prelude::*, px, Animation, AnimationExt, AnyElement, Entity, FontWeight, SharedString,
+    div, prelude::*, px, Animation, AnimationExt, AnyElement, Entity, FontWeight, Pixels,
+    SharedString,
 };
 
 /// What Settings shows of the equalizer.
@@ -58,6 +59,9 @@ fn db_label(db: f32) -> String {
     }
 }
 
+/// Height of a preset chip.
+const PRESET: Pixels = px(30.);
+
 pub fn render(eq: &EqView, shell: &Entity<ShellVm>, t: &Theme) -> AnyElement {
     let (c, m) = (t.colors, t.metrics.clone());
     let max = eq.max_db.max(1.0);
@@ -73,8 +77,10 @@ pub fn render(eq: &EqView, shell: &Entity<ShellVm>, t: &Theme) -> AnyElement {
         div()
             .id(SharedString::from(format!("eq-preset-{i}")))
             .px(m.space_4)
-            .py(m.space_1 + px(2.))
-            .rounded(px(999.))
+            .h(PRESET)
+            .flex()
+            .items_center()
+            .rounded(m.control_radius(PRESET))
             .border_1()
             .border_color(if chosen { c.accent } else { c.separator })
             .when(chosen, |d| d.bg(c.selected))

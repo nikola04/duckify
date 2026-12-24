@@ -133,7 +133,6 @@ impl Palette {
             (0.010, 0.018, 0.035)
         };
         self.window_bg = cover.tint(self.window_bg, base);
-        self.panel = cover.tint(self.panel, base);
         self.sidebar = cover.tint(self.sidebar, raised);
         self.bar = cover.tint(self.bar, raised);
         self.card = cover.tint(self.card, raised);
@@ -154,7 +153,6 @@ impl Palette {
 
         let mut surfaces = vec![
             self.window_bg,
-            self.panel,
             self.sidebar,
             self.card,
             self.card_hover,
@@ -182,7 +180,6 @@ impl Palette {
         };
         Self {
             window_bg: mix(self.window_bg, to.window_bg),
-            panel: mix(self.panel, to.panel),
             sidebar: mix(self.sidebar, to.sidebar),
             bar: mix(self.bar, to.bar),
             bar_border: mix(self.bar_border, to.bar_border),
@@ -296,7 +293,6 @@ fn from_oklch(color: CoverColor) -> Hsla {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Platform;
 
     /// A square picture whose pixels come from `f(x, y)`.
     fn picture(f: impl Fn(usize, usize) -> [u8; 3]) -> Vec<u8> {
@@ -372,19 +368,17 @@ mod tests {
 
     #[test]
     fn text_is_readable_for_every_cover() {
-        for platform in [Platform::MacOs, Platform::Windows] {
-            for appearance in [Appearance::Dark, Appearance::Light] {
-                let base = Palette::new(platform, appearance);
-                for hue in (0..360).step_by(6) {
-                    for chroma in [0.045, 0.1, 0.2, 0.32] {
-                        for lightness in [0.2, 0.5, 0.75, 0.98] {
-                            let cover = CoverColor {
-                                lightness,
-                                chroma,
-                                hue: (hue as f32).to_radians(),
-                            };
-                            check(base.with_cover(cover, appearance), cover, appearance);
-                        }
+        for appearance in [Appearance::Dark, Appearance::Light] {
+            let base = Palette::new(appearance);
+            for hue in (0..360).step_by(6) {
+                for chroma in [0.045, 0.1, 0.2, 0.32] {
+                    for lightness in [0.2, 0.5, 0.75, 0.98] {
+                        let cover = CoverColor {
+                            lightness,
+                            chroma,
+                            hue: (hue as f32).to_radians(),
+                        };
+                        check(base.with_cover(cover, appearance), cover, appearance);
                     }
                 }
             }
@@ -395,7 +389,6 @@ mod tests {
         let at = |what: &str| format!("{what}, {cover:?}, {appearance:?}");
         for surface in [
             p.window_bg,
-            p.panel,
             p.sidebar,
             p.card,
             p.card_hover,
@@ -406,14 +399,14 @@ mod tests {
             assert!(contrast(p.text_muted, surface) >= 4.5, "{}", at("muted"));
             assert!(contrast(p.accent_text, surface) >= 4.5, "{}", at("accent"));
         }
-        let selected = over(p.selected, p.panel);
+        let selected = over(p.selected, p.window_bg);
         assert!(contrast(p.accent_text, selected) >= 4.5, "{}", at("chosen"));
         assert!(contrast(p.on_accent, p.accent) >= 4.5, "{}", at("button"));
     }
 
     #[test]
     fn blend_ends_at_both_palettes() {
-        let a = Palette::new(Platform::MacOs, Appearance::Dark);
+        let a = Palette::new(Appearance::Dark);
         let b = a.with_cover(to_oklch([0.9, 0.3, 0.1]), Appearance::Dark);
         let close = |x: Hsla, y: Hsla| {
             let (x, y) = (x.to_rgb(), y.to_rgb());

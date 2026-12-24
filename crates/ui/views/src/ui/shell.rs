@@ -882,7 +882,7 @@ impl Render for Shell {
                 }));
 
         if windows {
-            // Neprovidna paleta teme, naslovna traka gore, zaobljen panel sadržaja.
+            // The title bar on top; below it the icon rail and the page, on one background.
             root.flex_col()
                 .child(self.titlebar_windows(&t, can_back))
                 .child(
@@ -897,9 +897,6 @@ impl Render for Shell {
                                 .flex_1()
                                 .min_w(Pixels::ZERO)
                                 .h_full()
-                                .bg(c.panel)
-                                .rounded_tl(m.radius_lg)
-                                .overflow_hidden()
                                 .child(content_column),
                         ),
                 )
@@ -913,7 +910,6 @@ impl Render for Shell {
                     .flex_1()
                     .min_w(Pixels::ZERO)
                     .h_full()
-                    .bg(c.panel)
                     .child(content_column),
             )
         }
