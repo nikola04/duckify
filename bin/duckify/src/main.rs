@@ -6,6 +6,8 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod cli;
+#[cfg(any(target_os = "windows", test))]
+mod direct_output;
 #[cfg(target_os = "windows")]
 mod instance;
 mod logging;

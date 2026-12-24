@@ -61,6 +61,9 @@ pub enum RemoteEvent {
     /// What another device of the account does while it is the active one: `Track`,
     /// `Status` or `Position`. `Idle` = nothing there that can be shown.
     Elsewhere(Box<RemoteEvent>),
+    /// The player starts again on purpose, e.g. to use another output; `Ready` follows
+    /// and what played goes on.
+    Restarting,
     /// The player stopped or lost its connection; `Ready` follows if it recovers.
     Lost(SourceError),
 }

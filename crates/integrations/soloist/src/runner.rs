@@ -20,6 +20,8 @@ const READ_TIMEOUT: Duration = Duration::from_millis(15);
 const REFRESH: Duration = Duration::from_secs(30);
 /// While another device plays. Asks only the program on this computer.
 const REFRESH_ELSEWHERE: Duration = Duration::from_secs(3);
+/// How often the output to play on is looked up.
+const CHECK_OUTPUT: Duration = Duration::from_secs(1);
 /// Soloist drops its API connection now and then. Twice this quickly is a fault.
 const RECONNECT_WINDOW: Duration = Duration::from_secs(30);
 /// Pauses between restarts; after the last one the user has to ask for a retry.
@@ -36,6 +38,9 @@ pub(crate) struct Runner {
     pub(crate) config: SoloistConfig,
     /// Entered by the user and not yet given to Soloist.
     pub(crate) new_key: Option<String>,
+    /// Soloist ended before it was reachable when started with this output, so it is
+    /// started without it.
+    pub(crate) refused_output: Option<String>,
     pub(crate) runtime: tokio::runtime::Handle,
     pub(crate) shared: Arc<Shared>,
     pub(crate) events: Sender<RemoteEvent>,
@@ -46,6 +51,8 @@ pub(crate) struct Runner {
 enum End {
     Shutdown,
     Restart,
+    /// Another output is to be used, which Soloist takes only when it starts.
+    NewOutput,
     Expired,
     Failed(String),
 }
@@ -70,9 +77,11 @@ impl Runner {
                 self.shared.set(Status::NeedsKey);
                 self.wait(None, &rx)
             };
-            let _ = self.events.send(RemoteEvent::Lost(SourceError::Other(
-                "Soloist stopped".into(),
-            )));
+            let _ = self.events.send(if matches!(end, End::NewOutput) {
+                RemoteEvent::Restarting
+            } else {
+                RemoteEvent::Lost(SourceError::Other("Soloist stopped".into()))
+            });
             if started.elapsed() > STABLE {
                 failures = 0;
             }
@@ -100,7 +109,7 @@ impl Runner {
             expired = false;
             match end {
                 End::Shutdown => return,
-                End::Restart => failures = 0,
+                End::Restart | End::NewOutput => failures = 0,
                 End::Expired | End::Failed(_) => {}
             }
         }
@@ -132,6 +141,7 @@ impl Runner {
         if key.is_some() {
             self.new_key = key;
         }
+        self.refused_output = None;
         End::Restart
     }
 
@@ -164,13 +174,34 @@ impl Runner {
             std::fs::write(self.key_marker(), "")?;
             self.new_key = None;
         }
-        let mut process = Process::start(&program, &data, &self.config.cache_dir)?;
+        let output = self.output();
+        let mut process =
+            Process::start(&program, &data, &self.config.cache_dir, output.as_deref())?;
         self.pid.set(process.id());
-        let end = self.connected(&mut process, &data, rx);
+        let end = match self.reachable(&mut process, &data, rx) {
+            Ok(port) => self.connected(&mut process, port, output.as_deref(), rx),
+            // Without the output it may start; if not, that run says why.
+            Err(End::Failed(error)) if output.is_some() => {
+                tracing::warn!(%error, "Soloist did not start with the chosen output");
+                self.refused_output = output;
+                Ok(End::NewOutput)
+            }
+            Err(end) => Err(end),
+        };
         // First the end of the sound, then of the capture that keeps it silent.
         drop(process);
         self.pid.set(0);
         end
+    }
+
+    /// The output to start with, or that should be in use by now.
+    fn output(&mut self) -> Option<String> {
+        let output = self.config.output.as_ref().and_then(|wanted| wanted());
+        if self.refused_output.is_some() && self.refused_output == output {
+            return None;
+        }
+        self.refused_output = None;
+        output
     }
 
     fn install(&mut self, expired: bool, rx: &Receiver<Msg>) -> Result<(), End> {
@@ -222,29 +253,39 @@ impl Runner {
         }
     }
 
-    fn connected(
+    /// Waits for Soloist's API and gives its port.
+    fn reachable(
         &mut self,
         process: &mut Process,
         data: &Path,
         rx: &Receiver<Msg>,
-    ) -> Result<End, End> {
+    ) -> Result<u16, End> {
         let started = Instant::now();
-        let port = loop {
+        loop {
             Self::check(process)?;
             self.interrupted(rx)?;
             if let Some(port) = api_port(data)? {
-                break port;
+                return Ok(port);
             }
             if started.elapsed() > START_TIMEOUT {
                 return Err(End::Failed("Soloist did not start in time".into()));
             }
             std::thread::sleep(Duration::from_millis(100));
-        };
+        }
+    }
+
+    fn connected(
+        &mut self,
+        process: &mut Process,
+        port: u16,
+        output: Option<&str>,
+        rx: &Receiver<Msg>,
+    ) -> Result<End, End> {
         let mut socket = connect(port)?;
         let mut protocol = Protocol::default();
         let mut reconnected: Option<Instant> = None;
         loop {
-            let dropped = match self.talk(&mut socket, &mut protocol, process, rx) {
+            let dropped = match self.talk(&mut socket, &mut protocol, process, output, rx) {
                 Ok(end) => return Ok(end),
                 Err(Broken::End(end)) => return Err(end),
                 Err(Broken::Socket(e)) => e,
@@ -267,10 +308,12 @@ impl Runner {
         socket: &mut Socket,
         protocol: &mut Protocol,
         process: &mut Process,
+        output: Option<&str>,
         rx: &Receiver<Msg>,
     ) -> Result<End, Broken> {
         let mut refreshed: Option<Instant> = None;
         let mut checked = Instant::now();
+        let mut looked = Instant::now();
         let mut events = Vec::new();
         loop {
             loop {
@@ -303,6 +346,13 @@ impl Runner {
             if now >= checked {
                 checked = now + Duration::from_millis(500);
                 Self::check(process).map_err(Broken::End)?;
+            }
+            if now >= looked + CHECK_OUTPUT {
+                looked = now;
+                if self.output().as_deref() != output {
+                    tracing::info!("another output, starting Soloist again");
+                    return Ok(End::NewOutput);
+                }
             }
             let message = match socket.read() {
                 Ok(Message::Text(t)) => t,
@@ -414,7 +464,9 @@ mod tests {
     /// server and waits to be killed.
     const PROGRAM: &str = r#"#!/bin/sh
 if [ "$1" = setup-api-key ]; then read -r k; echo "$k" > "$3/api-key"; exit 0; fi
-while [ $# -gt 0 ]; do [ "$1" = --data-dir ] && data=$2; shift; done
+while [ $# -gt 0 ]; do [ "$1" = --data-dir ] && data=$2; [ "$1" = --audio-device ] && out=$2; shift; done
+[ "$out" = broken ] && exit 1
+echo "$out" >> "$data/outputs"
 echo $$ > "$data/pid"
 printf 127.0.0.1 > "$data/ws.addr"
 cat "$data/../test-port" > "$data/ws.port"
@@ -446,6 +498,7 @@ exec sleep 600
             dir: root.clone(),
             cache_dir: dir.path().join("cache"),
             proxy: None,
+            output: None,
         };
         let Soloist {
             mut player,
@@ -505,5 +558,51 @@ exec sleep 600
         assert!(alive());
         drop(player);
         assert!(!alive());
+    }
+
+    #[test]
+    fn another_output_starts_it_again_and_a_broken_one_is_left_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("soloist");
+        let program = install::program(&root);
+        std::fs::create_dir_all(program.parent().unwrap()).unwrap();
+        std::fs::write(&program, PROGRAM).unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+        std::fs::write(root.join("key-saved"), "").unwrap();
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = server.local_addr().unwrap().port();
+        std::fs::write(root.join("test-port"), port.to_string()).unwrap();
+
+        let output = Arc::new(std::sync::Mutex::new(Some("first".to_owned())));
+        let wanted = output.clone();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let config = SoloistConfig {
+            dir: root.clone(),
+            cache_dir: dir.path().join("cache"),
+            proxy: None,
+            output: Some(Arc::new(move || wanted.lock().unwrap().clone())),
+        };
+        let Soloist { mut player, .. } = crate::start(config, rt.handle().clone()).unwrap();
+        let accept = || tungstenite::accept(server.accept().unwrap().0).unwrap();
+        let outputs = || std::fs::read_to_string(root.join("data/outputs")).unwrap();
+
+        let _first = accept();
+        assert_eq!(outputs(), "first\n");
+        *output.lock().unwrap() = Some("second".into());
+        let _second = accept();
+        assert_eq!(outputs(), "first\nsecond\n");
+        assert_eq!(player.poll(), [RemoteEvent::Restarting]);
+
+        *output.lock().unwrap() = Some("broken".into());
+        let _default = accept();
+        assert_eq!(outputs(), "first\nsecond\n\n");
+        assert_eq!(
+            player.poll(),
+            [RemoteEvent::Restarting, RemoteEvent::Restarting]
+        );
+
+        *output.lock().unwrap() = Some("third".into());
+        let _third = accept();
+        assert_eq!(outputs(), "first\nsecond\n\nthird\n");
     }
 }

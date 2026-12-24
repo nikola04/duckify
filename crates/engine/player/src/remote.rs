@@ -40,6 +40,8 @@ const VOLUME_RETRY: Duration = Duration::from_secs(1);
 /// something else is chosen.
 const FEED_BEFORE_END: Duration = Duration::from_secs(15);
 const RELEASE_TIMEOUT: Duration = Duration::from_millis(1500);
+/// A restart the player announced takes a few seconds at most.
+const RESTART_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Players keep the volume in steps, so what they report back is rounded. The steps
 /// are even in loudness, thus smaller in gain at low volumes.
@@ -102,6 +104,8 @@ pub(crate) struct RemoteEngine<R: RemotePlayer, O: AudioSink> {
     unsure: Option<TrackId>,
     /// The player no longer holds our track: resuming means starting it again.
     away: bool,
+    /// The player is starting again, since then. What should play waits for `Ready`.
+    restarting: Option<Instant>,
     /// The current track was started from another Spotify app, and the player has
     /// what follows it there.
     foreign: bool,
@@ -167,6 +171,7 @@ impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
             enqueue_tried: false,
             unsure: None,
             away: false,
+            restarting: None,
             foreign: false,
             suggested: HashSet::new(),
             inactive: false,
@@ -215,6 +220,14 @@ impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
         {
             self.play_failed(SourceError::Network(
                 "the player did not start the track in time".into(),
+            ));
+        }
+        if self
+            .restarting
+            .is_some_and(|since| since.elapsed() > RESTART_TIMEOUT)
+        {
+            self.lost(SourceError::Network(
+                "the player did not start again in time".into(),
             ));
         }
         self.sink_events();
@@ -521,6 +534,12 @@ impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
         self.superseded.retain(|t| *t != track);
         self.want_paused = false;
         self.sink.set_paused(false);
+        if self.restarting.is_some() {
+            self.away = true;
+            self.anchor.position = seek.unwrap_or_default();
+            self.set_state(PlayerState::Loading { track });
+            return;
+        }
         // Our own leftover at the front of the player's queue would otherwise come
         // up again later, so use it up.
         let command = if self.ahead.front().is_some_and(|(t, ok)| *ok && *t == track) {
@@ -661,7 +680,13 @@ impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
 
     fn remote_event(&mut self, event: RemoteEvent) {
         match event {
-            RemoteEvent::Ready => self.send_volume(),
+            RemoteEvent::Ready => {
+                self.send_volume();
+                if self.restarting.take().is_some() {
+                    self.go_on();
+                }
+            }
+            RemoteEvent::Restarting => self.wait_for_restart(),
             RemoteEvent::Track { id, duration } => self.on_track(id, duration),
             RemoteEvent::Status(status) => self.on_status(status),
             RemoteEvent::Position(position) => self.on_position(position),
@@ -716,31 +741,75 @@ impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
             }
             RemoteEvent::Inactive => {
                 self.inactive = true;
-                if self.pending.is_none() {
+                if self.pending.is_none() && self.restarting.is_none() {
                     self.leave();
                 }
             }
-            RemoteEvent::Lost(error) => {
-                self.inactive = false;
-                self.forget_elsewhere();
-                self.ahead.clear();
-                if self.pending.is_some() {
-                    self.play_refused(error);
-                } else {
-                    if matches!(
-                        self.state,
-                        PlayerState::Playing { .. } | PlayerState::Buffering { .. }
-                    ) {
-                        if let Some(track) = self.state.track().cloned() {
-                            self.emit(PlayerEvent::TrackFailed {
-                                track,
-                                error: error.into(),
-                            });
-                        }
-                    }
-                    self.leave();
-                }
+            RemoteEvent::Lost(error) => self.lost(error),
+        }
+    }
+
+    fn lost(&mut self, error: SourceError) {
+        self.restarting = None;
+        self.inactive = false;
+        self.forget_elsewhere();
+        self.ahead.clear();
+        if self.pending.is_some() {
+            self.play_refused(error);
+            return;
+        }
+        if matches!(
+            self.state,
+            PlayerState::Playing { .. }
+                | PlayerState::Buffering { .. }
+                | PlayerState::Loading { .. }
+        ) {
+            if let Some(track) = self.state.track().cloned() {
+                self.emit(PlayerEvent::TrackFailed {
+                    track,
+                    error: error.into(),
+                });
             }
+        }
+        self.leave();
+    }
+
+    /// Keeps the track and position until the player is back. Unlike after `Lost`, a
+    /// track that plays is shown as loading, not as paused.
+    fn wait_for_restart(&mut self) {
+        self.restarting = Some(Instant::now());
+        self.inactive = false;
+        self.forget_elsewhere();
+        self.ahead.clear();
+        self.superseded.clear();
+        self.loaded = None;
+        self.loaded_at = None;
+        let position = match self.pending.take() {
+            Some(p) => p.seek.unwrap_or_default(),
+            None => self.audible_position(),
+        };
+        self.away = true;
+        self.heard = None;
+        self.anchor.position = position;
+        self.anchor.running = false;
+        self.drop_audio();
+        match self.state.clone() {
+            PlayerState::Playing { track, .. } | PlayerState::Buffering { track, .. } => {
+                self.set_state(PlayerState::Buffering {
+                    track,
+                    pos: position,
+                });
+            }
+            PlayerState::Paused { .. } => self.update_position(position),
+            _ => {}
+        }
+    }
+
+    /// The player is back after `wait_for_restart`.
+    fn go_on(&mut self) {
+        if let PlayerState::Loading { track } | PlayerState::Buffering { track, .. } = &self.state {
+            let position = self.anchor.position;
+            self.play_from(track.clone(), (!position.is_zero()).then_some(position));
         }
     }
 

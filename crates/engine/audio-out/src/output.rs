@@ -389,3 +389,8 @@ impl duckify_domain::ports::OutputSelector for DeviceSwitch {
 pub fn list_devices() -> Result<Vec<String>, OutputError> {
     CpalBackend.devices()
 }
+
+/// Name of the system default output right now.
+pub fn default_device() -> Option<String> {
+    CpalBackend.default_device()
+}

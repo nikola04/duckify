@@ -916,3 +916,76 @@ fn volume_of_a_phone_that_already_plays_is_left_alone() {
     r.report([RemoteEvent::Active]);
     r.expect(RemoteCommand::SetVolume(1.0));
 }
+
+fn seeks_to(r: &Rig, seconds: u64) {
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < deadline {
+        if let Ok(RemoteCommand::Seek(p)) = r.commands.recv_timeout(Duration::from_millis(50)) {
+            assert_eq!(p.as_secs(), seconds);
+            return;
+        }
+    }
+    panic!("no seek");
+}
+
+#[test]
+fn restart_of_the_player_goes_on_at_the_same_position() {
+    let r = rig();
+    r.play(&["a"]);
+    r.start("a");
+    r.player.send(PlayerCommand::Seek(Duration::from_secs(50)));
+    seeks_to(&r, 50);
+    r.report([RemoteEvent::Restarting]);
+    r.wait(|e| {
+        matches!(e, PlayerEvent::StateChanged(PlayerState::Buffering { pos, .. })
+            if pos.as_secs() == 50)
+    });
+    // The new run is not the active device until it is told to play.
+    r.report([RemoteEvent::Inactive, RemoteEvent::Ready]);
+    r.start("a");
+    seeks_to(&r, 50);
+}
+
+#[test]
+fn restart_of_a_paused_player_leaves_it_paused() {
+    let r = rig();
+    r.play(&["a"]);
+    r.start("a");
+    r.player.send(PlayerCommand::Seek(Duration::from_secs(40)));
+    r.player.send(PlayerCommand::Pause);
+    r.expect(RemoteCommand::Pause);
+    r.report([RemoteEvent::Restarting, RemoteEvent::Ready]);
+    // Nothing else: it does not start to play.
+    r.expect(RemoteCommand::SetVolume(1.0));
+    r.silent();
+    r.player.send(PlayerCommand::Resume);
+    r.start("a");
+    seeks_to(&r, 40);
+}
+
+#[test]
+fn what_is_chosen_during_a_restart_waits_for_it() {
+    let r = rig();
+    r.play(&["a", "b"]);
+    r.start("a");
+    r.report([RemoteEvent::Restarting]);
+    r.wait(|e| matches!(e, PlayerEvent::StateChanged(PlayerState::Buffering { .. })));
+    r.player.send(PlayerCommand::Next);
+    r.wait(|e| matches!(e, PlayerEvent::StateChanged(PlayerState::Loading { track }) if *track == id("b")));
+    r.silent();
+    r.report([RemoteEvent::Ready]);
+    r.start("b");
+}
+
+#[test]
+fn player_that_does_not_come_back_leaves_the_track_paused() {
+    let r = rig();
+    r.play(&["a"]);
+    r.start("a");
+    r.report([
+        RemoteEvent::Restarting,
+        RemoteEvent::Lost(SourceError::Other("gone".into())),
+    ]);
+    r.wait(|e| matches!(e, PlayerEvent::TrackFailed { .. }));
+    r.wait(|e| matches!(e, PlayerEvent::StateChanged(PlayerState::Paused { .. })));
+}

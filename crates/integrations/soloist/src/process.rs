@@ -16,7 +16,12 @@ pub(crate) struct Process {
 impl Process {
     /// Call only from a thread that lives as long as the child (Linux ties the child
     /// to the thread that started it).
-    pub(crate) fn start(program: &Path, data: &Path, cache: &Path) -> io::Result<Self> {
+    pub(crate) fn start(
+        program: &Path,
+        data: &Path,
+        cache: &Path,
+        output: Option<&str>,
+    ) -> io::Result<Self> {
         let mut command = Command::new(program);
         command
             .args(["--device-name", crate::DEVICE_NAME])
@@ -25,6 +30,7 @@ impl Process {
             .arg(data)
             .arg("--cache-dir")
             .arg(cache)
+            .args(output.map(|o| ["--audio-device", o]).into_iter().flatten())
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());

@@ -13,6 +13,8 @@
 //! NE radi: dekodiranje, mešanje, jačinu zvuka, logiku reda.
 
 mod device;
+#[cfg(target_os = "windows")]
+mod endpoint;
 pub mod output;
 mod recovery;
 pub mod resample;
@@ -25,5 +27,7 @@ mod fake;
 #[cfg(test)]
 mod tests;
 
-pub use output::{list_devices, AudioOutput, DeviceSwitch, OutputConfig};
+#[cfg(target_os = "windows")]
+pub use endpoint::endpoint_id;
+pub use output::{default_device, list_devices, AudioOutput, DeviceSwitch, OutputConfig};
 pub use resample::{Passthrough, Resampler, RubatoResampler};
