@@ -181,11 +181,7 @@ impl Render for TextField {
             .w_full()
             .h(m.search_height)
             .px(m.space_4 - m.space_1)
-            .rounded(if t.is_windows() {
-                m.radius_lg
-            } else {
-                m.search_height / 2.
-            })
+            .rounded(m.control_radius(m.search_height))
             .bg(c.fill)
             .text_size(m.text_base)
             .when(focused, |d| d.border_1().border_color(c.focus_ring))

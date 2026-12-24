@@ -50,7 +50,7 @@ fn device_row(
         .gap(m.space_4)
         .px(m.space_3)
         .py(m.space_3)
-        .rounded(px(14.))
+        .rounded(m.radius_lg)
         .when(!disabled, |d| {
             d.cursor_pointer().hover(move |s| s.bg(hover))
         })
@@ -60,7 +60,7 @@ fn device_row(
             div()
                 .flex_none()
                 .size(px(36.))
-                .rounded(px(18.))
+                .rounded(m.control_radius(px(36.)))
                 .bg(c.hover)
                 .flex()
                 .items_center()
@@ -106,6 +106,9 @@ fn device_row(
         .into_any_element()
 }
 
+/// Height of a tab.
+const TAB: Pixels = px(32.);
+
 fn tab(
     id: &'static str,
     label: String,
@@ -119,8 +122,9 @@ fn tab(
         .flex_1()
         .flex()
         .justify_center()
-        .py(m.space_2)
-        .rounded(px(16.))
+        .items_center()
+        .h(TAB)
+        .rounded(m.control_radius(TAB))
         .cursor_pointer()
         .text_size(m.text_small)
         .font_weight(if active {
@@ -129,7 +133,7 @@ fn tab(
             FontWeight::NORMAL
         })
         .text_color(if active { c.text } else { c.text_muted })
-        .when(active, |d| d.bg(c.panel))
+        .when(active, |d| d.bg(c.window_bg))
         .child(label)
         .on_click(move |_, w, cx| on_click(w, cx))
         .into_any_element()
@@ -304,7 +308,7 @@ pub fn render(menu: &DevicesMenu, shell: &Entity<ShellVm>, t: &Theme) -> impl In
                 .flex()
                 .gap(m.space_1)
                 .p(m.space_1)
-                .rounded(px(19.))
+                .rounded(m.control_radius(TAB) + m.space_1)
                 .bg(c.hover)
                 .child(tab(
                     "devices-tab-local",

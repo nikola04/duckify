@@ -6,7 +6,10 @@ use crate::vm::{Route, SearchItem, SearchVm};
 use duckify_app::PlayContext;
 use duckify_components::Cover;
 use duckify_theme::Theme;
-use gpui::{div, prelude::*, px, Entity, FontWeight, SharedString};
+use gpui::{div, prelude::*, px, Entity, FontWeight, Pixels, SharedString};
+
+/// Height of an artist chip.
+const ARTIST_CHIP: Pixels = px(34.);
 
 pub fn render(vm: &SearchVm, shell: &Entity<ShellVm>, t: &Theme) -> impl IntoElement {
     let (c, m) = (t.colors, t.metrics.clone());
@@ -124,8 +127,10 @@ pub fn render(vm: &SearchVm, shell: &Entity<ShellVm>, t: &Theme) -> impl IntoEle
                                 shell.update(cx, |s, cx| s.navigate(Route::Artist(id.clone()), cx))
                             })
                             .px(m.space_4)
-                            .py(m.space_2)
-                            .rounded(m.radius_lg)
+                            .h(ARTIST_CHIP)
+                            .flex()
+                            .items_center()
+                            .rounded(m.control_radius(ARTIST_CHIP))
                             .bg(c.fill)
                             .text_size(m.text_base)
                             .text_color(c.text)

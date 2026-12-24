@@ -160,7 +160,7 @@ pub fn render(
             d.child(
                 Cover::new(h.cover_seed, px(56.))
                     .url(h.cover_url)
-                    .radius(m.radius_md),
+                    .radius(m.radius_lg),
             )
             .child(
                 div()
@@ -227,7 +227,7 @@ pub fn render(
         .bg(linear_gradient(
             180.,
             linear_color_stop(c.header_tint, 0.),
-            linear_color_stop(if full { c.panel } else { c.card }, 0.9),
+            linear_color_stop(if full { c.window_bg } else { c.card }, 0.9),
         ))
         .when(!full, |d| d.rounded(m.radius_xl))
         .child(top)

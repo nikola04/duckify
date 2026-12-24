@@ -10,6 +10,8 @@ use gpui::{deferred, div, prelude::*, px, AnyElement, Entity, Pixels, SharedStri
 /// Size of a rail button and its icon.
 const BUTTON: Pixels = px(44.);
 const ICON: Pixels = px(20.);
+/// Height of the label shown next to a rail button.
+const TOOLTIP: Pixels = px(28.);
 
 fn icon(s: NavSection, selected: bool) -> IconName {
     match s {
@@ -23,7 +25,7 @@ fn icon(s: NavSection, selected: bool) -> IconName {
     }
 }
 
-/// One round icon button; the label shows as a tooltip to the right on hover.
+/// One icon button; the label shows as a tooltip to the right on hover.
 fn rail_button(
     section: NavSection,
     selected: bool,
@@ -43,7 +45,7 @@ fn rail_button(
         .items_center()
         .justify_center()
         .size(BUTTON)
-        .rounded(BUTTON / 2.)
+        .rounded(m.control_radius(BUTTON))
         .cursor_pointer()
         .when(selected, |d| d.bg(c.accent))
         .when(!selected, |d| d.hover(move |s| s.bg(hover)))
@@ -57,12 +59,12 @@ fn rail_button(
                 div()
                     .absolute()
                     .left(BUTTON + m.space_3)
-                    .top(BUTTON / 2. - px(14.))
-                    .h(px(28.))
+                    .top((BUTTON - TOOLTIP) / 2.)
+                    .h(TOOLTIP)
                     .px(m.space_4)
                     .flex()
                     .items_center()
-                    .rounded(px(14.))
+                    .rounded(m.control_radius(TOOLTIP))
                     .bg(c.card_hover)
                     .border_1()
                     .border_color(c.separator)
@@ -88,7 +90,7 @@ fn pill(children: Vec<AnyElement>, t: &Theme) -> impl IntoElement {
         .items_center()
         .gap(m.space_3)
         .p(m.space_2)
-        .rounded(BUTTON / 2. + m.space_2)
+        .rounded(m.control_radius(BUTTON) + m.space_2)
         .bg(c.card)
         .children(children)
 }

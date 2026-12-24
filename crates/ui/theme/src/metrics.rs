@@ -38,12 +38,18 @@ pub struct Metrics {
     pub space_8: Pixels,
 
     // --- radijusi ---
+    // One scale for everything with corners, from small to large. Buttons, chips
+    // and fields take theirs from `control_radius`.
+    /// Small covers in rows and the player bar.
     pub radius_sm: Pixels,
-    pub radius_md: Pixels,
+    /// Rows, and covers on tiles.
     pub radius_lg: Pixels,
-    pub radius_bar: Pixels,
-    /// Large cards and panels (home sections).
+    /// Cards and large covers that lie on another card, and popup menus.
+    pub radius_inner: Pixels,
+    /// Cards, panels, dialogs and the player bar.
     pub radius_xl: Pixels,
+    /// Largest corner of a control; `None` = its ends are fully round.
+    pub radius_control: Option<Pixels>,
 
     // --- raspored ---
     pub titlebar_height: Pixels,
@@ -99,11 +105,11 @@ impl Metrics {
                 text_small: px(13.),
                 text_xs: px(12.),
                 text_title: px(20.),
-                radius_sm: px(4.),
-                radius_md: px(4.),
-                radius_lg: px(8.),
-                radius_bar: px(12.),
-                radius_xl: px(12.),
+                radius_sm: px(6.),
+                radius_lg: px(10.),
+                radius_inner: px(12.),
+                radius_xl: px(16.),
+                radius_control: Some(px(10.)),
                 titlebar_height: px(48.),
                 traffic_light_inset: px(0.),
                 caption_button_width: px(46.),
@@ -134,10 +140,10 @@ impl Metrics {
             space_6: px(18.),
             space_8: px(32.),
             radius_sm: px(5.),
-            radius_md: px(7.),
-            radius_lg: px(10.),
-            radius_bar: px(22.),
+            radius_lg: px(12.),
+            radius_inner: px(16.),
             radius_xl: px(22.),
+            radius_control: None,
             titlebar_height: px(52.),
             traffic_light_inset: px(52.),
             sidebar_width: px(76.),
@@ -169,6 +175,15 @@ impl Metrics {
         }
     }
 
+    /// Corner of a button, chip or field of this height. Low ones get a smaller
+    /// corner, so that none of them ends up round next to the others.
+    pub fn control_radius(&self, height: Pixels) -> Pixels {
+        match self.radius_control {
+            Some(largest) => largest.min(height * 0.3),
+            None => height / 2.,
+        }
+    }
+
     /// Prostor koji sadržaj ostavlja ispod sebe da ga traka ne prekrije.
     pub fn bar_clearance(&self) -> Pixels {
         self.bar_height + self.bar_margin_bottom + self.space_3
@@ -195,10 +210,30 @@ mod tests {
         let w = Metrics::for_platform(Platform::Windows);
         let m = Metrics::for_platform(Platform::MacOs);
         assert_eq!(w.text_base, px(15.));
-        assert!(w.radius_lg <= px(8.));
-        assert!(w.radius_sm >= px(4.));
         assert!(m.radius_lg > w.radius_lg);
+        assert!(m.radius_xl > w.radius_xl);
         assert_eq!(w.font_family.as_ref(), "Segoe UI");
+    }
+
+    #[test]
+    fn corners_grow_with_the_surface() {
+        for p in [Platform::MacOs, Platform::Windows, Platform::Linux] {
+            let m = Metrics::for_platform(p);
+            assert!(m.radius_sm < m.radius_lg);
+            assert!(m.radius_lg < m.radius_inner);
+            assert!(m.radius_inner < m.radius_xl);
+        }
+    }
+
+    #[test]
+    fn controls_are_all_round_or_none_is() {
+        let w = Metrics::for_platform(Platform::Windows);
+        let m = Metrics::for_platform(Platform::MacOs);
+        for height in [22., 28., 32., 36., 40., 44.].map(px) {
+            assert_eq!(m.control_radius(height), height / 2.);
+            assert!(w.control_radius(height) < height / 3.);
+            assert!(w.control_radius(height) <= w.radius_lg);
+        }
     }
 
     #[test]

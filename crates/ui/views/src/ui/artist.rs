@@ -8,8 +8,8 @@ use duckify_app::{AppHandle, PlayContext};
 use duckify_components::{Cover, IconName, PillButton, PillStyle};
 use duckify_theme::Theme;
 use gpui::{
-    div, linear_color_stop, linear_gradient, prelude::*, px, AnyElement, Div, Entity, FontWeight,
-    Hsla, Pixels, SharedString,
+    div, linear_color_stop, linear_gradient, prelude::*, AnyElement, Div, Entity, FontWeight, Hsla,
+    Pixels, SharedString,
 };
 
 fn header(vm: &ArtistVm, shell: &Entity<ShellVm>, t: &Theme) -> Div {
@@ -103,7 +103,7 @@ fn album_tile(a: &AlbumCard, shell: &Entity<ShellVm>, t: &Theme) -> AnyElement {
         SharedString::from(format!("album-{}", a.id)),
         Cover::new(a.id.to_string(), TILE)
             .url(a.cover_url.clone())
-            .radius(t.metrics.radius_lg + px(2.)),
+            .radius(t.metrics.radius_lg),
         tile_title(a.name.clone(), t),
         a.subtitle.clone(),
         false,

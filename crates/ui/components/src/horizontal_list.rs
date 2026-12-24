@@ -195,7 +195,7 @@ fn arrow(side: Side, center: Option<Pixels>, state: &Entity<ListState>, t: &Them
         .items_center()
         .justify_center()
         .size(size)
-        .rounded(size / 2.)
+        .rounded(m.control_radius(size))
         .bg(gpui::white())
         .shadow_md()
         .cursor_pointer()

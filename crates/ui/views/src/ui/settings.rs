@@ -9,7 +9,7 @@ use duckify_i18n::{t as t_, Lang};
 use duckify_theme::{AccentPalette, Appearance, Theme};
 use gpui::{
     anchored, deferred, div, point, prelude::*, px, Animation, AnimationExt, App, BoxShadow,
-    Context, Div, Entity, FontWeight, MouseButton, SharedString, Stateful, Window,
+    Context, Div, Entity, FontWeight, MouseButton, Pixels, SharedString, Stateful, Window,
 };
 use std::rc::Rc;
 
@@ -49,7 +49,7 @@ pub(super) fn nav_row(
         .pl(m.space_4 + m.space_1)
         .pr(m.space_3)
         .h(m.pill_height + px(4.))
-        .rounded(m.radius_md)
+        .rounded(m.radius_lg)
         .text_size(m.text_base)
         .focusable()
         .focus(|style| style.bg(c.hover))
@@ -171,6 +171,9 @@ fn account_action(action: &AccountAction, shell: &Entity<ShellVm>, t: &Theme) ->
     }
 }
 
+/// Height of a choice in a dropdown.
+const OPTION: Pixels = px(30.);
+
 /// Shared appearance dropdown for palette and language settings.
 #[allow(clippy::too_many_arguments)]
 fn settings_dropdown(
@@ -199,7 +202,7 @@ fn settings_dropdown(
         .pl(m.space_4)
         .pr(m.space_3)
         .py(m.space_1)
-        .rounded(px(999.))
+        .rounded(m.control_radius(m.pill_height))
         .border_1()
         .border_color(if open { c.accent } else { c.separator })
         .bg(c.hover)
@@ -216,10 +219,10 @@ fn settings_dropdown(
         .mt(m.space_1)
         .min_w(px(160.))
         .p(m.space_2)
-        .rounded(px(20.))
+        .rounded(m.control_radius(OPTION) + m.space_2)
         .border_1()
         .border_color(c.separator)
-        .bg(c.panel)
+        .bg(c.window_bg)
         .on_mouse_down_out(move |_, window, cx| outside(false, window, cx))
         .shadow(vec![BoxShadow {
             color: c.bar_shadow,
@@ -234,8 +237,10 @@ fn settings_dropdown(
             div()
                 .id(format!("{id}-option-{index}"))
                 .px(m.space_3)
-                .py(m.space_1 + px(2.))
-                .rounded(px(999.))
+                .h(OPTION)
+                .flex()
+                .items_center()
+                .rounded(m.control_radius(OPTION))
                 .text_size(m.text_small)
                 .when(index == selected_index, |d| {
                     d.bg(c.selected)
