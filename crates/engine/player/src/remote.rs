@@ -41,6 +41,12 @@ const VOLUME_RETRY: Duration = Duration::from_secs(1);
 const FEED_BEFORE_END: Duration = Duration::from_secs(15);
 const RELEASE_TIMEOUT: Duration = Duration::from_millis(1500);
 
+/// Players keep the volume in steps, so what they report back is rounded. The steps
+/// are even in loudness, thus smaller in gain at low volumes.
+fn same_volume(a: f32, b: f32) -> bool {
+    (a - b).abs() <= 0.04 * a.max(b) + 0.0004
+}
+
 struct Pending {
     track: TrackId,
     since: Instant,
@@ -1040,7 +1046,7 @@ impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
 
     fn on_volume(&mut self, v: f32) {
         let wanted = self.source_volume();
-        if (v - wanted).abs() < 0.015 {
+        if same_volume(v, wanted) {
             if self.releasing.is_some() {
                 self.release_capture();
             }
@@ -1300,5 +1306,22 @@ impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
         let position = self.audible_position();
         self.update_position(position);
         self.emit(PlayerEvent::Position { track, position });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::same_volume;
+
+    #[test]
+    fn rounded_volume_is_the_same_and_a_step_is_not() {
+        let step = 10f32.powf(0.5 / 20.0);
+        let half = step.sqrt();
+        for v in [1.0, 0.25, 0.05] {
+            assert!(same_volume(v, v / half), "{v}");
+            assert!(!same_volume(v, v / step), "{v}");
+        }
+        assert!(same_volume(0.0, 0.0));
+        assert!(!same_volume(0.0, 0.05));
     }
 }

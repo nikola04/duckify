@@ -39,10 +39,9 @@ impl Protocol {
             RemoteCommand::Resume => self.control("play", json!({})),
             RemoteCommand::Pause => self.control("pause", json!({})),
             RemoteCommand::Seek(p) => self.control("seek", json!({ "position_ms": millis(*p) })),
-            RemoteCommand::SetVolume(v) => self.control(
-                "set_volume",
-                json!({ "volume": (v.clamp(0.0, 1.0) * 100.0).round() as u8 }),
-            ),
+            RemoteCommand::SetVolume(v) => {
+                self.control("set_volume", json!({ "volume": percent_from_gain(*v) }))
+            }
             RemoteCommand::Enqueue(id) => {
                 self.control("add_to_queue", json!({ "uri": track_uri(id) }))
             }
@@ -245,9 +244,37 @@ fn status(message: &Value, out: &mut Vec<RemoteEvent>) {
     out.push(RemoteEvent::Status(status));
 }
 
+/// Soloist's volume is not linear: half a decibel per percent down to 10 %, then
+/// an even fade to silence. Ours is the gain itself, so both ways are converted;
+/// sent as they are, most of the slider would be far too quiet.
+/// (Curve as measured by <https://github.com/crmne/spotifast>; Spotify's
+/// documentation does not give it.)
+const FADE_BELOW: f32 = 10.0;
+
+fn gain_from_percent(percent: u64) -> f32 {
+    let percent = percent.min(100) as f32;
+    let curve = |p: f32| 10f32.powf((p - 100.0) / 40.0);
+    if percent >= FADE_BELOW {
+        curve(percent)
+    } else {
+        percent / FADE_BELOW * curve(FADE_BELOW)
+    }
+}
+
+fn percent_from_gain(gain: f32) -> u8 {
+    let gain = gain.clamp(0.0, 1.0);
+    let fade = gain_from_percent(FADE_BELOW as u64);
+    let percent = if gain >= fade {
+        100.0 + 40.0 * gain.log10()
+    } else {
+        gain / fade * FADE_BELOW
+    };
+    percent.round() as u8
+}
+
 fn volume(message: &Value, out: &mut Vec<RemoteEvent>) {
     if let Some(v) = message["volume"].as_u64() {
-        out.push(RemoteEvent::Volume(v.min(100) as f32 / 100.0));
+        out.push(RemoteEvent::Volume(gain_from_percent(v)));
     }
 }
 
@@ -285,13 +312,31 @@ mod tests {
             [json!({"type":"command","command":"play","uri":"spotify:track:abc"})]
         );
         assert_eq!(
-            p.encode(&RemoteCommand::SetVolume(0.505)),
-            [json!({"type":"command","command":"set_volume","volume":51})]
+            p.encode(&RemoteCommand::SetVolume(0.25)),
+            [json!({"type":"command","command":"set_volume","volume":76})]
         );
         assert_eq!(
             p.encode(&RemoteCommand::Seek(Duration::from_secs(30))),
             [json!({"type":"command","command":"seek","position_ms":30000})]
         );
+    }
+
+    #[test]
+    fn volume_follows_the_curve_of_soloist() {
+        for (percent, db) in [(100, 0.0), (72, -14.0), (40, -30.0), (10, -45.0)] {
+            let gain = gain_from_percent(percent);
+            assert!((20.0 * gain.log10() - db).abs() < 0.01, "{percent} %");
+        }
+        assert_eq!(gain_from_percent(0), 0.0);
+        assert_eq!(gain_from_percent(100), 1.0);
+        for percent in 0..=100 {
+            assert_eq!(percent_from_gain(gain_from_percent(percent)), percent as u8);
+        }
+        // Heard level stays within half a step of the one asked for.
+        for gain in [0.01f32, 0.0625, 0.25, 0.5625, 0.81] {
+            let heard = gain_from_percent(percent_from_gain(gain).into());
+            assert!((20.0 * (heard / gain).log10()).abs() < 0.26, "{gain}");
+        }
     }
 
     #[test]
@@ -313,7 +358,7 @@ mod tests {
                 },
                 RemoteEvent::Position(Duration::from_millis(500)),
                 RemoteEvent::Status(RemoteStatus::Paused),
-                RemoteEvent::Volume(0.4),
+                RemoteEvent::Volume(gain_from_percent(40)),
             ]
         );
     }
