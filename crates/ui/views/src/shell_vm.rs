@@ -451,7 +451,6 @@ impl ShellVm {
     /// from the lyrics that fill the window.
     pub fn follow(&mut self, route: Route, cx: &mut Context<Self>) {
         self.menu = None;
-        self.lyrics_full = false;
         self.navigate(route, cx);
         cx.notify();
     }
@@ -652,6 +651,8 @@ impl ShellVm {
 
     /// Učitava podatke za ekran na koji smo upravo stigli.
     fn enter_current(&mut self, cx: &mut Context<Self>) {
+        // Lyrics that fill the window would hide the new screen.
+        self.lyrics_full = false;
         self.retry_lyrics();
         self.ensure_lyrics(cx);
         match self.history.current() {
