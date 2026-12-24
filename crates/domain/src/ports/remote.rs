@@ -14,7 +14,7 @@ pub enum RemoteCommand {
     Pause,
     Resume,
     Seek(Duration),
-    /// 0.0 ..= 1.0
+    /// Gain, 0.0 ..= 1.0. An adapter converts it if its player uses another scale.
     SetVolume(f32),
     /// Play this track after the current one, without a gap.
     Enqueue(TrackId),
@@ -42,6 +42,7 @@ pub enum RemoteEvent {
     Status(RemoteStatus),
     /// Position at the moment the event is read.
     Position(Duration),
+    /// Gain, like in `SetVolume`.
     Volume(f32),
     /// Quality of the loaded track; `None` = not known (yet).
     Quality(Option<AudioQuality>),
