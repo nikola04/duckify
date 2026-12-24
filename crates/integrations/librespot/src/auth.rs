@@ -85,7 +85,7 @@ impl LibrespotAuth {
     /// Returns whether the Web API should use it; otherwise the playback token is used.
     async fn connect_web_api(
         &self,
-        web: &TokenManager,
+        web: &Arc<TokenManager>,
         playback_account: &str,
     ) -> Result<bool, AuthError> {
         if web.is_forbidden() {

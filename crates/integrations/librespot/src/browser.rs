@@ -11,7 +11,7 @@ use crate::http;
 use duckify_domain::ports::{AuthEvent, BrowserPrompt};
 use duckify_domain::AuthError;
 use librespot_oauth::OAuthToken;
-use oauth2::basic::{BasicClient, BasicErrorResponse, BasicTokenResponse};
+use oauth2::basic::{BasicClient, BasicErrorResponse, BasicErrorResponseType, BasicTokenResponse};
 use oauth2::{
     AuthUrl, AuthorizationCode, ClientId, CsrfToken, PkceCodeChallenge, RedirectUrl, RefreshToken,
     RequestTokenError, Scope, TokenResponse, TokenUrl,
@@ -314,12 +314,15 @@ fn map_exchange<E: std::error::Error + 'static>(
 }
 
 /// Spotify's refusal means the saved login is no longer valid; anything else (no
-/// network, an answer from something in between) keeps it.
+/// network, an answer from something in between, trouble on Spotify's side) keeps it.
 fn map_refresh<E: std::error::Error + 'static>(
     e: RequestTokenError<E, BasicErrorResponse>,
 ) -> AuthError {
     match e {
-        RequestTokenError::ServerResponse(e) => {
+        // `Extension`: not a refusal but `server_error`, `temporarily_unavailable`...
+        RequestTokenError::ServerResponse(e)
+            if !matches!(e.error(), BasicErrorResponseType::Extension(_)) =>
+        {
             tracing::warn!(error = %e, "Spotify rejected the refresh token");
             AuthError::InvalidCredentials
         }
@@ -330,7 +333,6 @@ fn map_refresh<E: std::error::Error + 'static>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use oauth2::basic::BasicErrorResponseType;
     use std::sync::{Arc, Mutex};
     use tokio::io::AsyncReadExt;
 
@@ -364,9 +366,11 @@ mod tests {
             None,
         ));
         assert_eq!(map_refresh(rejected), AuthError::InvalidCredentials);
+        let busy = BasicErrorResponseType::Extension("temporarily_unavailable".into());
         for offline in [
             Error::Request(std::io::Error::other("no network")),
             Error::Other("not JSON".into()),
+            Error::ServerResponse(BasicErrorResponse::new(busy, None, None)),
         ] {
             assert!(matches!(map_refresh(offline), AuthError::Network(_)));
         }
