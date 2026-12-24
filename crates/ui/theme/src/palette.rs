@@ -108,11 +108,12 @@ impl Palette {
             (AccentPalette::Orange, Appearance::Light) => {
                 (0xc2410c, 0xc2410c, 0xc2410c, 0xffeee5, 0xffffff)
             }
+            // The green of the title on the "Avengers: Doomsday" poster.
             (AccentPalette::Doomsday, Appearance::Dark) => {
-                (0x36d399, 0x6ee7b7, 0x36d399, 0x18382d, 0x071d13)
+                (0x37822f, 0x6cbf62, 0x37822f, 0x16291a, 0xffffff)
             }
             (AccentPalette::Doomsday, Appearance::Light) => {
-                (0x047857, 0x047857, 0x047857, 0xe5f5ed, 0xffffff)
+                (0x2d5e27, 0x2d5e27, 0x2d5e27, 0xe8f1e6, 0xffffff)
             }
         };
         self.accent = c((accent << 8) | 0xff);
