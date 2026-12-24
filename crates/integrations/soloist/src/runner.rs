@@ -179,7 +179,14 @@ impl Runner {
             Process::start(&program, &data, &self.config.cache_dir, output.as_deref())?;
         self.pid.set(process.id());
         let end = match self.reachable(&mut process, &data, rx) {
-            Ok(port) => self.connected(&mut process, port, output.as_deref(), rx),
+            Ok(port) => match self.connected(&mut process, port, output.as_deref(), rx) {
+                // It may stop by itself when its output is gone.
+                Err(End::Failed(error)) if self.output() != output => {
+                    tracing::info!(%error, "stopped with its output, starting Soloist again");
+                    Ok(End::NewOutput)
+                }
+                end => end,
+            },
             // Without the output it may start; if not, that run says why.
             Err(End::Failed(error)) if output.is_some() => {
                 tracing::warn!(%error, "Soloist did not start with the chosen output");
@@ -604,5 +611,15 @@ exec sleep 600
         *output.lock().unwrap() = Some("third".into());
         let _third = accept();
         assert_eq!(outputs(), "first\nsecond\n\nthird\n");
+
+        // An output that is gone may take the program down with it.
+        let _ = player.poll();
+        *output.lock().unwrap() = None;
+        let pid = std::fs::read_to_string(root.join("data/pid")).unwrap();
+        let killed = std::process::Command::new("kill").arg(pid.trim()).status();
+        assert!(killed.unwrap().success());
+        let _default = accept();
+        assert_eq!(outputs(), "first\nsecond\n\nthird\n\n");
+        assert_eq!(player.poll(), [RemoteEvent::Restarting]);
     }
 }

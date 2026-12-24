@@ -6,6 +6,7 @@ use crate::events::Events;
 use duckify_domain::ports::{AccessToken, AuthEvent, SecretStore};
 use duckify_domain::AuthError;
 use librespot_oauth::OAuthToken;
+use std::future::Future;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
@@ -120,12 +121,9 @@ impl TokenManager {
     ///
     /// The browser opens only when there is no saved login or Spotify rejected it.
     /// A network error is returned as is, so starting offline does not open the browser.
-    pub(crate) async fn obtain(&self) -> Result<OAuthToken, AuthError> {
-        let _flight = self.flight.lock().await;
-        if let Some(t) = self.fresh().await {
-            return Ok(t);
-        }
-        match self.restore().await {
+    pub(crate) async fn obtain(self: &Arc<Self>) -> Result<OAuthToken, AuthError> {
+        let this = self.clone();
+        match to_the_end(async move { this.saved().await }).await {
             Ok(Some(t)) => return Ok(t),
             Ok(None) => tracing::info!(key = self.secret_key, "no saved login, opening browser"),
             Err(AuthError::InvalidCredentials) => {
@@ -139,6 +137,7 @@ impl TokenManager {
                 return Err(e);
             }
         }
+        let _flight = self.flight.lock().await;
         let request = browser::Login {
             client_id: &self.client_id,
             port: self.port,
@@ -151,6 +150,16 @@ impl TokenManager {
         tracing::info!(key = self.secret_key, "browser login done");
         self.store(token.clone()).await;
         Ok(token)
+    }
+
+    /// The current token, or one for the saved login; `None` = there is no login.
+    async fn saved(&self) -> Result<Option<OAuthToken>, AuthError> {
+        let _flight = self.flight.lock().await;
+        // Another caller may have refreshed it while this one waited.
+        if let Some(t) = self.fresh().await {
+            return Ok(Some(t));
+        }
+        self.restore().await
     }
 
     /// The token in memory, if it is not about to expire.
@@ -190,10 +199,15 @@ impl TokenManager {
     }
 
     /// A valid token; refreshes it if it is about to expire.
-    pub(crate) async fn valid(&self) -> Result<OAuthToken, AuthError> {
+    pub(crate) async fn valid(self: &Arc<Self>) -> Result<OAuthToken, AuthError> {
         if let Some(t) = self.fresh().await {
             return Ok(t);
         }
+        let this = self.clone();
+        to_the_end(async move { this.renew().await }).await
+    }
+
+    async fn renew(&self) -> Result<OAuthToken, AuthError> {
         let _flight = self.flight.lock().await;
         // Another caller may have refreshed it while this one waited.
         if let Some(t) = self.fresh().await {
@@ -252,6 +266,17 @@ impl TokenManager {
             .delete(self.secret_key)
             .map_err(|e| AuthError::Other(e.to_string()))
     }
+}
+
+/// Does the work even if the caller goes away meanwhile (another search typed, another
+/// page opened). With a new refresh token the old one stops working, so an answer that
+/// nobody saves would end the login.
+async fn to_the_end<T: Send + 'static>(
+    work: impl Future<Output = Result<T, AuthError>> + Send + 'static,
+) -> Result<T, AuthError> {
+    tokio::spawn(work)
+        .await
+        .unwrap_or_else(|e| Err(AuthError::Other(e.to_string())))
 }
 
 /// `OAuthToken` → domain `AccessToken`.
@@ -371,10 +396,39 @@ mod tests {
         let sink = log.clone();
         events.set(Arc::new(move |e| sink.lock().unwrap().push(e)));
         let m = TokenManager::for_session(&LibrespotConfig::default(), Arc::new(Broken), events);
+        let m = Arc::new(m);
         m.store(token("a")).await;
         m.store(token("b")).await;
         assert_eq!(*log.lock().unwrap(), [AuthEvent::NotSaved]);
         assert!(m.valid().await.is_ok());
         assert!(m.clear().await.is_err());
+    }
+
+    /// Regression: a search typed over while the token was being refreshed dropped the
+    /// answer, and with it the only refresh token that still worked.
+    #[tokio::test]
+    async fn refresh_goes_on_after_its_caller_is_gone() {
+        let proxy = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let config = LibrespotConfig {
+            proxy: Some(format!("http://{}", proxy.local_addr().unwrap())),
+            ..LibrespotConfig::default()
+        };
+        let store = Mem::default();
+        store.set(REFRESH_TOKEN_KEY, "saved").unwrap();
+        let m = TokenManager::for_session(&config, Arc::new(store), Arc::default());
+        let m = Arc::new(m);
+
+        let mut asked = Box::pin(m.valid());
+        let request = tokio::select! {
+            r = proxy.accept() => r.unwrap().0,
+            _ = &mut asked => panic!("answered before Spotify did"),
+        };
+        drop(asked);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(m.flight.try_lock().is_err(), "the refresh was dropped");
+        // It ends with the answer, here a broken connection.
+        drop(request);
+        let ended = tokio::time::timeout(Duration::from_secs(5), m.flight.lock()).await;
+        assert!(ended.is_ok());
     }
 }

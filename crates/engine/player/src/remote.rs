@@ -775,11 +775,11 @@ impl<R: RemotePlayer, O: AudioSink> RemoteEngine<R, O> {
     }
 
     /// Keeps the track and position until the player is back. Unlike after `Lost`, a
-    /// track that plays is shown as loading, not as paused.
+    /// track that plays is shown as loading, not as paused, and another device that
+    /// plays stays shown: it goes on without the player here.
     fn wait_for_restart(&mut self) {
         self.restarting = Some(Instant::now());
         self.inactive = false;
-        self.forget_elsewhere();
         self.ahead.clear();
         self.superseded.clear();
         self.loaded = None;

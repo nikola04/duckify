@@ -989,3 +989,26 @@ fn player_that_does_not_come_back_leaves_the_track_paused() {
     r.wait(|e| matches!(e, PlayerEvent::TrackFailed { .. }));
     r.wait(|e| matches!(e, PlayerEvent::StateChanged(PlayerState::Paused { .. })));
 }
+
+#[test]
+fn restart_of_the_player_does_not_concern_another_device() {
+    let r = queue_on_the_phone(&["a", "b"], RepeatMode::Off);
+    r.player
+        .send(PlayerCommand::Enqueue(vec![QueueItem::new(id("x"))]));
+    r.report([RemoteEvent::Restarting]);
+    let gone = |e: &PlayerEvent| matches!(e, PlayerEvent::Elsewhere(None));
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(!r.events.try_iter().any(|e| gone(&e)));
+    // The buttons are for the phone all the time.
+    r.player.send(PlayerCommand::Pause);
+    r.wait(|e| *e == PlayerEvent::ControlElsewhere(ConnectCommand::Pause));
+    r.player.send(PlayerCommand::Resume);
+    r.wait(|e| *e == PlayerEvent::ControlElsewhere(ConnectCommand::Play));
+
+    while r.commands.try_recv().is_ok() {}
+    r.report([RemoteEvent::Inactive, RemoteEvent::Ready]);
+    std::thread::sleep(Duration::from_millis(1100));
+    phone_near_end(&r);
+    fed(&r, "x");
+    r.silent();
+}
