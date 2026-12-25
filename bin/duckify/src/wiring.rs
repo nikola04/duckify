@@ -19,6 +19,7 @@ use duckify_storage::{
 };
 use duckify_views::vm::{EqProfile, EqProfiles};
 use duckify_webapi::{Cached, RateLimited, ReqwestTransport, Retrying, WebApiCatalog};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -144,6 +145,8 @@ pub type Outputs = Option<Arc<dyn OutputSelector>>;
 /// Settings' view of the player choice.
 pub struct Engine {
     selected: Mutex<Backend>,
+    /// A new user has not picked the player yet.
+    undecided: AtomicBool,
     normalization: Mutex<Normalization>,
     /// Only when this run plays through Soloist.
     soloist: Option<duckify_soloist::SoloistControl>,
@@ -162,10 +165,20 @@ impl duckify_views::EngineHook for Engine {
             Backend::Librespot
         };
         *self.selected.lock().unwrap_or_else(|p| p.into_inner()) = backend;
-        let r = ConfigStore::system().and_then(|s| s.update(|c| c.backend = backend));
+        self.undecided.store(false, Ordering::Relaxed);
+        let r = ConfigStore::system().and_then(|s| {
+            s.update(|c| {
+                c.backend = backend;
+                c.ask_player = false;
+            })
+        });
         if let Err(e) = r {
             tracing::warn!(error = %e, "player choice not saved");
         }
+    }
+
+    fn undecided(&self) -> bool {
+        self.undecided.load(Ordering::Relaxed)
     }
 
     fn normalization(&self) -> Normalization {
@@ -564,6 +577,21 @@ pub fn load_config() -> (Config, Option<AppPaths>) {
     (cfg, paths)
 }
 
+/// Whoever has neither settings nor a cache starts Duckify for the first time, and is to
+/// be asked which player to use. Written down, so that it is asked also if this run ends
+/// before the answer. Has to come before [`build`], which opens the cache.
+pub fn note_new_user(cfg: &mut Config, paths: Option<&AppPaths>) {
+    let new = paths.is_some_and(|p| !p.config_file().exists() && !p.cache_file().exists());
+    if !new || !duckify_soloist::supported() {
+        return;
+    }
+    cfg.ask_player = true;
+    let store = paths.map(|p| ConfigStore::new(p.config_file()));
+    if let Some(Err(e)) = store.map(|s| s.update(|c| c.ask_player = true)) {
+        tracing::warn!(error = %e, "question about the player not saved");
+    }
+}
+
 /// Refresh tokens and the proxy password go to the system keyring, never to a file. One
 /// store for all: it writes everything it holds at once.
 pub fn secrets() -> Arc<KeyringSecretStore> {
@@ -607,6 +635,7 @@ pub fn build(
     let soloist = start_soloist(args, &cfg, paths.as_ref(), proxy, device)?;
     let engine = Engine {
         selected: Mutex::new(cfg.backend),
+        undecided: AtomicBool::new(cfg.ask_player),
         normalization: Mutex::new(cfg.audio.normalization),
         captures: soloist
             .as_ref()
@@ -865,6 +894,30 @@ mod tests {
         assert_eq!(clear_songs(&paths, None), Ok(()));
         assert_eq!(std::fs::read_dir(&paths.cache_dir).unwrap().count(), 0);
         assert!(pairing.is_dir());
+    }
+
+    #[test]
+    fn only_a_new_user_is_asked_for_the_player() {
+        let asked = |prepare: fn(&AppPaths)| {
+            let dir = tempfile::tempdir().unwrap();
+            let paths = AppPaths::under(dir.path());
+            prepare(&paths);
+            let mut cfg = Config::default();
+            note_new_user(&mut cfg, Some(&paths));
+            let saved = ConfigStore::new(paths.config_file()).load().unwrap();
+            assert_eq!(saved.ask_player, cfg.ask_player);
+            cfg.ask_player
+        };
+        assert_eq!(asked(|_| ()), duckify_soloist::supported());
+        // Never changed a setting, but has used Duckify.
+        assert!(!asked(|p| {
+            std::fs::create_dir_all(&p.cache_dir).unwrap();
+            std::fs::write(p.cache_file(), "").unwrap();
+        }));
+        assert!(!asked(|p| {
+            std::fs::create_dir_all(&p.config_dir).unwrap();
+            std::fs::write(p.config_file(), "version = 1\n").unwrap();
+        }));
     }
 
     /// Whoever had the old Bass boost must land on the one Settings offers.

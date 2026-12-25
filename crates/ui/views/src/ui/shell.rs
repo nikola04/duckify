@@ -1,8 +1,8 @@
 //! Glavni prozor: sidebar + sadržaj + desni panel + tanka donja traka, i prečice.
 
 use super::{
-    artist, auth, devices, home, lyrics, menu, mini_player, notices, player_bar, queue, search,
-    settings, sidebar, soloist_setup, track_list, update,
+    artist, auth, devices, home, lyrics, menu, mini_player, notices, player_bar, player_choice,
+    queue, search, settings, sidebar, soloist_setup, track_list, update,
 };
 use crate::shell_vm::{LyricsState, ShellVm, SEEK_STEP};
 use crate::vm::{
@@ -232,6 +232,8 @@ pub struct Shell {
     last_auth: Option<(crate::vm::AuthDialogVm, Option<std::time::Instant>)>,
     /// The same for the setup guide of Soloist.
     last_setup: Option<(crate::vm::SetupDialogVm, Option<std::time::Instant>)>,
+    /// The same for the choice of the player.
+    last_choice: Option<(crate::vm::PlayerChoiceVm, Option<std::time::Instant>)>,
     /// The same for the dialog about a new version.
     last_update: Option<(crate::vm::UpdateDialogVm, Option<std::time::Instant>)>,
     settings_scroll: gpui::ScrollHandle,
@@ -284,6 +286,7 @@ impl Shell {
             last_menu: None,
             last_auth: None,
             last_setup: None,
+            last_choice: None,
             last_update: None,
             engine_anchor: gpui::ScrollAnchor::for_handle(settings_scroll.clone()),
             settings_scroll,
@@ -480,6 +483,13 @@ impl Shell {
             self.vm.update(cx, |s, cx| s.setup_action(action, cx));
             return;
         }
+        if self.vm.read(cx).player_choice(cx).is_some() {
+            // Neither player is the main one, so Enter picks nothing.
+            if !confirm {
+                self.vm.update(cx, |s, cx| s.choose_player(false, cx));
+            }
+            return;
+        }
         if let Some(d) = self.vm.read(cx).update_dialog(cx) {
             let button = if confirm { d.primary } else { d.cancel };
             if let Some((_, action)) = button {
@@ -521,6 +531,7 @@ impl Render for Shell {
             let vm = self.vm.read(cx);
             (vm.auth_dialog().is_some() && !matches!(self.last_auth, Some((_, None))))
                 || (vm.setup_dialog().is_some() && !matches!(self.last_setup, Some((_, None))))
+                || (vm.player_choice(cx).is_some() && !matches!(self.last_choice, Some((_, None))))
                 || (vm.update_dialog(cx).is_some() && !matches!(self.last_update, Some((_, None))))
         };
         if opened {
@@ -606,6 +617,22 @@ impl Render for Shell {
                 (p < 1.).then(|| {
                     window.request_animation_frame();
                     soloist_setup::render(d, Some(p), &shell_vm, &t, cx)
+                })
+            }
+            _ => None,
+        };
+        if let Some(d) = vm.player_choice(cx) {
+            self.last_choice = Some((d, None));
+        } else if let Some((_, at @ None)) = &mut self.last_choice {
+            *at = Some(std::time::Instant::now());
+        }
+        let choice_dialog = match &self.last_choice {
+            Some((d, None)) => Some(player_choice::render(d, None, &shell_vm, &t, cx)),
+            Some((d, Some(at))) if !cx.reduce_motion() => {
+                let p = at.elapsed().as_secs_f32() / MENU_OUT_SECS;
+                (p < 1.).then(|| {
+                    window.request_animation_frame();
+                    player_choice::render(d, Some(p), &shell_vm, &t, cx)
                 })
             }
             _ => None,
@@ -1081,6 +1108,7 @@ impl Render for Shell {
         .children(popup)
         .children(auth_dialog)
         .children(setup_dialog)
+        .children(choice_dialog)
         .children(update_dialog)
     }
 }

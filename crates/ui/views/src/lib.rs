@@ -117,6 +117,8 @@ pub trait EngineHook: Send + Sync {
     /// The saved choice; used from the next start.
     fn selected(&self) -> bool;
     fn select(&self, soloist: bool);
+    /// A new user is still to be asked which player to use; `select` answers it.
+    fn undecided(&self) -> bool;
     /// How Soloist evens out the loudness of songs; the built-in player does not.
     fn normalization(&self) -> duckify_domain::Normalization;
     /// Saves it; a Soloist that runs takes it over at once.
