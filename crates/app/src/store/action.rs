@@ -83,4 +83,6 @@ pub enum Action {
     /// Short confirmation shown as a small toast.
     Toast(String),
     DismissNotice(u64),
+    /// No window is open: what the closed screens showed is let go.
+    ScreensClosed,
 }

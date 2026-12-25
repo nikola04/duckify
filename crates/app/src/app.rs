@@ -4,8 +4,8 @@ use crate::bus::EventBus;
 use crate::error::AppError;
 use crate::handle::AppHandle;
 use crate::services::{
-    ArtistService, AutoplayService, LibraryService, ListCache, PlayerService, SearchService,
-    SessionService, SignOutHook,
+    ArtistService, AutoplayService, ClearHook, LibraryService, ListCache, PlayerService,
+    SearchService, SessionService,
 };
 use crate::store::spawn_store;
 use duckify_domain::ports::{
@@ -58,7 +58,7 @@ pub struct AppBuilder<S, O, C, A> {
     store: Option<Arc<dyn KeyValueStore>>,
     remote: Option<Remote>,
     recommendations: Option<Arc<dyn Recommendations>>,
-    on_sign_out: Option<SignOutHook>,
+    clear_api_cache: Option<ClearHook>,
 }
 
 /// Another program that plays instead of the `TrackSource`.
@@ -114,9 +114,10 @@ where
         self
     }
 
-    /// Runs after a logout, for account data kept outside the app (Web API cache).
-    pub fn on_sign_out(mut self, f: SignOutHook) -> Self {
-        self.on_sign_out = Some(f);
+    /// Clears the Web API cache, which the app can't see: after a logout, and when
+    /// memory is freed.
+    pub fn clear_api_cache(mut self, f: ClearHook) -> Self {
+        self.clear_api_cache = Some(f);
         self
     }
 
@@ -188,7 +189,13 @@ where
                 .run(),
             ),
             tokio::spawn(
-                SessionService::new(session_rx, self.auth, bus.clone(), self.on_sign_out).run(),
+                SessionService::new(
+                    session_rx,
+                    self.auth,
+                    bus.clone(),
+                    self.clear_api_cache.clone(),
+                )
+                .run(),
             ),
         ];
 
@@ -201,6 +208,7 @@ where
             state,
             bus,
             suggests: self.recommendations.is_some(),
+            clear_api_cache: self.clear_api_cache,
             mute_volume: Arc::default(),
         };
         Ok(App {
@@ -235,7 +243,7 @@ impl App {
             store: None,
             remote: None,
             recommendations: None,
-            on_sign_out: None,
+            clear_api_cache: None,
         }
     }
 

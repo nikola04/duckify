@@ -297,6 +297,49 @@ async fn reopened_list_shows_cached_version_at_once() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn freed_memory_keeps_the_queue_and_lists_open_from_disk() {
+    let store = Arc::new(MemKv::default());
+    let app = app_with_store(store.clone());
+    let h = app.handle();
+    h.open_playlist("p1".into());
+    let s = until(&h, |s| s.library.open.as_ref().is_some_and(|l| l.complete)).await;
+    let tracks = s.library.open.unwrap().tracks;
+    h.play(&tracks, 0, PlayContext::Playlist("p1".into()));
+    h.search("pesma");
+    let before = until(&h, |s| {
+        s.search.results.is_some() && s.playback.status == PlaybackStatus::Playing
+    })
+    .await;
+
+    h.free_memory();
+    let s = until(&h, |s| s.library.open.is_none()).await;
+    assert!(s.search.results.is_none());
+    assert_eq!(s.queue, before.queue);
+    assert_eq!(s.tracks, before.tracks);
+    assert!(s.playback.is_playing());
+
+    h.open_playlist("p1".into());
+    let s = until(&h, |s| s.library.open.is_some()).await;
+    assert!(
+        s.library.open.unwrap().complete,
+        "read from the disk at once"
+    );
+
+    // A list that is only on disk is still one the user can clear.
+    h.free_memory();
+    h.clear_list_cache();
+    let saved = || store.0.lock().unwrap().contains_key("list:playlist:p1");
+    let cleared = async {
+        while saved() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(5), cleared)
+        .await
+        .expect("still on disk");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn unlike_in_open_saved_list_stays_unliked() {
     let app = app();
     let h = app.handle();

@@ -693,7 +693,7 @@ pub fn build(
     let mut builder = App::builder(source, output, catalog, auth)
         .player_config(player)
         .recommendations(Arc::new(recommendations))
-        .on_sign_out(Arc::new(move || account_cache.clear()));
+        .clear_api_cache(Arc::new(move || account_cache.clear()));
     // Keš na disku: liste za trenutni prikaz i sesija plejera (bez tajni).
     if let Some(p) = &paths {
         match RedbStore::open(p.cache_file()) {

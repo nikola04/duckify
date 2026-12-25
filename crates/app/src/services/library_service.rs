@@ -42,7 +42,8 @@ fn cache_key(source: &ListSource) -> String {
 /// Keš celih lista: u memoriji, i (ako je dat) na disku da preživi restart.
 #[derive(Clone, Default)]
 pub struct ListCache {
-    memory: Arc<Mutex<HashMap<String, CachedList>>>,
+    /// `None` = used since the start, but now only on disk.
+    memory: Arc<Mutex<HashMap<String, Option<CachedList>>>>,
     disk: Option<Arc<dyn KeyValueStore>>,
 }
 
@@ -56,7 +57,7 @@ impl ListCache {
 
     pub fn get(&self, source: &ListSource) -> Option<CachedList> {
         let key = cache_key(source);
-        if let Some(l) = self.memory.lock().ok()?.get(&key) {
+        if let Some(Some(l)) = self.memory.lock().ok()?.get(&key) {
             return Some(l.clone());
         }
         let bytes = self.disk.as_ref()?.get(&key).ok()??;
@@ -69,7 +70,7 @@ impl ListCache {
             list.version = None;
         }
         if let Ok(mut m) = self.memory.lock() {
-            m.insert(key, list.clone());
+            m.insert(key, Some(list.clone()));
         }
         Some(list)
     }
@@ -111,6 +112,16 @@ impl ListCache {
         }
     }
 
+    /// Leaves the lists only on disk; without one they stay.
+    fn free_memory(&self) {
+        if self.disk.is_none() {
+            return;
+        }
+        if let Ok(mut m) = self.memory.lock() {
+            m.values_mut().for_each(|l| *l = None);
+        }
+    }
+
     /// Forgets every list used since the start (memory and disk), the playlist list
     /// and the liked songs.
     /// Other lists on disk expire by themselves ([`LIST_CACHE_TTL`]).
@@ -144,7 +155,7 @@ impl ListCache {
             }
         }
         if let Ok(mut m) = self.memory.lock() {
-            m.insert(key, list);
+            m.insert(key, Some(list));
         }
     }
 }
@@ -174,6 +185,8 @@ pub enum LibraryRequest {
     Save(Vec<TrackId>),
     Unsave(Vec<TrackId>),
     ClearCache,
+    /// The open list is closed and cached ones stay only on disk.
+    FreeMemory,
     LoadDevices,
     /// Continue with `tracks`, the first at `position`, on a Connect device (none =
     /// move the account's current playback there).
@@ -613,6 +626,15 @@ where
             }
             LibraryRequest::LoadMore(source) => self.load_more(source),
             LibraryRequest::ClearCache => self.cache.clear(),
+            LibraryRequest::FreeMemory => {
+                if let Some(t) = self.open_task.take() {
+                    t.abort();
+                }
+                if let Ok(mut c) = self.cursor.lock() {
+                    *c = None;
+                }
+                self.cache.free_memory();
+            }
             LibraryRequest::LoadDevices => {
                 self.bus.publish(Action::ConnectLoading);
                 let (c, bus) = (self.catalog.clone(), self.bus.clone());

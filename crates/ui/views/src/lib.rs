@@ -13,6 +13,7 @@
 
 #[cfg(any(target_os = "macos", test))]
 mod app_menu;
+mod background;
 mod cover_colors;
 mod shell_vm;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
@@ -301,6 +302,7 @@ pub fn run(app: AppHandle, mut hooks: Hooks) {
             .detach();
         }
         bind_keys(app.clone(), cx);
+        background::install(app.clone(), cx);
         #[cfg(target_os = "macos")]
         app_menu::install(app.clone(), cx);
         #[cfg(any(target_os = "macos", target_os = "windows"))]

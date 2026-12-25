@@ -17,15 +17,15 @@ pub enum SessionRequest {
     Logout,
 }
 
-/// Called after a logout, before the state changes (clears caches the app can't see).
-pub type SignOutHook = Arc<dyn Fn() + Send + Sync>;
+/// Clears caches the app can't see. After a logout it runs before the state changes.
+pub type ClearHook = Arc<dyn Fn() + Send + Sync>;
 
 pub struct SessionService<A: AuthProvider> {
     inbox: mpsc::UnboundedReceiver<SessionRequest>,
     auth: Arc<A>,
     bus: EventBus,
     events: mpsc::UnboundedReceiver<AuthEvent>,
-    on_sign_out: Option<SignOutHook>,
+    clear_api_cache: Option<ClearHook>,
     logged_in: bool,
 }
 
@@ -34,7 +34,7 @@ impl<A: AuthProvider + 'static> SessionService<A> {
         inbox: mpsc::UnboundedReceiver<SessionRequest>,
         auth: Arc<A>,
         bus: EventBus,
-        on_sign_out: Option<SignOutHook>,
+        clear_api_cache: Option<ClearHook>,
     ) -> Self {
         let (tx, events) = mpsc::unbounded_channel();
         auth.observe(Arc::new(move |e| {
@@ -45,7 +45,7 @@ impl<A: AuthProvider + 'static> SessionService<A> {
             auth,
             bus,
             events,
-            on_sign_out,
+            clear_api_cache,
             logged_in: false,
         }
     }
@@ -130,7 +130,7 @@ impl<A: AuthProvider + 'static> SessionService<A> {
         self.logged_in = false;
         self.status(SessionStatus::LoggingOut);
         let r = self.auth.logout().await;
-        if let Some(f) = &self.on_sign_out {
+        if let Some(f) = &self.clear_api_cache {
             f();
         }
         self.bus.publish(Action::SignedOut);

@@ -14,4 +14,4 @@ pub use autoplay_service::AutoplayService;
 pub use library_service::{LibraryRequest, LibraryService, ListCache};
 pub use player_service::PlayerService;
 pub use search_service::SearchService;
-pub use session_service::{SessionRequest, SessionService, SignOutHook};
+pub use session_service::{ClearHook, SessionRequest, SessionService};

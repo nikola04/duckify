@@ -3,7 +3,7 @@
 //! Sve metode su neblokirajuće i mogu da se zovu iz bilo koje niti (i iz GPUI-ja).
 
 use crate::bus::EventBus;
-use crate::services::{ArtistRequest, LibraryRequest, SessionRequest};
+use crate::services::{ArtistRequest, ClearHook, LibraryRequest, SessionRequest};
 use crate::store::{Action, AppState};
 use duckify_domain::{AlbumId, ArtistId, PlaylistId, Track, TrackId};
 use duckify_player::{
@@ -23,6 +23,7 @@ pub struct AppHandle {
     pub(crate) state: watch::Receiver<AppState>,
     pub(crate) bus: EventBus,
     pub(crate) suggests: bool,
+    pub(crate) clear_api_cache: Option<ClearHook>,
     /// Volume to unmute to: on this computer, and on the other device that plays.
     pub(crate) mute_volume: Arc<Mutex<[Option<f32>; 2]>>,
 }
@@ -305,6 +306,17 @@ impl AppHandle {
     pub fn clear_list_cache(&self) {
         self.lib(LibraryRequest::ClearCache);
         let _ = self.artist.send(ArtistRequest::ClearCache);
+    }
+
+    /// For when no window is open: lets go of everything that was only shown. The
+    /// queue and what is on disk stay, so lists open again without a request.
+    pub fn free_memory(&self) {
+        self.bus.publish(Action::ScreensClosed);
+        self.lib(LibraryRequest::FreeMemory);
+        let _ = self.artist.send(ArtistRequest::FreeMemory);
+        if let Some(clear) = &self.clear_api_cache {
+            clear();
+        }
     }
 
     pub fn save_tracks(&self, ids: Vec<TrackId>) {

@@ -3,8 +3,8 @@
 
 use duckify_theme::{cover_gradient, ActiveTheme};
 use gpui::{
-    div, hsla, img, linear_color_stop, linear_gradient, prelude::*, App, Global, ObjectFit, Pixels,
-    SharedString, Window,
+    div, hsla, img, linear_color_stop, linear_gradient, prelude::*, App, Entity, Global, ObjectFit,
+    Pixels, RetainAllImageCache, SharedString, Window,
 };
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -18,6 +18,28 @@ pub struct Covers(pub Arc<CoverLookup>);
 pub type CoverLookup = dyn Fn(&str) -> Option<PathBuf> + Send + Sync;
 
 impl Global for Covers {}
+
+/// Decoded covers, shared by all windows. GPUI's own cache would keep them until the
+/// app quits; this one can be let go.
+struct CoverImages(Entity<RetainAllImageCache>);
+
+impl Global for CoverImages {}
+
+fn cover_images(cx: &mut App) -> Entity<RetainAllImageCache> {
+    if let Some(images) = cx.try_global::<CoverImages>() {
+        return images.0.clone();
+    }
+    let images = RetainAllImageCache::new(cx);
+    cx.set_global(CoverImages(images.clone()));
+    images
+}
+
+/// Lets go of the decoded covers; they are read from the disk again when shown.
+pub fn release_cover_images(cx: &mut App) {
+    if cx.has_global::<CoverImages>() {
+        cx.remove_global::<CoverImages>();
+    }
+}
 
 #[derive(IntoElement)]
 pub struct Cover {
@@ -74,6 +96,7 @@ impl RenderOnce for Cover {
             .when_some(path, |d, p| {
                 d.child(
                     img(p)
+                        .image_cache(&cover_images(cx))
                         .size_full()
                         .rounded(radius)
                         .object_fit(ObjectFit::Cover),
