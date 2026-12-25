@@ -14,6 +14,7 @@ mod horizontal_list;
 mod icon;
 mod slider;
 mod spinner;
+mod text_edit;
 mod text_field;
 mod track_row;
 
@@ -25,7 +26,10 @@ pub use horizontal_list::HorizontalList;
 pub use icon::{Icon, IconAssets, IconName, SPOTIFY_ICON_PATH};
 pub use slider::ThinSlider;
 pub use spinner::Spinner;
-pub use text_field::{TextField, TextFieldEvent, TEXT_FIELD_CONTEXT};
+pub use text_field::{
+    text_field_key_bindings, Copy, Cut, Paste, SelectAll, TextField, TextFieldEvent,
+    TEXT_FIELD_CONTEXT,
+};
 pub use track_row::{columns, TrackRow, TrackRowData};
 
 use gpui::{App, Window};

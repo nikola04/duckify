@@ -394,7 +394,7 @@ pub fn render(
     );
 
     let p = t.platform.shortcut_prefix();
-    let shortcuts: [(SharedString, String); 7] = [
+    let shortcuts: [(SharedString, String); 8] = [
         (t_("shortcuts.space").into(), t_("shortcuts.play_pause")),
         ("← / →".into(), t_("shortcuts.seek")),
         (format!("{p}F").into(), t_("shortcuts.search")),
@@ -409,6 +409,7 @@ pub fn render(
             },
             t_("shortcuts.mini_player"),
         ),
+        (format!("{p},").into(), t_("settings.title")),
     ];
 
     div()

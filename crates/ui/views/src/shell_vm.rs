@@ -1456,6 +1456,8 @@ impl ShellVm {
     pub fn set_language(&mut self, lang: duckify_i18n::Lang, cx: &mut Context<Self>) {
         self.lang_menu_open = false;
         duckify_i18n::set_lang(lang);
+        #[cfg(target_os = "macos")]
+        crate::app_menu::refresh(cx);
         if let Some(hooks) = cx.try_global::<crate::Hooks>() {
             if let Some(save) = &hooks.save_language {
                 save(lang);

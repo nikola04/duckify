@@ -9,9 +9,10 @@ use crate::vm::{
     ArtistCard, ArtistVm, NowPlayingVm, QueueVm, Route, SearchVm, SettingsVm, SidebarVm,
     TrackListVm,
 };
-use duckify_app::AppState;
+use duckify_app::{AppHandle, AppState};
 use duckify_components::{
-    IconButton, IconName, TextField, TextFieldEvent, WindowCaption, TEXT_FIELD_CONTEXT,
+    text_field_key_bindings, IconButton, IconName, TextField, TextFieldEvent, WindowCaption,
+    TEXT_FIELD_CONTEXT,
 };
 use duckify_domain::{Track, TrackId};
 use duckify_theme::{ActiveTheme, PlatformChrome, Theme};
@@ -35,6 +36,7 @@ actions!(
         PreviousTrack,
         FocusSearch,
         OpenSaved,
+        OpenSettings,
         ToggleMiniPlayer,
         GoBack,
         GoForward,
@@ -71,8 +73,9 @@ pub fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("space", TogglePlayback, Some(&no_input)),
         KeyBinding::new("right", SeekForward, Some(&no_input)),
         KeyBinding::new("left", SeekBackward, Some(&no_input)),
-        KeyBinding::new(sec!("right"), NextTrack, Some(SHELL_CONTEXT)),
-        KeyBinding::new(sec!("left"), PreviousTrack, Some(SHELL_CONTEXT)),
+        // In a text field these move the cursor.
+        KeyBinding::new(sec!("right"), NextTrack, Some(&no_input)),
+        KeyBinding::new(sec!("left"), PreviousTrack, Some(&no_input)),
         KeyBinding::new(sec!("f"), FocusSearch, Some(SHELL_CONTEXT)),
         KeyBinding::new(sec!("l"), OpenSaved, Some(SHELL_CONTEXT)),
         KeyBinding::new(sec!("shift-m"), ToggleMiniPlayer, Some(SHELL_CONTEXT)),
@@ -81,14 +84,51 @@ pub fn key_bindings() -> Vec<KeyBinding> {
     ]
 }
 
-pub fn bind_keys(cx: &mut App) {
+pub fn bind_keys(app: AppHandle, cx: &mut App) {
     cx.bind_keys(key_bindings());
+    cx.bind_keys(text_field_key_bindings());
+    // Also from the mini player, so not in the hands of the full window.
+    cx.bind_keys([KeyBinding::new(sec!(","), OpenSettings, None)]);
+    cx.on_action(move |_: &OpenSettings, cx| {
+        in_main_window(app.clone(), cx, |shell, _, cx| {
+            shell.navigate(Route::Settings, cx)
+        });
+    });
     cx.on_action(|_: &Quit, cx| cx.quit());
 
     #[cfg(target_os = "macos")]
     cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
     #[cfg(target_os = "windows")]
     cx.bind_keys([KeyBinding::new("alt-f4", Quit, None)]);
+}
+
+/// Shows the full window, opened if needed, and runs `f` in it.
+pub fn in_main_window(
+    app: AppHandle,
+    cx: &mut App,
+    f: impl FnOnce(&mut Shell, &mut Window, &mut Context<Shell>) + 'static,
+) {
+    // A window that is handling the shortcut can be changed only once it is done with it.
+    cx.defer(move |cx| {
+        let opened = crate::main_window(cx);
+        let opening = opened
+            .is_none()
+            .then(|| crate::open_main_window(app.clone(), cx));
+        cx.spawn(async move |cx| {
+            let window = match opening {
+                Some(opening) => opening.await.ok(),
+                None => opened,
+            };
+            if let Some(window) = window {
+                let _ = window.update(cx, |shell, window, cx| {
+                    window.activate_window();
+                    f(shell, window, cx);
+                });
+            }
+        })
+        .detach();
+        cx.activate(true);
+    });
 }
 
 /// Ista deljena kolekcija (poredi se adresa, ne sadržaj). Stanje pravi novu samo
@@ -199,6 +239,8 @@ pub struct Shell {
     engine_anchor: gpui::ScrollAnchor,
     /// Opening of Settings by the setup guide that was already scrolled for.
     setup_scrolled: Option<std::time::Instant>,
+    /// Settings are to open at "About", which is at their end.
+    about_wanted: bool,
     _subs: Vec<Subscription>,
 }
 
@@ -246,6 +288,7 @@ impl Shell {
             engine_anchor: gpui::ScrollAnchor::for_handle(settings_scroll.clone()),
             settings_scroll,
             setup_scrolled: None,
+            about_wanted: false,
             _subs: subs,
         }
     }
@@ -452,6 +495,17 @@ impl Shell {
         self.vm.update(cx, |s, cx| s.auth_action(action, cx));
     }
 
+    pub fn navigate(&mut self, route: Route, cx: &mut Context<Self>) {
+        self.vm.update(cx, |s, cx| s.navigate(route, cx));
+    }
+
+    #[cfg(any(target_os = "macos", test))]
+    pub fn show_about(&mut self, cx: &mut Context<Self>) {
+        self.about_wanted = true;
+        self.navigate(Route::Settings, cx);
+        cx.notify();
+    }
+
     fn focus_search(&mut self, _: &FocusSearch, window: &mut Window, cx: &mut Context<Self>) {
         self.vm.update(cx, |s, cx| s.navigate(Route::Search, cx));
         let handle = self.search.read(cx).focus_handle(cx);
@@ -575,6 +629,8 @@ impl Render for Shell {
         if route != Route::Settings {
             self.settings_scroll
                 .set_offset(gpui::point(Pixels::ZERO, Pixels::ZERO));
+        } else if std::mem::take(&mut self.about_wanted) {
+            self.settings_scroll.scroll_to_bottom();
         }
         let rename_field = self.rename_field.clone();
         let rename = rename_field.as_ref().map(|(id, f)| (*id, f));

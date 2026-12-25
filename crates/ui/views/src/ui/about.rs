@@ -6,7 +6,7 @@ use duckify_i18n::{t as t_, tf};
 use duckify_theme::Theme;
 use gpui::{div, prelude::*, Div, FontWeight};
 
-const REPOSITORY: &str = "https://github.com/nikola04/duckify";
+pub const REPOSITORY: &str = "https://github.com/nikola04/duckify";
 
 pub fn render(t: &Theme) -> Div {
     let (c, m) = (t.colors, t.metrics.clone());
