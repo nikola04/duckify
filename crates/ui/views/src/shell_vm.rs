@@ -448,7 +448,7 @@ impl ShellVm {
         match action {
             SetupAction::Restart => cx.restart(),
             // The dialog stays with its instructions until Soloist is paired.
-            SetupAction::OpenSpotify => cx.open_url("spotify:"),
+            SetupAction::OpenSpotify => Self::open_spotify(cx),
             SetupAction::OpenSettings => {
                 self.setup.close();
                 self.setup_marked = Some(Instant::now());
@@ -457,6 +457,26 @@ impl ShellVm {
             SetupAction::Close => self.setup.close(),
         }
         cx.notify();
+    }
+
+    fn open_spotify(cx: &mut Context<Self>) {
+        // Another player may have taken over `spotify:` links, and only Spotify can pair.
+        #[cfg(target_os = "macos")]
+        cx.spawn(async move |_, cx| {
+            let open = || {
+                std::process::Command::new("/usr/bin/open")
+                    .args(["-b", "com.spotify.client"])
+                    .status()
+                    .is_ok_and(|s| s.success())
+            };
+            let opened = cx.background_executor().spawn(async move { open() }).await;
+            if !opened {
+                cx.update(|cx| cx.open_url("spotify:"));
+            }
+        })
+        .detach();
+        #[cfg(not(target_os = "macos"))]
+        cx.open_url("spotify:");
     }
 
     pub fn setup_marked(&self) -> Option<Instant> {
