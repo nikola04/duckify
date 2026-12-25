@@ -47,6 +47,8 @@ pub struct UpdateConfig {
     pub automatic: bool,
     /// Whether this version may be installed right after the start, without a question.
     pub at_start: AtStart,
+    /// Called once the new version is in place, before `Status::Installed`. May block.
+    pub installed: Box<dyn Fn() + Send + Sync>,
 }
 
 pub type AtStart = Box<dyn Fn(&str) -> bool + Send + Sync>;
@@ -321,11 +323,14 @@ impl Updater {
         self.changed();
         let (dir, name) = (self.0.config.dir.clone(), release.package_name());
         let version = release.version.to_string();
+        let this = self.clone();
         tokio::task::spawn_blocking(move || {
             std::fs::create_dir_all(&dir)?;
             let file = dir.join(name);
             std::fs::write(&file, package)?;
-            install::install(&file, &dir, &version)
+            install::install(&file, &dir, &version)?;
+            (this.0.config.installed)();
+            Ok(())
         })
         .await
         .map_err(|e| UpdateError::Install(e.to_string()))?
@@ -385,6 +390,7 @@ mod tests {
             proxy: Some(reqwest::Proxy::all("http://127.0.0.1:9").unwrap()),
             automatic: true,
             at_start: Box::new(|version| version == "1.1.0"),
+            installed: Box::new(|| ()),
         };
         let u = Updater::new(config, Handle::current());
         u.state().status = status;

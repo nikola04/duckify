@@ -1,10 +1,13 @@
 #!/bin/sh
 # Make Duckify's own self-signed code signing certificate, once.
 #
-# Why: macOS Keychain remembers "Always Allow" by the app's signature. An ad-hoc
-# signature changes with every build, so every new release asks for the password
-# again. Signed with the same certificate, every release has the same designated
-# requirement, and the password is asked once, ever.
+# Why: signed with the same certificate, every release has the same designated
+# requirement, so macOS sees one app and not a new one each time. The key also signs
+# the packages for the updater (scripts/update-key.sh).
+#
+# Keychain still wants the password for each new build, because it trusts only Apple's
+# certificates across builds. Updates from inside the app avoid that: the old version
+# gives the login to the new one (bin/duckify/src/handover.rs).
 #
 # It does not replace a paid Developer ID: Gatekeeper still warns on first open.
 #
@@ -12,7 +15,8 @@
 # Then on GitHub (Settings → Secrets and variables → Actions) add:
 #   MACOS_SIGN_P12           contents of duckify-sign.p12.base64
 #   MACOS_SIGN_P12_PASSWORD  the password this script prints
-# Keep the .p12 somewhere safe: a new certificate means one more password prompt.
+# Keep the .p12 somewhere safe: with a new certificate, installed versions refuse the
+# next update and it has to be downloaded by hand.
 set -eu
 
 out="${1:-.}"

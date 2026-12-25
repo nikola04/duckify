@@ -2,7 +2,7 @@
 
 use crate::wiring::Args;
 use duckify_app::{AppHandle, PlaybackStatus, SessionStatus};
-use duckify_storage::{AppPaths, ConfigStore, UpdatesConfig};
+use duckify_storage::{AppPaths, ConfigStore, KeyringSecretStore, UpdatesConfig};
 use duckify_update::{Available, Status, UpdateConfig, Updater};
 use duckify_views::{NewVersion, UpdateHook, UpdateStatus};
 use std::sync::Arc;
@@ -20,6 +20,7 @@ pub fn hook(
     rt: Handle,
     app: AppHandle,
     proxy: Option<reqwest::Proxy>,
+    secrets: Arc<KeyringSecretStore>,
     changed: UnboundedSender<()>,
 ) -> Option<Arc<dyn UpdateHook>> {
     if args.demo && SOURCE.is_none() {
@@ -43,6 +44,7 @@ pub fn hook(
                 // Not written down means it could repeat at every start.
                 && save(|u| u.attempted = Some(version.to_owned()))
         }),
+        installed: Box::new(move || crate::handover::give(&secrets)),
     };
     let updater = Updater::new(config, rt);
     updater.on_change(move || {
