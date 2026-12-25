@@ -89,6 +89,22 @@ pub enum QualityTier {
     VeryHigh,
 }
 
+/// Loudness that songs are brought to; the levels are those of the Spotify app.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Normalization {
+    /// Every song as loud as it was mastered.
+    #[default]
+    Off,
+    Quiet,
+    Normal,
+    Loud,
+}
+
+impl Normalization {
+    pub const ALL: [Self; 4] = [Self::Off, Self::Quiet, Self::Normal, Self::Loud];
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1,6 +1,7 @@
 //! The Soloist child process. It must never outlive Duckify: while its audio is
 //! captured it runs at full level, silenced only by the tap that ends with us.
 
+use duckify_domain::Normalization;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::Path;
 use std::process::{Child, Command, ExitStatus, Stdio};
@@ -21,6 +22,7 @@ impl Process {
         data: &Path,
         cache: &Path,
         output: Option<&str>,
+        normalization: Normalization,
     ) -> io::Result<Self> {
         let mut command = Command::new(program);
         command
@@ -31,6 +33,7 @@ impl Process {
             .arg("--cache-dir")
             .arg(cache)
             .args(output.map(|o| ["--audio-device", o]).into_iter().flatten())
+            .args(normalization_args(program, normalization))
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -53,6 +56,41 @@ impl Process {
     pub(crate) fn exited(&mut self) -> io::Result<Option<ExitStatus>> {
         self.child.try_wait()
     }
+}
+
+const NORMALIZATION: &str = "--volume-normalization";
+
+/// Without the option Soloist evens out the loudness of songs, which makes most of
+/// them quieter than they were mastered. Builds before 2.1.0 may refuse an option they
+/// do not know, so it is given only to one that lists it.
+fn normalization_args(program: &Path, normalization: Normalization) -> Vec<&'static str> {
+    let mut command = Command::new(program);
+    command.arg("--help").stdin(Stdio::null());
+    #[cfg(windows)]
+    tie::prepare(&mut command);
+    match command.output() {
+        Ok(help) if lists_normalization(&help.stdout) || lists_normalization(&help.stderr) => {
+            let mode = match normalization {
+                Normalization::Off => "off",
+                Normalization::Quiet => "quiet",
+                Normalization::Normal => "normal",
+                Normalization::Loud => "loud",
+            };
+            vec![NORMALIZATION, mode]
+        }
+        Ok(_) => {
+            tracing::info!("this Soloist build has no choice of volume normalization");
+            Vec::new()
+        }
+        Err(error) => {
+            tracing::warn!(%error, "Soloist's options not read");
+            Vec::new()
+        }
+    }
+}
+
+fn lists_normalization(help: &[u8]) -> bool {
+    String::from_utf8_lossy(help).contains(NORMALIZATION)
 }
 
 /// Hands the API key to Soloist, which keeps it in its data folder. Through stdin,
@@ -265,4 +303,29 @@ mod tie {
     }
     pub(super) fn prepare(_: &mut std::process::Command) {}
     pub(super) fn reaped() {}
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    fn program(dir: &Path, help: &str) -> std::path::PathBuf {
+        let path = dir.join("soloist");
+        std::fs::write(&path, format!("#!/bin/sh\necho '{help}'\n")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+        path
+    }
+
+    #[test]
+    fn normalization_is_chosen_only_where_the_build_can() {
+        let dir = tempfile::tempdir().unwrap();
+        let new = program(dir.path(), "  --volume-normalization MODE  off, quiet, ...");
+        let args = |program: &Path, mode| normalization_args(program, mode);
+        assert_eq!(args(&new, Normalization::Off), [NORMALIZATION, "off"]);
+        assert_eq!(args(&new, Normalization::Loud), [NORMALIZATION, "loud"]);
+        let old = program(dir.path(), "  --initial-volume N");
+        assert!(args(&old, Normalization::Off).is_empty());
+        assert!(args(&dir.path().join("missing"), Normalization::Off).is_empty());
+    }
 }

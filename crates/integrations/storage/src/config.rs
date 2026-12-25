@@ -7,6 +7,7 @@
 //!
 //! [audio]
 //! buffer_ms = 200
+//! normalization = "off"               # off | quiet | normal | loud (Soloist only)
 //! # device = "MacBook Air Speakers"   # bez ovoga: podrazumevani uređaj sistema
 //!
 //! [crossfade]
@@ -29,7 +30,7 @@
 //! [`ConfigStore::proxy`] never turns a mistake into "no proxy".
 
 use crate::paths::AppPaths;
-use duckify_domain::StorageError;
+use duckify_domain::{Normalization, StorageError};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -95,6 +96,8 @@ pub struct AudioConfig {
     /// Equalizer band gains in dB (32 Hz … 16 kHz); empty = flat.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub eq_gains: Vec<f32>,
+    /// Only Soloist can do it; the built-in player never normalizes.
+    pub normalization: Normalization,
 }
 
 impl AudioConfig {
@@ -109,6 +112,7 @@ impl Default for AudioConfig {
             device: None,
             eq_enabled: false,
             eq_gains: Vec::new(),
+            normalization: Normalization::default(),
         }
     }
 }
@@ -585,6 +589,7 @@ mod tests {
                 device: Some("Zvučnici".into()),
                 eq_enabled: true,
                 eq_gains: vec![3.0, 0.0, -1.5],
+                normalization: Normalization::Loud,
             },
             crossfade: CrossfadeConfig {
                 enabled: false,

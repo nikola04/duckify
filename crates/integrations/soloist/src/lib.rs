@@ -25,7 +25,7 @@ mod rate;
 mod runner;
 
 use duckify_domain::ports::{AudioCapture, RemoteCommand, RemoteEvent, RemotePlayer};
-use duckify_domain::SourceError;
+use duckify_domain::{Normalization, SourceError};
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex};
@@ -65,6 +65,7 @@ pub struct SoloistConfig {
     pub proxy: Option<reqwest::Proxy>,
     /// Where Soloist plays by itself; `None` = always the system default output.
     pub output: Option<OutputDevice>,
+    pub normalization: Normalization,
 }
 
 /// Gives the system's identifier of the output to play on, `None` for the system
@@ -134,6 +135,7 @@ enum Msg {
     Command(RemoteCommand),
     /// New key, or try again with the current one.
     Restart(Option<String>),
+    Normalization(Normalization),
     Shutdown,
 }
 
@@ -156,6 +158,11 @@ impl SoloistControl {
 
     pub fn retry(&self) {
         let _ = self.tx.send(Msg::Restart(None));
+    }
+
+    /// Soloist takes it only when it starts, so it starts again and goes on from there.
+    pub fn set_normalization(&self, normalization: Normalization) {
+        let _ = self.tx.send(Msg::Normalization(normalization));
     }
 
     /// Called from the runner thread whenever `status` changes.
@@ -222,6 +229,7 @@ pub fn start(config: SoloistConfig, runtime: tokio::runtime::Handle) -> std::io:
     let pid = capture::Pid::default();
     let capture = capture::open(pid.clone());
     let runner = runner::Runner {
+        started_with: config.normalization,
         config,
         new_key: None,
         refused_output: None,
