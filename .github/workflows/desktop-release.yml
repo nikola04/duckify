@@ -198,9 +198,10 @@ jobs:
           MACOS_SIGN_P12: ${{ secrets.MACOS_SIGN_P12 }}
           MACOS_SIGN_P12_PASSWORD: ${{ secrets.MACOS_SIGN_P12_PASSWORD }}
         run: |
-          list="Duckify-$RELEASE_TAG-update.txt"
+          list=SHASUMS256.txt
           (cd release-assets && sha256sum "Duckify-$RELEASE_TAG-macos.dmg" \
-            "Duckify-$RELEASE_TAG-windows-x64.zip" > "$list")
+            "Duckify-$RELEASE_TAG-windows-x64.zip" \
+            "Duckify-$RELEASE_TAG-windows-x64-setup.exe" > "$list")
           scripts/update-key.sh sign "release-assets/$list"
 
       - name: Publish GitHub prerelease
@@ -216,5 +217,5 @@ jobs:
             release-assets/Duckify-${{ github.ref_name }}-windows-x64.zip.sha256
             release-assets/Duckify-${{ github.ref_name }}-windows-x64-setup.exe
             release-assets/Duckify-${{ github.ref_name }}-windows-x64-setup.exe.sha256
-            release-assets/Duckify-${{ github.ref_name }}-update.txt
-            release-assets/Duckify-${{ github.ref_name }}-update.txt.sig
+            release-assets/SHASUMS256.txt
+            release-assets/SHASUMS256.txt.sig

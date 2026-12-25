@@ -21,7 +21,7 @@ source="http://127.0.0.1:$port"
 old=0.0.1
 new=0.0.2
 dmg="Duckify-v$new-macos.dmg"
-list="Duckify-v$new-update.txt"
+list=SHASUMS256.txt
 
 stop() {
     # Only processes of this test: its app, and the server whose number was saved.

@@ -6,6 +6,10 @@ use serde::Deserialize;
 
 const LATEST: &str = "https://api.github.com/repos/nikola04/duckify/releases/latest";
 const RELEASES: &str = "https://github.com/nikola04/duckify/releases";
+/// Hashes of the packages, and the signature of that list. The names must not change:
+/// installed versions look for them in every newer release.
+const MANIFEST: &str = "SHASUMS256.txt";
+const SIGNATURE: &str = "SHASUMS256.txt.sig";
 const MAX_ANSWER: usize = 2 * 1024 * 1024;
 const MAX_MANIFEST: usize = 64 * 1024;
 const MAX_PACKAGE: usize = 300 * 1024 * 1024;
@@ -71,7 +75,7 @@ impl Release {
         format!("{}/tag/{}", self.base, self.tag)
     }
 
-    /// The names carry the version, so a signed manifest is good for one release only.
+    /// The name carries the version, so a signed manifest is good for one release only.
     pub fn package_name(&self) -> String {
         let end = if cfg!(windows) {
             "windows-x64.zip"
@@ -81,32 +85,22 @@ impl Release {
         format!("Duckify-{}-{end}", self.tag)
     }
 
-    fn manifest_name(&self) -> String {
-        format!("Duckify-{}-update.txt", self.tag)
-    }
-
-    fn signature_name(&self) -> String {
-        format!("{}.sig", self.manifest_name())
-    }
-
     /// Has everything that is needed to verify and install it.
     pub fn installable(&self) -> bool {
         let names = [
             self.package_name(),
-            self.manifest_name(),
-            self.signature_name(),
+            MANIFEST.to_owned(),
+            SIGNATURE.to_owned(),
         ];
         names.iter().all(|n| self.files.contains(n))
     }
 
     pub async fn manifest(&self, client: &reqwest::Client) -> Result<Vec<u8>, UpdateError> {
-        self.file(client, &self.manifest_name(), MAX_MANIFEST, |_| ())
-            .await
+        self.file(client, MANIFEST, MAX_MANIFEST, |_| ()).await
     }
 
     pub async fn signature(&self, client: &reqwest::Client) -> Result<Vec<u8>, UpdateError> {
-        self.file(client, &self.signature_name(), MAX_MANIFEST, |_| ())
-            .await
+        self.file(client, SIGNATURE, MAX_MANIFEST, |_| ()).await
     }
 
     /// `progress` gets 0..=100.
@@ -182,9 +176,9 @@ mod tests {
     #[test]
     fn needs_the_signature_to_be_installable() {
         let mut r = Release::for_test("v1.2.3", &[]);
-        r.files = vec![r.package_name(), r.manifest_name()];
+        r.files = vec![r.package_name(), "SHASUMS256.txt".into()];
         assert!(!r.installable());
-        r.files.push("Duckify-v1.2.3-update.txt.sig".into());
+        r.files.push("SHASUMS256.txt.sig".into());
         assert!(r.installable());
     }
 }
