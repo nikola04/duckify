@@ -295,7 +295,7 @@ mod tests {
     fn neighbouring_boosts_do_not_clip() {
         // Loud music, "bass" preset and the extreme setting: the boosts add up.
         for gains in [
-            [6.0, 5.0, 4.0, 2.0, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0],
+            [5.0, 4.5, 3.5, 1.5, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0],
             [EQ_MAX_DB; 10],
         ] {
             for freq in [32.0, 45.0, 64.0, 90.0, 125.0, 700.0, 1000.0] {

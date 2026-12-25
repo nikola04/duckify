@@ -220,6 +220,42 @@ fn entries(kind: &MenuKind, shell: &Entity<ShellVm>, cx: &App) -> Vec<Entry> {
                 ),
             ]
         }
+        MenuKind::EqProfile(name) => {
+            let (s2, old, name) = (s.clone(), name.clone(), name.clone());
+            vec![
+                Entry::Item(
+                    Item::new(t("sidebar.rename"), move |window, cx| {
+                        s.update(cx, |s, cx| s.start_eq_name(Some(old.clone()), window, cx))
+                    })
+                    .icon(IconName::Pencil),
+                ),
+                Entry::Item(
+                    Item::new(t("eq.delete"), move |_, cx| {
+                        s2.update(cx, |s, cx| s.ask_delete_eq_profile(name.clone(), cx))
+                    })
+                    .icon(IconName::Trash)
+                    .danger()
+                    .keep(),
+                ),
+            ]
+        }
+        MenuKind::DeleteEqProfile(name) => {
+            let (s2, name) = (s.clone(), name.clone());
+            vec![
+                Entry::Note(duckify_i18n::tf("menu.delete_confirm", &[("name", &name)])),
+                Entry::Item(
+                    Item::new(t("menu.delete"), move |_, cx| {
+                        s.update(cx, |s, cx| s.delete_eq_profile(&name, cx))
+                    })
+                    .icon(IconName::Trash)
+                    .hint(t("eq.delete_hint"))
+                    .danger(),
+                ),
+                Entry::Item(Item::new(t("menu.cancel"), move |_, cx| {
+                    s2.update(cx, |s, cx| s.close_menu(cx))
+                })),
+            ]
+        }
         MenuKind::QueueTrack { location } => vec![remove_queue_item(&s, location.clone())],
         MenuKind::Track {
             track,

@@ -3,15 +3,20 @@
 
 use crate::cover_colors::CoverColors;
 use crate::vm::{
-    AuthAction, AuthDialog, AuthDialogVm, History, LibraryLayout, Route, SetupAction,
-    SetupDialogVm, SoloistSetup, UpdateAction, UpdateDialogVm, UpdatePrompt,
+    AuthAction, AuthDialog, AuthDialogVm, EqMatch, EqNameProblem, EqProfiles, History,
+    LibraryLayout, Route, SetupAction, SetupDialogVm, SoloistSetup, UpdateAction, UpdateDialogVm,
+    UpdatePrompt,
 };
 use crate::{EngineStatus, UpdateStatus};
 use duckify_app::{AppHandle, AppState, PlayContext, PlaybackStatus, QueueLocation, SessionStatus};
+use duckify_components::{TextField, TextFieldEvent};
 use duckify_domain::ports::OutputSelector;
 use duckify_domain::{AuthError, PlaylistId, Track, TrackId};
 use duckify_theme::{AccentPalette, Appearance, Theme};
-use gpui::{ClipboardItem, Context, Pixels, Point, Subscription, Task};
+use gpui::{
+    AppContext, ClipboardItem, Context, Entity, Focusable, Pixels, Point, Subscription, Task,
+    Window,
+};
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
@@ -49,6 +54,8 @@ pub struct ShellVm {
     /// Pending write of equalizer settings (replaced on every change).
     eq_save: Option<Task<()>>,
     eq_transition_id: u64,
+    /// An equalizer profile is being named.
+    eq_naming: Option<EqNaming>,
     cache_bytes: Option<u64>,
     /// Mouse is over the collapsed volume in the bottom bar (the slider shows).
     volume_hover: bool,
@@ -82,6 +89,15 @@ const VOLUME_ANIM_SECS: f32 = 0.2;
 /// Soloist may say "not paired" for a moment before it reads who it is paired with.
 const PAIR_WAIT: Duration = Duration::from_secs(2);
 
+/// Name of an equalizer profile being typed, until it is saved.
+pub struct EqNaming {
+    /// The profile that gets another name; `None` = the bands become a new one.
+    renamed: Option<String>,
+    pub field: Entity<TextField>,
+    pub problem: Option<String>,
+    _sub: Subscription,
+}
+
 /// Lyrics of one song.
 #[derive(Clone, Debug, PartialEq)]
 pub enum LyricsState {
@@ -107,6 +123,10 @@ pub enum MenuKind {
     /// "Delete playlist?" asked in place of the playlist menu.
     DeletePlaylist(PlaylistId),
     Folder(u64),
+    /// One of the user's equalizer profiles, by name.
+    EqProfile(String),
+    /// "Delete profile?" asked in place of its menu.
+    DeleteEqProfile(String),
     Track {
         track: Box<Track>,
         /// The playlist the row belongs to (offers "Remove from this playlist").
@@ -250,6 +270,10 @@ fn dir_size(path: &std::path::Path) -> u64 {
         .sum()
 }
 
+fn eq_not_saved(error: String) -> String {
+    duckify_i18n::tf("eq.not_saved", &[("error", &error)])
+}
+
 impl ShellVm {
     pub fn new(app: AppHandle, cx: &mut Context<Self>) -> Self {
         let mut rx = app.subscribe();
@@ -287,6 +311,7 @@ impl ShellVm {
             lyrics_full: false,
             eq_save: None,
             eq_transition_id: 0,
+            eq_naming: None,
             cache_bytes: None,
             volume_hover: false,
             volume_drag: false,
@@ -623,6 +648,7 @@ impl ShellVm {
         if let Some(eq) = Self::eq_hook(cx) {
             if eq.enabled() != on {
                 self.eq_transition_id = self.eq_transition_id.wrapping_add(1);
+                self.eq_naming = None;
             }
             eq.set_enabled(on);
         }
@@ -647,6 +673,130 @@ impl ShellVm {
                 .await;
             eq.save();
         }));
+        cx.notify();
+    }
+
+    /// Applies a profile and turns the equalizer on.
+    pub fn pick_eq(&mut self, profile: &EqMatch, cx: &mut Context<Self>) {
+        let Some(eq) = Self::eq_hook(cx) else {
+            return;
+        };
+        let (gains, own) = match profile {
+            EqMatch::Preset(i) => (crate::vm::EQ_PRESETS[*i].1.to_vec(), None),
+            EqMatch::Own(name) => match eq.profiles().get(name) {
+                Some(p) => (p.gains.clone(), Some(name.clone())),
+                None => return,
+            },
+        };
+        self.eq_naming = None;
+        eq.select_profile(own);
+        let gains: Vec<_> = gains.into_iter().enumerate().collect();
+        self.set_eq_gains(&gains, cx);
+        self.set_eq_enabled(true, cx);
+    }
+
+    pub fn eq_naming(&self) -> Option<&EqNaming> {
+        self.eq_naming.as_ref()
+    }
+
+    /// Asks for the name of a new profile, or another one for `renamed`.
+    pub fn start_eq_name(
+        &mut self,
+        renamed: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.menu = None;
+        let field = cx.new(|cx| {
+            let mut f = TextField::new(cx, duckify_i18n::t("eq.name_hint")).without_icon();
+            f.set_text(renamed.clone().unwrap_or_default(), cx);
+            f
+        });
+        let sub = cx.subscribe(&field, |vm, _, e: &TextFieldEvent, cx| match e {
+            TextFieldEvent::Changed(_) => {
+                if let Some(n) = &mut vm.eq_naming {
+                    n.problem = None;
+                }
+                cx.notify();
+            }
+            TextFieldEvent::Submitted(_) => vm.finish_eq_name(cx),
+        });
+        field.read(cx).focus_handle(cx).focus(window, cx);
+        self.eq_naming = Some(EqNaming {
+            renamed,
+            field,
+            problem: None,
+            _sub: sub,
+        });
+        cx.notify();
+    }
+
+    pub fn cancel_eq_name(&mut self, cx: &mut Context<Self>) {
+        self.eq_naming = None;
+        cx.notify();
+    }
+
+    /// Saves the typed name; if that is not possible, says why and keeps the field.
+    pub fn finish_eq_name(&mut self, cx: &mut Context<Self>) {
+        let (Some(eq), Some(naming)) = (Self::eq_hook(cx), &mut self.eq_naming) else {
+            return;
+        };
+        let name = naming.field.read(cx).text().to_string();
+        let mut profiles = eq.profiles();
+        let named = match &naming.renamed {
+            Some(old) => profiles.rename(old, &name),
+            None => profiles.add(&name, eq.gains()),
+        };
+        let saved = named
+            .map_err(|problem| {
+                duckify_i18n::t(match problem {
+                    EqNameProblem::Empty => "eq.name_empty",
+                    EqNameProblem::Taken => "eq.name_taken",
+                })
+            })
+            .and_then(|()| eq.set_profiles(profiles).map_err(eq_not_saved));
+        match saved {
+            Ok(()) => self.eq_naming = None,
+            Err(problem) => naming.problem = Some(problem),
+        }
+        cx.notify();
+    }
+
+    /// Puts the moved bands into the picked profile.
+    pub fn save_eq_changes(&mut self, cx: &mut Context<Self>) {
+        self.edit_eq_profiles(cx, |profiles, gains| {
+            if let Some(name) = profiles.changed(&gains).map(|p| p.name.clone()) {
+                profiles.set_gains(&name, gains);
+            }
+        });
+    }
+
+    /// Turns the open profile menu into the "Delete profile?" question.
+    pub fn ask_delete_eq_profile(&mut self, name: String, cx: &mut Context<Self>) {
+        if let Some(m) = self.menu.as_mut() {
+            m.kind = MenuKind::DeleteEqProfile(name);
+            cx.notify();
+        }
+    }
+
+    pub fn delete_eq_profile(&mut self, name: &str, cx: &mut Context<Self>) {
+        self.menu = None;
+        self.eq_naming = None;
+        self.edit_eq_profiles(cx, |profiles, _| profiles.remove(name));
+    }
+
+    fn edit_eq_profiles(
+        &mut self,
+        cx: &mut Context<Self>,
+        edit: impl FnOnce(&mut EqProfiles, Vec<f32>),
+    ) {
+        if let Some(eq) = Self::eq_hook(cx) {
+            let mut profiles = eq.profiles();
+            edit(&mut profiles, eq.gains());
+            if let Err(e) = eq.set_profiles(profiles) {
+                self.app.notice(eq_not_saved(e));
+            }
+        }
         cx.notify();
     }
 
@@ -810,6 +960,7 @@ impl ShellVm {
     fn enter_current(&mut self, cx: &mut Context<Self>) {
         // Lyrics that fill the window would hide the new screen.
         self.lyrics_full = false;
+        self.eq_naming = None;
         self.retry_lyrics();
         self.ensure_lyrics(cx);
         match self.history.current() {

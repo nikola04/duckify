@@ -9,7 +9,7 @@ use duckify_domain::ports::{AudioSink, OutputSelector, SecretStore};
 use duckify_domain::testing::{
     fake_playlist, fake_track, FakeAuth, FakeCatalog, FakeRecommendations, FakeTrackSource,
 };
-use duckify_domain::{Album, AlbumKind, Artist, AudioFormat, Normalization, TrackId};
+use duckify_domain::{Album, AlbumKind, Artist, AudioFormat, Normalization, StorageError, TrackId};
 use duckify_librespot::LibrespotConfig;
 use duckify_mixer::{EqControl, EqualPower, FadeControl, FadePolicy, Linear};
 use duckify_player::PlayerConfig;
@@ -17,6 +17,7 @@ use duckify_storage::{
     AccentPalette as ConfigAccentPalette, AppPaths, Backend, Config, ConfigStore, CrossfadeConfig,
     CrossfadeCurve, KeyringSecretStore, ProxyConfig, RedbStore,
 };
+use duckify_views::vm::{EqProfile, EqProfiles};
 use duckify_webapi::{Cached, RateLimited, ReqwestTransport, Retrying, WebApiCatalog};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -317,8 +318,71 @@ pub fn eq_control(cfg: &Config) -> EqControl {
     eq
 }
 
+/// The user's equalizer profiles from `config.toml`, each with a gain for every band.
+fn eq_profiles(cfg: &Config) -> EqProfiles {
+    let mut profiles = EqProfiles::default();
+    for p in &cfg.audio.eq_profiles {
+        // A file edited by hand can hold anything.
+        if p.name.trim().is_empty() || profiles.get(&p.name).is_some() {
+            continue;
+        }
+        let max = duckify_mixer::EQ_MAX_DB;
+        let mut gains = p.gains.clone();
+        gains.resize(duckify_mixer::EQ_BANDS.len(), 0.0);
+        for g in &mut gains {
+            *g = if g.is_finite() {
+                g.clamp(-max, max)
+            } else {
+                0.0
+            };
+        }
+        let name = p.name.clone();
+        profiles.list.push(EqProfile { name, gains });
+    }
+    profiles.selected = cfg.audio.eq_profile.clone();
+    profiles
+}
+
 /// Settings' view of the equalizer; `save` writes `config.toml`.
-struct EqHook(EqControl);
+struct EqHook {
+    control: EqControl,
+    profiles: Mutex<EqProfiles>,
+}
+
+impl EqHook {
+    fn new(control: EqControl) -> Self {
+        let cfg = ConfigStore::system().and_then(|s| s.load());
+        let profiles = Mutex::new(cfg.map(|c| eq_profiles(&c)).unwrap_or_default());
+        Self { control, profiles }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, EqProfiles> {
+        self.profiles.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Writes the bands and the choice, and the profiles only if they are given.
+    fn write(
+        &self,
+        selected: Option<String>,
+        list: Option<&[EqProfile]>,
+    ) -> Result<(), StorageError> {
+        let (on, gains) = (self.control.enabled(), self.control.gains().to_vec());
+        let flat = gains.iter().all(|g| *g == 0.0);
+        ConfigStore::system()?.update(|c| {
+            c.audio.eq_enabled = on;
+            c.audio.eq_gains = if flat { Vec::new() } else { gains };
+            c.audio.eq_profile = selected;
+            if let Some(list) = list {
+                let saved = list.iter().map(|p| duckify_storage::EqProfile {
+                    name: p.name.clone(),
+                    gains: p.gains.clone(),
+                });
+                c.audio.eq_profiles = saved.collect();
+            }
+        })?;
+        Ok(())
+    }
+}
 
 impl duckify_views::EqualizerHook for EqHook {
     fn bands(&self) -> Vec<f32> {
@@ -328,28 +392,33 @@ impl duckify_views::EqualizerHook for EqHook {
         duckify_mixer::EQ_MAX_DB
     }
     fn enabled(&self) -> bool {
-        self.0.enabled()
+        self.control.enabled()
     }
     fn set_enabled(&self, on: bool) {
-        self.0.set_enabled(on);
+        self.control.set_enabled(on);
         self.save();
     }
     fn gains(&self) -> Vec<f32> {
-        self.0.gains().to_vec()
+        self.control.gains().to_vec()
     }
     fn set_gain(&self, band: usize, db: f32) {
-        self.0.set_gain(band, db);
+        self.control.set_gain(band, db);
+    }
+    fn profiles(&self) -> EqProfiles {
+        self.lock().clone()
+    }
+    fn select_profile(&self, name: Option<String>) {
+        self.lock().selected = name;
+    }
+    fn set_profiles(&self, profiles: EqProfiles) -> Result<(), String> {
+        self.write(profiles.selected.clone(), Some(&profiles.list))
+            .map_err(|e| e.to_string())?;
+        *self.lock() = profiles;
+        Ok(())
     }
     fn save(&self) {
-        let (on, gains) = (self.0.enabled(), self.0.gains().to_vec());
-        let flat = gains.iter().all(|g| *g == 0.0);
-        let r = ConfigStore::system().and_then(|s| {
-            s.update(|c| {
-                c.audio.eq_enabled = on;
-                c.audio.eq_gains = if flat { Vec::new() } else { gains.clone() };
-            })
-        });
-        if let Err(e) = r {
+        let selected = self.lock().selected.clone();
+        if let Err(e) = self.write(selected, None) {
             tracing::warn!(error = %e, "equalizer not saved");
         }
     }
@@ -615,7 +684,7 @@ pub fn ui_hooks(
     let engine: Option<Arc<dyn duckify_views::EngineHook>> =
         (!args.demo && duckify_soloist::supported()).then(|| Arc::new(engine) as _);
     let equalizer: Option<Arc<dyn duckify_views::EqualizerHook>> =
-        shaped.then(|| Arc::new(EqHook(eq)) as _);
+        shaped.then(|| Arc::new(EqHook::new(eq)) as _);
     let save_language: Arc<dyn Fn(duckify_i18n::Lang) + Send + Sync> = Arc::new(|lang| {
         let r = ConfigStore::system()
             .and_then(|s| s.update(|c| c.ui.language = Some(lang.code().to_string())));
@@ -732,4 +801,36 @@ fn covers_store(
     }
     let dir = AppPaths::system().ok()?.cache_dir.join("covers");
     Some(duckify_images::CoverStore::new(dir, rt, proxy))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Whoever had the old Bass boost must land on the one Settings offers.
+    #[test]
+    fn bass_boost_is_the_same_everywhere() {
+        let offered = duckify_views::vm::EQ_PRESETS;
+        let (_, gains) = offered.iter().find(|(key, _)| *key == "eq.bass").unwrap();
+        assert_eq!(*gains, duckify_storage::BASS_BOOST);
+    }
+
+    #[test]
+    fn profiles_edited_by_hand_are_made_usable() {
+        let mut cfg = Config::default();
+        let profile = |name: &str, gains: &[f32]| duckify_storage::EqProfile {
+            name: name.into(),
+            gains: gains.to_vec(),
+        };
+        cfg.audio.eq_profiles = vec![
+            profile("a", &[99.0, f32::NAN]),
+            profile("a", &[1.0]),
+            profile(" ", &[1.0]),
+            profile("b", &[1.0; 20]),
+        ];
+        let p = eq_profiles(&cfg);
+        assert_eq!(p.list.len(), 2);
+        assert_eq!(p.list[0].gains[..3], [12.0, 0.0, 0.0]);
+        assert!(p.list.iter().all(|p| p.gains.len() == 10));
+    }
 }

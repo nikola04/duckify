@@ -9,6 +9,11 @@
 //! buffer_ms = 200
 //! normalization = "off"               # off | quiet | normal | loud (Soloist only)
 //! # device = "MacBook Air Speakers"   # bez ovoga: podrazumevani uređaj sistema
+//! # eq_profile = "Car"                # the user's equalizer profile picked last
+//!
+//! [[audio.eq_profiles]]               # one for each profile the user saved
+//! name = "Car"
+//! gains = [3.0, 2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 2.0]
 //!
 //! [crossfade]
 //! seconds = 0.0
@@ -99,8 +104,55 @@ pub struct AudioConfig {
     /// Equalizer band gains in dB (32 Hz … 16 kHz); empty = flat.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub eq_gains: Vec<f32>,
+    /// The user's equalizer profile picked last (its name).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub eq_profile: Option<String>,
+    /// Always written, also when empty: a file without it is from before Bass boost
+    /// changed (see [`update_bass_boost`]).
+    #[serde(deserialize_with = "readable_profiles")]
+    pub eq_profiles: Vec<EqProfile>,
     /// Only Soloist can do it; the built-in player never normalizes.
     pub normalization: Normalization,
+}
+
+/// Equalizer bands saved by the user under a name.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct EqProfile {
+    pub name: String,
+    /// In dB, like [`AudioConfig::eq_gains`].
+    pub gains: Vec<f32>,
+}
+
+/// One damaged profile does not take the others with it.
+fn readable_profiles<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<EqProfile>, D::Error> {
+    let all = Vec::<toml::Value>::deserialize(d)?;
+    let read = |value: toml::Value| match value.try_into::<EqProfile>() {
+        Ok(profile) => Some(profile),
+        Err(e) => {
+            tracing::warn!(error = %e.to_string().trim(), "equalizer profile not readable");
+            None
+        }
+    };
+    Ok(all.into_iter().filter_map(read).collect())
+}
+
+/// Bands of the Bass boost profile up to 0.5.8, and now.
+const OLD_BASS_BOOST: [f32; 10] = [6.0, 5.0, 4.0, 2.0, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0];
+pub const BASS_BOOST: [f32; 10] = [5.0, 4.5, 3.5, 1.5, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0];
+
+/// Whoever had picked Bass boost gets the current one, instead of bands that match no
+/// profile. Only once: a file with `eq_profiles` may hold the old bands on purpose.
+fn update_bass_boost(doc: &mut toml::Table) {
+    let Some(toml::Value::Table(audio)) = doc.get_mut("audio") else {
+        return;
+    };
+    let bands = |gains: [f32; 10]| {
+        let gains = gains.iter().map(|g| toml::Value::Float(f64::from(*g)));
+        toml::Value::Array(gains.collect())
+    };
+    if !audio.contains_key("eq_profiles") && audio.get("eq_gains") == Some(&bands(OLD_BASS_BOOST)) {
+        audio.insert("eq_gains".into(), bands(BASS_BOOST));
+    }
 }
 
 impl AudioConfig {
@@ -115,6 +167,8 @@ impl Default for AudioConfig {
             device: None,
             eq_enabled: false,
             eq_gains: Vec::new(),
+            eq_profile: None,
+            eq_profiles: Vec::new(),
             normalization: Normalization::default(),
         }
     }
@@ -530,6 +584,7 @@ fn parse(text: &str) -> Result<(toml::Table, u32), StorageError> {
         migrate_step(v, &mut doc);
         v += 1;
     }
+    update_bass_boost(&mut doc);
     Ok((doc, version))
 }
 
@@ -614,6 +669,17 @@ mod tests {
                 device: Some("Zvučnici".into()),
                 eq_enabled: true,
                 eq_gains: vec![3.0, 0.0, -1.5],
+                eq_profile: Some("Kola".into()),
+                eq_profiles: vec![
+                    EqProfile {
+                        name: "Kola".into(),
+                        gains: vec![3.0, 0.0, -1.5],
+                    },
+                    EqProfile {
+                        name: "\"Šetnja\" = [1]".into(),
+                        gains: vec![0.5; 10],
+                    },
+                ],
                 normalization: Normalization::Loud,
             },
             crossfade: CrossfadeConfig {
@@ -739,6 +805,45 @@ mod tests {
 
         s.update(|c| c.ui.palette = AccentPalette::Teal).unwrap();
         assert_eq!(s.load().unwrap().ui.palette, AccentPalette::Teal);
+    }
+
+    #[test]
+    fn damaged_profile_takes_nothing_else_with_it() {
+        let c = config(
+            "version = 1\n[audio]\nbuffer_ms = 350\neq_enabled = true\neq_gains = [1.0]\n\
+             [[audio.eq_profiles]]\nname = \"a\"\ngains = [1, 2.5]\n\
+             [[audio.eq_profiles]]\nname = \"b\"\ngains = \"loud\"\n\
+             [[audio.eq_profiles]]\ngains = [1.0]\n\
+             [[audio.eq_profiles]]\nname = \"c\"\ngains = []\n",
+        );
+        let names: Vec<_> = c.audio.eq_profiles.iter().map(|p| &p.name).collect();
+        assert_eq!(names, ["a", "c"]);
+        assert_eq!(c.audio.eq_profiles[0].gains, [1.0, 2.5]);
+        assert_eq!((c.audio.buffer_ms, c.audio.eq_enabled), (350, true));
+
+        let c = config("version = 1\n[audio]\nbuffer_ms = 350\neq_profiles = 5\n");
+        assert_eq!(c.audio.eq_profiles, []);
+        assert_eq!(c.audio.buffer_ms, 350);
+    }
+
+    #[test]
+    fn picked_bass_boost_follows_the_new_one_once() {
+        let (_d, s) = store();
+        std::fs::create_dir_all(s.path().parent().unwrap()).unwrap();
+        let old = "version = 1\n[audio]\neq_enabled = true\n\
+             eq_gains = [6.0, 5.0, 4.0, 2.0, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0]\n";
+        std::fs::write(s.path(), old).unwrap();
+        assert_eq!(s.load().unwrap().audio.eq_gains, BASS_BOOST);
+        // Saving something else keeps it.
+        s.update(|c| c.ui.theme = Theme::Dark).unwrap();
+        assert_eq!(s.load().unwrap().audio.eq_gains, BASS_BOOST);
+        // The old bands set by hand from now on are the user's own.
+        s.update(|c| c.audio.eq_gains = OLD_BASS_BOOST.to_vec())
+            .unwrap();
+        assert_eq!(s.load().unwrap().audio.eq_gains, OLD_BASS_BOOST);
+        // Other bands were never touched.
+        let c = config("version = 1\n[audio]\neq_gains = [6.0, 5.0]\n");
+        assert_eq!(c.audio.eq_gains, [6.0, 5.0]);
     }
 
     fn proxy_in(text: &str) -> Result<ProxyConfig, UnreadableProxy> {

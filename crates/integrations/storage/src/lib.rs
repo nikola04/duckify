@@ -18,8 +18,8 @@ mod secrets;
 
 pub use config::{
     AccentPalette, AudioConfig, Backend, Config, ConfigStore, CrossfadeConfig, CrossfadeCurve,
-    ProxyConfig, ProxyKind, SpotifyConfig, Theme, UiConfig, UnreadableProxy, UpdatesConfig,
-    CONFIG_VERSION, PROXY_PASSWORD_KEY,
+    EqProfile, ProxyConfig, ProxyKind, SpotifyConfig, Theme, UiConfig, UnreadableProxy,
+    UpdatesConfig, BASS_BOOST, CONFIG_VERSION, PROXY_PASSWORD_KEY,
 };
 pub use kv::RedbStore;
 pub use paths::AppPaths;
