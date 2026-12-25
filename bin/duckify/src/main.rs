@@ -8,6 +8,7 @@
 mod cli;
 #[cfg(any(target_os = "windows", test))]
 mod direct_output;
+mod handover;
 #[cfg(target_os = "windows")]
 mod instance;
 mod logging;
@@ -21,6 +22,11 @@ mod wiring;
 use std::time::Duration;
 
 fn main() -> anyhow::Result<()> {
+    // Before the log, which the version that started this one is still writing.
+    if std::env::args().nth(1).as_deref() == Some(handover::FLAG) {
+        return handover::take();
+    }
+
     #[cfg(target_os = "windows")]
     let (_instance, activation_requests) = match instance::acquire()? {
         Some(primary) => primary,
@@ -57,8 +63,9 @@ fn main() -> anyhow::Result<()> {
     let eq = wiring::eq_control(&cfg);
     let fade = wiring::fade_control(&args, &cfg);
     let secrets = wiring::secrets();
-    let proxy = std::sync::Arc::new(wiring::proxy_control(&args, &secrets));
-    let (app, outputs, engine) = wiring::build(&args, cfg, paths, &eq, &fade, secrets, &proxy)?;
+    let proxy = std::sync::Arc::new(wiring::proxy_control(&args, secrets.clone()));
+    let (app, outputs, engine) =
+        wiring::build(&args, cfg, paths, &eq, &fade, secrets.clone(), &proxy)?;
     let handle = app.handle();
 
     if args.cli {
@@ -73,6 +80,7 @@ fn main() -> anyhow::Result<()> {
         &args,
         rt.handle().clone(),
         handle.clone(),
+        secrets,
         outputs,
         eq,
         fade,

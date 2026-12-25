@@ -27,9 +27,8 @@ cp "$root/packaging/icons/Duckify.icns" "$bundle/Contents/Resources/Duckify.icns
 chmod +x "$bundle/Contents/MacOS/Duckify"
 
 # Signing. With MACOS_SIGN_P12 (base64 .p12 from scripts/make-signing-cert.sh) and
-# MACOS_SIGN_P12_PASSWORD, every release has the same signature, so macOS Keychain
-# asks for the password once instead of after every update. Without them: ad-hoc,
-# which still lets Finder launch the bundle.
+# MACOS_SIGN_P12_PASSWORD, every release has the same designated requirement. Without
+# them: ad-hoc, which still lets Finder launch the bundle.
 if command -v codesign >/dev/null 2>&1; then
 	if [ -n "${MACOS_SIGN_P12:-}" ] && [ -n "${MACOS_SIGN_P12_PASSWORD:-}" ]; then
 		work=$(mktemp -d)
@@ -55,7 +54,7 @@ if command -v codesign >/dev/null 2>&1; then
 		rm -rf "$work"
 		trap - EXIT
 	else
-		echo "No MACOS_SIGN_P12: ad-hoc signature, Keychain will ask again after this update" >&2
+		echo "No MACOS_SIGN_P12: ad-hoc signature" >&2
 		codesign --force --deep --sign - "$bundle" >/dev/null
 	fi
 fi

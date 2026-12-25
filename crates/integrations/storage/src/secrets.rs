@@ -3,7 +3,7 @@
 use duckify_domain::ports::SecretStore;
 use duckify_domain::StorageError;
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 
 /// Ime servisa pod kojim se tajne čuvaju u keyring-u.
 pub const SECRET_SERVICE: &str = "duckify";
@@ -24,14 +24,22 @@ const BLOB_ACCOUNT: &str = "secrets";
 /// Deleting an item and adding a new one asks nothing, and the new item belongs to
 /// the running binary. So writes are delete + add, and after the one read at start
 /// the item is re-added right away: at most one prompt per new build, never more.
-#[derive(Debug)]
+///
+/// A stable certificate of our own does not help: without Apple's, macOS ties the item
+/// to the hash of the build. So when Duckify updates itself, the old build gives the
+/// secrets to the new one ([`Self::write_through`]), which adds the item as its own.
 pub struct KeyringSecretStore {
     service: String,
     /// `None` dok se unos ne pročita.
     cache: Mutex<Option<HashMap<String, String>>>,
     /// One change at a time, so two writers do not undo each other.
     changing: Mutex<()>,
+    /// Adds the item in place of this process.
+    writer: OnceLock<Writer>,
 }
+
+/// Gets all the secrets as JSON.
+type Writer = Box<dyn Fn(&str) -> Result<(), String> + Send + Sync>;
 
 impl Default for KeyringSecretStore {
     fn default() -> Self {
@@ -50,7 +58,39 @@ impl KeyringSecretStore {
             service: service.into(),
             cache: Mutex::new(None),
             changing: Mutex::new(()),
+            writer: OnceLock::new(),
         }
+    }
+
+    /// From now on `writer` keeps the secrets, starting with the ones there are. For the
+    /// moment between an update and the restart. Secrets that were never read stay as
+    /// they are, because reading them could ask for the password.
+    pub fn write_through(
+        &self,
+        writer: impl Fn(&str) -> Result<(), String> + Send + Sync + 'static,
+    ) -> Result<(), StorageError> {
+        let _one = self
+            .changing
+            .lock()
+            .map_err(|e| StorageError::Io(e.to_string()))?;
+        let _ = self.writer.set(Box::new(writer));
+        let map = self
+            .cache
+            .lock()
+            .map_err(|e| StorageError::Io(e.to_string()))?
+            .clone();
+        match map {
+            Some(map) if !map.is_empty() => self.write(&map),
+            _ => Ok(()),
+        }
+    }
+
+    /// The other side of [`Self::write_through`]: saves the secrets as this build's own.
+    pub fn adopt(&self, json: &str) -> Result<(), StorageError> {
+        // The error could quote the input.
+        let map = serde_json::from_str(json)
+            .map_err(|_| StorageError::Corrupt("the secrets are not JSON".into()))?;
+        self.write(&map)
     }
 
     /// Da li je sistemski keyring dostupan na ovoj mašini.
@@ -114,14 +154,21 @@ impl KeyringSecretStore {
     }
 
     fn write(&self, map: &HashMap<String, String>) -> Result<(), StorageError> {
-        let entry = self.entry(BLOB_ACCOUNT)?;
         if map.is_empty() {
-            return match entry.delete_credential() {
+            return match self.entry(BLOB_ACCOUNT)?.delete_credential() {
                 Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
                 Err(e) => Err(map_keyring_err(e)),
             };
         }
         let json = serde_json::to_string(map).map_err(|e| StorageError::Corrupt(e.to_string()))?;
+        if let Some(writer) = self.writer.get() {
+            match writer(&json) {
+                Ok(()) => return Ok(()),
+                // It may have got as far as deleting the item, so it is saved here.
+                Err(e) => tracing::warn!(error = %e, "the new version did not take the secrets"),
+            }
+        }
+        let entry = self.entry(BLOB_ACCOUNT)?;
         // macOS: delete + add instead of an update (see the type's docs).
         #[cfg(target_os = "macos")]
         match entry.delete_credential() {
@@ -216,6 +263,38 @@ mod tests {
             map_keyring_err(keyring::Error::NoDefaultStore),
             StorageError::SecretsUnavailable(_)
         ));
+    }
+
+    #[test]
+    fn new_version_gets_the_secrets_and_every_later_change() {
+        let s = KeyringSecretStore::with_service("duckify-test");
+        let given = std::sync::Arc::new(Mutex::new(Vec::new()));
+        let writer = |given: &std::sync::Arc<Mutex<Vec<String>>>| {
+            let given = given.clone();
+            move |json: &str| {
+                given.lock().unwrap().push(json.to_owned());
+                Ok(())
+            }
+        };
+        s.write_through(writer(&given)).unwrap();
+        assert!(given.lock().unwrap().is_empty(), "never read");
+
+        let s = KeyringSecretStore::with_service("duckify-test");
+        *s.cache.lock().unwrap() = Some(HashMap::from([("token".into(), "a".into())]));
+        s.write_through(writer(&given)).unwrap();
+        // The login can be renewed before the restart.
+        s.set("token", "b").unwrap();
+        assert_eq!(
+            *given.lock().unwrap(),
+            [r#"{"token":"a"}"#, r#"{"token":"b"}"#]
+        );
+    }
+
+    #[test]
+    fn error_does_not_show_the_secret() {
+        let s = KeyringSecretStore::with_service("duckify-test");
+        let e = s.adopt("tajna").unwrap_err();
+        assert!(!e.to_string().contains("tajna"));
     }
 
     #[test]

@@ -537,18 +537,18 @@ pub fn load_config() -> (Config, Option<AppPaths>) {
 
 /// Refresh tokens and the proxy password go to the system keyring, never to a file. One
 /// store for all: it writes everything it holds at once.
-pub fn secrets() -> Arc<dyn SecretStore> {
+pub fn secrets() -> Arc<KeyringSecretStore> {
     Arc::new(KeyringSecretStore::new())
 }
 
 /// The network proxy from `config.toml`; the demo does not use the network.
-pub fn proxy_control(args: &Args, secrets: &Arc<dyn SecretStore>) -> ProxyControl {
+pub fn proxy_control(args: &Args, secrets: Arc<dyn SecretStore>) -> ProxyControl {
     let store = ConfigStore::system().ok();
     let config = match &store {
         Some(s) if !args.demo => s.proxy(),
         _ => Ok(ProxyConfig::default()),
     };
-    ProxyControl::new(config, store, secrets.clone())
+    ProxyControl::new(config, store, secrets)
 }
 
 /// The app, plus the output device switch (none with `--no-audio`, or when the player
@@ -659,6 +659,7 @@ pub fn ui_hooks(
     args: &Args,
     rt: tokio::runtime::Handle,
     app: duckify_app::AppHandle,
+    secrets: Arc<KeyringSecretStore>,
     outputs: Outputs,
     eq: EqControl,
     fade: FadeControl,
@@ -675,7 +676,14 @@ pub fn ui_hooks(
         .is_none()
         .then(|| Arc::new(FadeHook(fade)) as _);
     let (changed_tx, hooks_changed) = tokio::sync::mpsc::unbounded_channel();
-    let updates = crate::updates::hook(args, rt.clone(), app, requests.clone(), changed_tx.clone());
+    let updates = crate::updates::hook(
+        args,
+        rt.clone(),
+        app,
+        requests.clone(),
+        secrets,
+        changed_tx.clone(),
+    );
     if let Some(s) = &engine.soloist {
         s.on_change(move || {
             let _ = changed_tx.send(());
