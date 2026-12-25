@@ -85,6 +85,11 @@ pub trait EqualizerHook: Send + Sync {
     fn set_enabled(&self, on: bool);
     fn gains(&self) -> Vec<f32>;
     fn set_gain(&self, band: usize, db: f32);
+    fn profiles(&self) -> vm::EqProfiles;
+    /// Picks one of the user's profiles, or none; written by the next `save`.
+    fn select_profile(&self, name: Option<String>);
+    /// Saves the user's profiles at once. After an error nothing has changed.
+    fn set_profiles(&self, profiles: vm::EqProfiles) -> Result<(), String>;
     /// Writes the settings to disk (after a drag ends, not on every step).
     fn save(&self);
 }

@@ -5,6 +5,7 @@
 
 mod artist;
 mod auth;
+mod equalizer;
 mod library;
 mod now_playing;
 mod queue;
@@ -18,6 +19,7 @@ mod update;
 
 pub use artist::{AlbumCard, ArtistCard, ArtistVm, PartStatus};
 pub use auth::{failure_title, retry_label, AuthAction, AuthDialog, AuthDialogVm, AuthTone};
+pub use equalizer::{EqMatch, EqNameProblem, EqProfile, EqProfiles, EQ_PRESETS};
 pub use library::{Folder, LibraryLayout};
 pub use now_playing::NowPlayingVm;
 pub use queue::{QueueEntry, QueueVm};
