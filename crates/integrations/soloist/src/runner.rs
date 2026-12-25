@@ -466,9 +466,12 @@ mod tests {
     /// server and waits to be killed.
     const PROGRAM: &str = r#"#!/bin/sh
 if [ "$1" = setup-api-key ]; then read -r k; echo "$k" > "$3/api-key"; exit 0; fi
+if [ "$1" = --help ]; then echo "  --volume-normalization <mode>"; exit 0; fi
+args=$*
 while [ $# -gt 0 ]; do [ "$1" = --data-dir ] && data=$2; [ "$1" = --audio-device ] && out=$2; shift; done
 [ "$out" = broken ] && exit 1
 echo "$out" >> "$data/outputs"
+echo "$args" > "$data/args"
 echo $$ > "$data/pid"
 printf 127.0.0.1 > "$data/ws.addr"
 cat "$data/../test-port" > "$data/ws.port"
@@ -517,6 +520,8 @@ exec sleep 600
             std::fs::read_to_string(root.join("data/api-key")).unwrap(),
             "secret\n"
         );
+        let args = std::fs::read_to_string(root.join("data/args")).unwrap();
+        assert!(args.contains("--volume-normalization off"), "{args}");
         let say = |ws: &mut WebSocket<TcpStream>, text: &str| {
             ws.send(Message::Text(text.into())).unwrap();
         };

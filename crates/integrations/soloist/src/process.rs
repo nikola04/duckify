@@ -31,6 +31,7 @@ impl Process {
             .arg("--cache-dir")
             .arg(cache)
             .args(output.map(|o| ["--audio-device", o]).into_iter().flatten())
+            .args(normalization_off(program))
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -53,6 +54,36 @@ impl Process {
     pub(crate) fn exited(&mut self) -> io::Result<Option<ExitStatus>> {
         self.child.try_wait()
     }
+}
+
+const NORMALIZATION: &str = "--volume-normalization";
+
+/// Soloist evens out the loudness of songs unless told not to, which makes most of
+/// them quieter than they were mastered. The built-in player does not, so neither
+/// should Soloist. Builds before 2.1.0 end with an error on an option they do not
+/// know, so it is given only to one that lists it.
+fn normalization_off(program: &Path) -> &'static [&'static str] {
+    let mut command = Command::new(program);
+    command.arg("--help").stdin(Stdio::null());
+    #[cfg(windows)]
+    tie::prepare(&mut command);
+    match command.output() {
+        Ok(help) if lists_normalization(&help.stdout) || lists_normalization(&help.stderr) => {
+            &[NORMALIZATION, "off"]
+        }
+        Ok(_) => {
+            tracing::info!("this Soloist build cannot turn volume normalization off");
+            &[]
+        }
+        Err(error) => {
+            tracing::warn!(%error, "Soloist's options not read");
+            &[]
+        }
+    }
+}
+
+fn lists_normalization(help: &[u8]) -> bool {
+    String::from_utf8_lossy(help).contains(NORMALIZATION)
 }
 
 /// Hands the API key to Soloist, which keeps it in its data folder. Through stdin,
@@ -265,4 +296,27 @@ mod tie {
     }
     pub(super) fn prepare(_: &mut std::process::Command) {}
     pub(super) fn reaped() {}
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    fn program(dir: &Path, help: &str) -> std::path::PathBuf {
+        let path = dir.join("soloist");
+        std::fs::write(&path, format!("#!/bin/sh\necho '{help}'\n")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+        path
+    }
+
+    #[test]
+    fn normalization_is_turned_off_only_where_the_build_can() {
+        let dir = tempfile::tempdir().unwrap();
+        let new = program(dir.path(), "  --volume-normalization MODE  off, quiet, ...");
+        assert_eq!(normalization_off(&new), ["--volume-normalization", "off"]);
+        let old = program(dir.path(), "  --initial-volume N");
+        assert!(normalization_off(&old).is_empty());
+        assert!(normalization_off(&dir.path().join("missing")).is_empty());
+    }
 }
