@@ -180,6 +180,20 @@ paste_key = "Nalepi ključ"
 bad_key = "U klipbordu nije API ključ."
 retry = "Pokušaj ponovo"
 
+[setup]
+restart = "Pokreni ponovo i podesi Soloist"
+restart_hint = "Soloist traži kratko podešavanje pre nego što može da pušta muziku. Pokreni Duckify ponovo i on će te voditi kroz ostatak."
+key = "Dovrši podešavanje Soloist-a"
+key_hint = "Soloist je uključen, ali ne može da pušta muziku dok ne dodaš svoj API ključ. To možeš u podešavanjima, u delu Plejer."
+open_settings = "Otvori podešavanja"
+pair = "Još jedan korak: upari Soloist"
+pair_hint = "Soloist je spreman za uparivanje. Otvori Spotify na ovom računaru ili na telefonu na istoj mreži, otvori listu uređaja i izaberi „{name}“."
+open_spotify = "Otvori Spotify"
+paired = "Soloist je uparen"
+paired_hint = "To je sve. Duckify sada pušta muziku preko Soloist-a i ne moraš ponovo da ga uparuješ."
+later = "Ne sada"
+done = "Gotovo"
+
 [auth]
 browser = "Završi prijavu u browseru"
 browser_hint = "Prijavi se i dozvoli pristup na Spotify stranici. Ako je stranica zatvorena, otvori je ponovo."

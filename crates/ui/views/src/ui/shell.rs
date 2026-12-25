@@ -2,7 +2,7 @@
 
 use super::{
     artist, auth, devices, home, lyrics, menu, notices, player_bar, queue, search, settings,
-    sidebar, track_list,
+    sidebar, soloist_setup, track_list,
 };
 use crate::shell_vm::{LyricsState, ShellVm, SEEK_STEP};
 use crate::vm::{
@@ -186,6 +186,13 @@ pub struct Shell {
     last_menu: Option<(crate::shell_vm::Menu, Option<std::time::Instant>)>,
     /// The same for the login and logout dialog.
     last_auth: Option<(crate::vm::AuthDialogVm, Option<std::time::Instant>)>,
+    /// The same for the setup guide of Soloist.
+    last_setup: Option<(crate::vm::SetupDialogVm, Option<std::time::Instant>)>,
+    settings_scroll: gpui::ScrollHandle,
+    /// The Soloist section in Settings.
+    engine_anchor: gpui::ScrollAnchor,
+    /// Opening of Settings by the setup guide that was already scrolled for.
+    setup_scrolled: Option<std::time::Instant>,
     _subs: Vec<Subscription>,
 }
 
@@ -206,6 +213,7 @@ impl Shell {
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         let row = cx.theme().metrics.row_height;
+        let settings_scroll = gpui::ScrollHandle::new();
         Self {
             vm,
             search,
@@ -226,6 +234,10 @@ impl Shell {
             side_last_devices: None,
             last_menu: None,
             last_auth: None,
+            last_setup: None,
+            engine_anchor: gpui::ScrollAnchor::for_handle(settings_scroll.clone()),
+            settings_scroll,
+            setup_scrolled: None,
             _subs: subs,
         }
     }
@@ -410,8 +422,13 @@ impl Shell {
         }
     }
 
-    /// Enter or Escape in the login or logout dialog; without one the key goes on.
+    /// Enter or Escape in an open dialog; without one the key goes on.
     fn dialog_key(&mut self, confirm: bool, cx: &mut Context<Self>) {
+        if let Some(d) = self.vm.read(cx).setup_dialog() {
+            let (_, action) = d.cancel.filter(|_| !confirm).unwrap_or(d.primary);
+            self.vm.update(cx, |s, cx| s.setup_action(action, cx));
+            return;
+        }
         let Some(d) = self.vm.read(cx).auth_dialog() else {
             cx.propagate();
             return;
@@ -431,9 +448,19 @@ impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_rename(window, cx);
         self.sync_proxy_form(cx);
-        if self.vm.read(cx).auth_dialog().is_some() && !matches!(self.last_auth, Some((_, None))) {
+        let opened = {
+            let vm = self.vm.read(cx);
+            (vm.auth_dialog().is_some() && !matches!(self.last_auth, Some((_, None))))
+                || (vm.setup_dialog().is_some() && !matches!(self.last_setup, Some((_, None))))
+        };
+        if opened {
             // Enter and Escape belong to the dialog, not to the search field.
             self.focus.focus(window, cx);
+        }
+        let marked = self.vm.read(cx).setup_marked();
+        if marked != self.setup_scrolled {
+            self.setup_scrolled = marked;
+            self.engine_anchor.scroll_to(window, cx);
         }
         let t = cx.theme().clone();
         let (c, m) = (t.colors, t.metrics.clone());
@@ -488,6 +515,26 @@ impl Render for Shell {
             }
             _ => None,
         };
+        if let Some(d) = vm.setup_dialog() {
+            self.last_setup = Some((d, None));
+        } else if let Some((_, at @ None)) = &mut self.last_setup {
+            *at = Some(std::time::Instant::now());
+        }
+        let setup_dialog = match &self.last_setup {
+            Some((d, None)) => Some(soloist_setup::render(d, None, &shell_vm, &t, cx)),
+            Some((d, Some(at))) if !cx.reduce_motion() => {
+                let p = at.elapsed().as_secs_f32() / MENU_OUT_SECS;
+                (p < 1.).then(|| {
+                    window.request_animation_frame();
+                    soloist_setup::render(d, Some(p), &shell_vm, &t, cx)
+                })
+            }
+            _ => None,
+        };
+        if route != Route::Settings {
+            self.settings_scroll
+                .set_offset(gpui::point(Pixels::ZERO, Pixels::ZERO));
+        }
         let rename_field = self.rename_field.clone();
         let rename = rename_field.as_ref().map(|(id, f)| (*id, f));
         let now = NowPlayingVm::from_state(state, liked);
@@ -577,6 +624,13 @@ impl Render for Shell {
                 let engine = cx
                     .try_global::<crate::Hooks>()
                     .and_then(|h| h.engine.clone());
+                let mark = soloist_setup::Mark {
+                    strength: vm.setup_marked().map_or(0., soloist_setup::mark_strength),
+                    anchor: self.engine_anchor.clone(),
+                };
+                if mark.strength > 0. {
+                    window.request_animation_frame();
+                }
                 settings::render(
                     &SettingsVm::from_state(state, t.appearance, t.accent_palette),
                     &self.vm,
@@ -589,6 +643,7 @@ impl Render for Shell {
                     eq,
                     crossfade,
                     engine,
+                    mark,
                     cx.try_global::<crate::Hooks>()
                         .and_then(|h| h.proxy.clone()),
                 )
@@ -703,6 +758,9 @@ impl Render for Shell {
                 .min_w(Pixels::ZERO)
                 .h_full()
                 .overflow_y_scroll()
+                .when(route == Route::Settings, |d| {
+                    d.track_scroll(&self.settings_scroll)
+                })
                 // A sideways swipe on a card row must not move the page.
                 .restrict_scroll_to_axis()
                 .child(div().pb(m.bar_clearance()).child(content))
@@ -916,6 +974,7 @@ impl Render for Shell {
         .font_weight(FontWeight::NORMAL)
         .children(popup)
         .children(auth_dialog)
+        .children(setup_dialog)
     }
 }
 

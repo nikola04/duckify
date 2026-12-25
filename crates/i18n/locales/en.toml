@@ -179,6 +179,20 @@ paste_key = "Paste key"
 bad_key = "The clipboard does not hold an API key."
 retry = "Try again"
 
+[setup]
+restart = "Restart to set up Soloist"
+restart_hint = "Soloist needs a short setup before it can play music. Restart Duckify and it will take you through the rest."
+key = "Finish setting up Soloist"
+key_hint = "Soloist is on, but it can't play until you add your own API key. You can do that in Settings, under Player."
+open_settings = "Open Settings"
+pair = "One last step: pair Soloist"
+pair_hint = "Soloist is ready to be paired. Open Spotify on this computer or on a phone on the same network, open the device list and pick “{name}”."
+open_spotify = "Open Spotify"
+paired = "Soloist is paired"
+paired_hint = "All done. Duckify now plays your music through Soloist, and you won't have to pair it again."
+later = "Not now"
+done = "Done"
+
 [auth]
 browser = "Finish in your browser"
 browser_hint = "Log in and allow access on the Spotify page. Closed it? Open it again."

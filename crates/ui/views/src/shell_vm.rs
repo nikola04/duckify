@@ -2,7 +2,11 @@
 //! omiljene, šema). Jedan most task sluša `watch::Receiver<AppState>` i javlja promene.
 
 use crate::cover_colors::CoverColors;
-use crate::vm::{AuthAction, AuthDialog, AuthDialogVm, History, LibraryLayout, Route};
+use crate::vm::{
+    AuthAction, AuthDialog, AuthDialogVm, History, LibraryLayout, Route, SetupAction,
+    SetupDialogVm, SoloistSetup,
+};
+use crate::EngineStatus;
 use duckify_app::{AppHandle, AppState, PlayContext, PlaybackStatus, QueueLocation, SessionStatus};
 use duckify_domain::ports::OutputSelector;
 use duckify_domain::{AuthError, PlaylistId, Track, TrackId};
@@ -59,13 +63,22 @@ pub struct ShellVm {
     link_copied: bool,
     /// This login sent the user to the browser, so its end brings the window back.
     from_browser: bool,
+    setup: SoloistSetup,
+    /// Runs while Soloist waits to be paired, until the user is asked to do it.
+    setup_wait: Option<Task<()>>,
+    /// When Settings was opened from the setup guide (its Soloist section is marked).
+    setup_marked: Option<Instant>,
     pub(crate) cover_colors: CoverColors,
+    _engine: Subscription,
     _covers: Subscription,
     _bridge: Task<()>,
 }
 
 /// Length of the volume slider's open/close animation.
 const VOLUME_ANIM_SECS: f32 = 0.2;
+
+/// Soloist may say "not paired" for a moment before it reads who it is paired with.
+const PAIR_WAIT: Duration = Duration::from_secs(2);
 
 /// Lyrics of one song.
 #[derive(Clone, Debug, PartialEq)]
@@ -290,12 +303,17 @@ impl ShellVm {
             auth_dialog,
             link_copied: false,
             from_browser: auth_dialog == Some(AuthDialog::Browser),
+            setup: SoloistSetup::default(),
+            setup_wait: None,
+            setup_marked: None,
             cover_colors: CoverColors::default(),
+            _engine: cx.observe_global::<crate::Hooks>(Self::follow_setup),
             _covers: cx.observe_global::<crate::Covers>(Self::sync_cover_colors),
             _bridge: bridge,
         };
         // Kao i svako sledeće stanje: i zatečene poruke moraju da se sklone.
         vm.apply(state, cx);
+        vm.follow_setup(cx);
         vm
     }
 
@@ -372,6 +390,77 @@ impl ShellVm {
             AuthAction::Close => self.auth_dialog = None,
         }
         cx.notify();
+    }
+
+    // --- setup of Soloist ---
+
+    fn engine_hook(cx: &Context<Self>) -> Option<std::sync::Arc<dyn crate::EngineHook>> {
+        cx.try_global::<crate::Hooks>()
+            .and_then(|h| h.engine.clone())
+    }
+
+    /// Soloist's status may have changed.
+    fn follow_setup(&mut self, cx: &mut Context<Self>) {
+        let Some(status) = Self::engine_hook(cx).and_then(|e| e.status()) else {
+            return;
+        };
+        if self.setup.status(&status) {
+            cx.activate(true);
+        }
+        if !matches!(status, EngineStatus::Pairing(_)) {
+            self.setup_wait = None;
+        } else if self.setup_wait.is_none() {
+            self.setup_wait = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(PAIR_WAIT).await;
+                let _ = this.update(cx, |vm, cx| {
+                    if let Some(EngineStatus::Pairing(name)) =
+                        Self::engine_hook(cx).and_then(|e| e.status())
+                    {
+                        vm.setup.still_pairing(&name);
+                        cx.notify();
+                    }
+                });
+            }));
+        }
+        cx.notify();
+    }
+
+    /// The login dialog goes first.
+    pub fn setup_dialog(&self) -> Option<SetupDialogVm> {
+        if self.auth_dialog().is_some() {
+            return None;
+        }
+        self.setup.dialog().map(SetupDialogVm::from)
+    }
+
+    /// Restarts for another player; first says so if Soloist is still to be set up.
+    pub fn restart_for_engine(&mut self, cx: &mut Context<Self>) {
+        if Self::engine_hook(cx).is_some_and(|e| e.selected() && !e.key_saved()) {
+            self.setup.ask_restart();
+            cx.notify();
+        } else {
+            cx.restart();
+        }
+    }
+
+    /// A button of the setup dialog.
+    pub fn setup_action(&mut self, action: SetupAction, cx: &mut Context<Self>) {
+        match action {
+            SetupAction::Restart => cx.restart(),
+            // The dialog stays with its instructions until Soloist is paired.
+            SetupAction::OpenSpotify => cx.open_url("spotify:"),
+            SetupAction::OpenSettings => {
+                self.setup.close();
+                self.setup_marked = Some(Instant::now());
+                self.navigate(Route::Settings, cx);
+            }
+            SetupAction::Close => self.setup.close(),
+        }
+        cx.notify();
+    }
+
+    pub fn setup_marked(&self) -> Option<Instant> {
+        self.setup_marked
     }
 
     /// Opens a list and plays it from the first playable track once it loads.
