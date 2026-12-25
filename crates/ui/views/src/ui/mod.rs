@@ -23,6 +23,7 @@ pub mod shell;
 pub mod sidebar;
 pub mod soloist_setup;
 pub mod track_list;
+pub mod update;
 
 use duckify_components::Spinner;
 use duckify_theme::Theme;

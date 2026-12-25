@@ -53,8 +53,10 @@ pub struct Hooks {
     pub crossfade: Option<std::sync::Arc<dyn CrossfadeHook>>,
     /// Choice of the player and its setup (absent = no choice on this computer).
     pub engine: Option<std::sync::Arc<dyn EngineHook>>,
-    /// The state behind `engine` changed; the window is then redrawn.
-    pub engine_changed: Option<mpsc::UnboundedReceiver<()>>,
+    /// New versions of Duckify (absent = this copy does not look for them).
+    pub updates: Option<std::sync::Arc<dyn UpdateHook>>,
+    /// The state behind `engine` or `updates` changed; the window is then redrawn.
+    pub hooks_changed: Option<mpsc::UnboundedReceiver<()>>,
     /// Network proxy in Settings (absent = nothing here uses the network).
     pub proxy: Option<std::sync::Arc<dyn ProxyHook>>,
     /// Looks up lyrics (LRCLIB) on the app's runtime; the answer comes on the receiver.
@@ -173,6 +175,46 @@ pub trait ProxyHook: Send + Sync {
     fn restart_needed(&self) -> bool;
 }
 
+/// Updates of Duckify itself.
+pub trait UpdateHook: Send + Sync {
+    fn status(&self) -> UpdateStatus;
+    /// Looks for a new version now.
+    fn check(&self);
+    /// Downloads and installs the version that was found.
+    fn install(&self);
+    /// Stops the download.
+    fn cancel(&self);
+    /// Checks at startup and installs what it finds; otherwise only when asked.
+    fn automatic(&self) -> bool;
+    /// Remembered.
+    fn set_automatic(&self, on: bool);
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum UpdateStatus {
+    /// Not checked yet.
+    Unknown,
+    Checking,
+    UpToDate,
+    CheckFailed,
+    Available(NewVersion),
+    /// With the percentage.
+    Downloading(NewVersion, u8),
+    Installing(NewVersion),
+    /// The app restarts into it.
+    Installed,
+    Failed(NewVersion),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NewVersion {
+    pub version: String,
+    /// Where the user can download it.
+    pub page: String,
+    /// `false` = Duckify cannot install it by itself.
+    pub automatic: bool,
+}
+
 /// Starts a lyrics lookup; `Ok(None)` = no lyrics known for the song.
 pub type LyricsLookup = std::sync::Arc<
     dyn Fn(
@@ -197,7 +239,7 @@ const WINDOW_MIN: (f32, f32) = (880., 560.);
 /// podešavanja, keš na disku).
 pub fn run(app: AppHandle, mut hooks: Hooks) {
     let covers = hooks.covers.take();
-    let engine_changed = hooks.engine_changed.take();
+    let hooks_changed = hooks.hooks_changed.take();
     #[cfg(target_os = "windows")]
     let activation_requests = hooks.activation_requests.take();
     let application = gpui_platform::application().with_assets(IconAssets);
@@ -235,13 +277,14 @@ pub fn run(app: AppHandle, mut hooks: Hooks) {
             })
             .detach();
         }
-        if let Some(mut changed) = engine_changed {
+        if let Some(mut changed) = hooks_changed {
             cx.spawn(async move |cx| {
                 while changed.recv().await.is_some() {
                     cx.update(|cx| {
-                        // Tells the setup guide, not only the windows.
+                        // Tells `ShellVm`, not only the windows.
                         cx.update_global::<Hooks, _>(|_, _| ());
                         cx.refresh_windows();
+                        restart_into_update(cx);
                     });
                 }
             })
@@ -281,6 +324,15 @@ pub fn run(app: AppHandle, mut hooks: Hooks) {
         open_main_window(app.clone(), cx);
         cx.activate(true);
     });
+}
+
+/// Restarts once the new version is installed. Not in a window's hands, because
+/// the user may have closed it during the download.
+fn restart_into_update(cx: &mut App) {
+    let updates = cx.try_global::<Hooks>().and_then(|h| h.updates.clone());
+    if updates.is_some_and(|u| u.status() == UpdateStatus::Installed) {
+        cx.restart();
+    }
 }
 
 #[cfg(any(target_os = "macos", target_os = "windows"))]

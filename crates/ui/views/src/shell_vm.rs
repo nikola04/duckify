@@ -4,9 +4,9 @@
 use crate::cover_colors::CoverColors;
 use crate::vm::{
     AuthAction, AuthDialog, AuthDialogVm, History, LibraryLayout, Route, SetupAction,
-    SetupDialogVm, SoloistSetup,
+    SetupDialogVm, SoloistSetup, UpdateAction, UpdateDialogVm, UpdatePrompt,
 };
-use crate::EngineStatus;
+use crate::{EngineStatus, UpdateStatus};
 use duckify_app::{AppHandle, AppState, PlayContext, PlaybackStatus, QueueLocation, SessionStatus};
 use duckify_domain::ports::OutputSelector;
 use duckify_domain::{AuthError, PlaylistId, Track, TrackId};
@@ -69,6 +69,7 @@ pub struct ShellVm {
     setup_wait: Option<Task<()>>,
     /// When Settings was opened from the setup guide (its Soloist section is marked).
     setup_marked: Option<Instant>,
+    update: UpdatePrompt,
     pub(crate) cover_colors: CoverColors,
     _engine: Subscription,
     _covers: Subscription,
@@ -308,6 +309,7 @@ impl ShellVm {
             setup: SoloistSetup::default(),
             setup_wait: None,
             setup_marked: None,
+            update: UpdatePrompt::default(),
             cover_colors: CoverColors::default(),
             _engine: cx.observe_global::<crate::Hooks>(Self::follow_setup),
             _covers: cx.observe_global::<crate::Covers>(Self::sync_cover_colors),
@@ -479,6 +481,50 @@ impl ShellVm {
         .detach();
         #[cfg(not(target_os = "macos"))]
         cx.open_url("spotify:");
+    }
+
+    // --- new version of Duckify ---
+
+    fn update_hook(cx: &gpui::App) -> Option<std::sync::Arc<dyn crate::UpdateHook>> {
+        cx.try_global::<crate::Hooks>()
+            .and_then(|h| h.updates.clone())
+    }
+
+    /// The other dialogs go first.
+    pub fn update_dialog(&self, cx: &gpui::App) -> Option<UpdateDialogVm> {
+        if self.auth_dialog().is_some() || self.setup_dialog().is_some() {
+            return None;
+        }
+        self.update.dialog(&Self::update_hook(cx)?.status())
+    }
+
+    /// A button of the dialog about the new version.
+    pub fn update_action(&mut self, action: UpdateAction, cx: &mut Context<Self>) {
+        let Some(updates) = Self::update_hook(cx) else {
+            return;
+        };
+        let status = updates.status();
+        match action {
+            UpdateAction::Install => updates.install(),
+            UpdateAction::CancelDownload => {
+                updates.cancel();
+                self.update.close(&updates.status());
+            }
+            UpdateAction::OpenPage => {
+                if let UpdateStatus::Available(v) | UpdateStatus::Failed(v) = &status {
+                    cx.open_url(&v.page);
+                }
+                self.update.close(&status);
+            }
+            UpdateAction::Close => self.update.close(&status),
+        }
+        cx.notify();
+    }
+
+    /// Asks again about a version whose dialog was closed.
+    pub fn show_update(&mut self, cx: &mut Context<Self>) {
+        self.update.open();
+        cx.notify();
     }
 
     pub fn setup_marked(&self) -> Option<Instant> {

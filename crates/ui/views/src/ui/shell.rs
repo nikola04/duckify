@@ -2,7 +2,7 @@
 
 use super::{
     artist, auth, devices, home, lyrics, menu, notices, player_bar, queue, search, settings,
-    sidebar, soloist_setup, track_list,
+    sidebar, soloist_setup, track_list, update,
 };
 use crate::shell_vm::{LyricsState, ShellVm, SEEK_STEP};
 use crate::vm::{
@@ -188,6 +188,8 @@ pub struct Shell {
     last_auth: Option<(crate::vm::AuthDialogVm, Option<std::time::Instant>)>,
     /// The same for the setup guide of Soloist.
     last_setup: Option<(crate::vm::SetupDialogVm, Option<std::time::Instant>)>,
+    /// The same for the dialog about a new version.
+    last_update: Option<(crate::vm::UpdateDialogVm, Option<std::time::Instant>)>,
     settings_scroll: gpui::ScrollHandle,
     /// The Soloist section in Settings.
     engine_anchor: gpui::ScrollAnchor,
@@ -235,6 +237,7 @@ impl Shell {
             last_menu: None,
             last_auth: None,
             last_setup: None,
+            last_update: None,
             engine_anchor: gpui::ScrollAnchor::for_handle(settings_scroll.clone()),
             settings_scroll,
             setup_scrolled: None,
@@ -429,6 +432,13 @@ impl Shell {
             self.vm.update(cx, |s, cx| s.setup_action(action, cx));
             return;
         }
+        if let Some(d) = self.vm.read(cx).update_dialog(cx) {
+            let button = if confirm { d.primary } else { d.cancel };
+            if let Some((_, action)) = button {
+                self.vm.update(cx, |s, cx| s.update_action(action, cx));
+            }
+            return;
+        }
         let Some(d) = self.vm.read(cx).auth_dialog() else {
             cx.propagate();
             return;
@@ -452,6 +462,7 @@ impl Render for Shell {
             let vm = self.vm.read(cx);
             (vm.auth_dialog().is_some() && !matches!(self.last_auth, Some((_, None))))
                 || (vm.setup_dialog().is_some() && !matches!(self.last_setup, Some((_, None))))
+                || (vm.update_dialog(cx).is_some() && !matches!(self.last_update, Some((_, None))))
         };
         if opened {
             // Enter and Escape belong to the dialog, not to the search field.
@@ -527,6 +538,22 @@ impl Render for Shell {
                 (p < 1.).then(|| {
                     window.request_animation_frame();
                     soloist_setup::render(d, Some(p), &shell_vm, &t, cx)
+                })
+            }
+            _ => None,
+        };
+        if let Some(d) = vm.update_dialog(cx) {
+            self.last_update = Some((d, None));
+        } else if let Some((_, at @ None)) = &mut self.last_update {
+            *at = Some(std::time::Instant::now());
+        }
+        let update_dialog = match &self.last_update {
+            Some((d, None)) => Some(update::render(d, None, &shell_vm, &t, cx)),
+            Some((d, Some(at))) if !cx.reduce_motion() => {
+                let p = at.elapsed().as_secs_f32() / MENU_OUT_SECS;
+                (p < 1.).then(|| {
+                    window.request_animation_frame();
+                    update::render(d, Some(p), &shell_vm, &t, cx)
                 })
             }
             _ => None,
@@ -648,6 +675,8 @@ impl Render for Shell {
                     mark,
                     cx.try_global::<crate::Hooks>()
                         .and_then(|h| h.proxy.clone()),
+                    cx.try_global::<crate::Hooks>()
+                        .and_then(|h| h.updates.clone()),
                 )
             }
             Route::SettingsProxy => div().children(self.proxy_form.clone()).into_any_element(),
@@ -977,6 +1006,7 @@ impl Render for Shell {
         .children(popup)
         .children(auth_dialog)
         .children(setup_dialog)
+        .children(update_dialog)
     }
 }
 

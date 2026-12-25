@@ -23,6 +23,9 @@
 //! host = "proxy.example.com"
 //! port = 8080
 //! # user = "name"                     # the password is in the keyring, never here
+//!
+//! [updates]
+//! automatic = true
 //! ```
 //! Nepoznati ključevi se ignorišu, a polja koja fale dobijaju podrazumevane vrednosti.
 //! A value this build cannot read (e.g. written by a newer one) resets only its own
@@ -217,6 +220,27 @@ impl Default for ProxyConfig {
     }
 }
 
+/// New versions of Duckify.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UpdatesConfig {
+    /// Check at startup and install what is found.
+    pub automatic: bool,
+    /// The last version installed without asking. If that did not work, the user is
+    /// asked next time, instead of the same thing happening at every start.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub attempted: Option<String>,
+}
+
+impl Default for UpdatesConfig {
+    fn default() -> Self {
+        Self {
+            automatic: true,
+            attempted: None,
+        }
+    }
+}
+
 /// Cela konfiguracija. `version` se ne čuva ovde: dodaje ga [`ConfigStore`] pri upisu.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -227,6 +251,7 @@ pub struct Config {
     pub spotify: SpotifyConfig,
     pub ui: UiConfig,
     pub proxy: ProxyConfig,
+    pub updates: UpdatesConfig,
 }
 
 impl Config {
@@ -612,6 +637,10 @@ mod tests {
                 host: "proxy.example.com".into(),
                 port: 1080,
                 user: "nikola".into(),
+            },
+            updates: UpdatesConfig {
+                automatic: false,
+                attempted: Some("1.2.3".into()),
             },
         };
         s.save(&c).unwrap();

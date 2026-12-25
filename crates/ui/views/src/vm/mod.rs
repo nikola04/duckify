@@ -14,6 +14,7 @@ mod settings;
 mod sidebar;
 mod soloist;
 mod track_list;
+mod update;
 
 pub use artist::{AlbumCard, ArtistCard, ArtistVm, PartStatus};
 pub use auth::{failure_title, retry_label, AuthAction, AuthDialog, AuthDialogVm, AuthTone};
@@ -26,6 +27,7 @@ pub use settings::{AccountAction, SettingsVm};
 pub use sidebar::{LibraryEntry, NavEntry, NavSection, PlaylistEntry, SidebarVm};
 pub use soloist::{SetupAction, SetupDialog, SetupDialogVm, SoloistSetup};
 pub use track_list::{track_row, TrackListVm};
+pub use update::{update_line, UpdateAction, UpdateDialogVm, UpdateLine, UpdatePrompt};
 
 use duckify_domain::{best_image, Image, Track};
 

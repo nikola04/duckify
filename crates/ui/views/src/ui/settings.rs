@@ -287,6 +287,7 @@ pub fn render(
     engine: Option<std::sync::Arc<dyn crate::EngineHook>>,
     engine_mark: super::soloist_setup::Mark,
     proxy: Option<std::sync::Arc<dyn crate::ProxyHook>>,
+    updates: Option<std::sync::Arc<dyn crate::UpdateHook>>,
 ) -> gpui::AnyElement {
     let (c, m) = (t.colors, t.metrics.clone());
     let muted = |s: String| div().text_color(c.text_muted).child(s);
@@ -487,6 +488,9 @@ pub fn render(
                     .px(m.space_3),
             )
             .child(super::proxy::entry(&proxy, shell, t))
+        })
+        .when_some(updates, |d, updates| {
+            d.child(super::update::section(&updates, shell, t))
         })
         .child(
             section_label(t, t_("settings.storage"))
