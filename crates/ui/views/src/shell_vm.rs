@@ -4,8 +4,8 @@
 use crate::cover_colors::CoverColors;
 use crate::vm::{
     AuthAction, AuthDialog, AuthDialogVm, EqMatch, EqNameProblem, EqProfiles, History,
-    LibraryLayout, Route, SetupAction, SetupDialogVm, SoloistSetup, UpdateAction, UpdateDialogVm,
-    UpdatePrompt,
+    LibraryLayout, PlayerChoiceVm, Route, SetupAction, SetupDialogVm, SoloistSetup, UpdateAction,
+    UpdateDialogVm, UpdatePrompt,
 };
 use crate::{EngineStatus, UpdateStatus};
 use duckify_app::{AppHandle, AppState, PlayContext, PlaybackStatus, QueueLocation, SessionStatus};
@@ -511,6 +511,38 @@ impl ShellVm {
         cx.open_url("spotify:");
     }
 
+    // --- choice of the player on the first start ---
+
+    /// Asked after the login. An update under way goes first: it ends in a restart.
+    pub fn player_choice(&self, cx: &gpui::App) -> Option<PlayerChoiceVm> {
+        let engine = cx.try_global::<crate::Hooks>()?.engine.clone()?;
+        let updating = Self::update_hook(cx).is_some_and(|u| {
+            matches!(
+                u.status(),
+                UpdateStatus::Downloading(..)
+                    | UpdateStatus::Installing(_)
+                    | UpdateStatus::Installed
+            )
+        });
+        let due = engine.undecided()
+            && matches!(self.state.session, SessionStatus::LoggedIn(_))
+            && self.auth_dialog().is_none()
+            && self.setup_dialog().is_none()
+            && !updating;
+        due.then(|| PlayerChoiceVm::new(engine.captures_audio()))
+    }
+
+    /// The answer. Soloist needs a restart, and its setup guide goes on after it.
+    pub fn choose_player(&mut self, soloist: bool, cx: &mut Context<Self>) {
+        if let Some(engine) = Self::engine_hook(cx) {
+            engine.select(soloist);
+            if soloist {
+                cx.restart();
+            }
+        }
+        cx.notify();
+    }
+
     // --- new version of Duckify ---
 
     fn update_hook(cx: &gpui::App) -> Option<std::sync::Arc<dyn crate::UpdateHook>> {
@@ -520,7 +552,10 @@ impl ShellVm {
 
     /// The other dialogs go first.
     pub fn update_dialog(&self, cx: &gpui::App) -> Option<UpdateDialogVm> {
-        if self.auth_dialog().is_some() || self.setup_dialog().is_some() {
+        if self.auth_dialog().is_some()
+            || self.setup_dialog().is_some()
+            || self.player_choice(cx).is_some()
+        {
             return None;
         }
         self.update.dialog(&Self::update_hook(cx)?.status())

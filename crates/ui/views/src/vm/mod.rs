@@ -8,6 +8,7 @@ mod auth;
 mod equalizer;
 mod library;
 mod now_playing;
+mod player_choice;
 mod queue;
 mod route;
 mod search;
@@ -22,6 +23,7 @@ pub use auth::{failure_title, retry_label, AuthAction, AuthDialog, AuthDialogVm,
 pub use equalizer::{EqMatch, EqNameProblem, EqProfile, EqProfiles, EQ_PRESETS};
 pub use library::{Folder, LibraryLayout};
 pub use now_playing::NowPlayingVm;
+pub use player_choice::{PlayerCard, PlayerChoiceVm};
 pub use queue::{QueueEntry, QueueVm};
 pub use route::{History, Route};
 pub use search::{SearchItem, SearchVm};

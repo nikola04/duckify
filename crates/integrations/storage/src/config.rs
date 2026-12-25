@@ -4,6 +4,7 @@
 //! ```toml
 //! version = 1
 //! backend = "librespot"               # librespot | soloist
+//! # ask_player = true                 # a new user has not picked the player yet
 //!
 //! [audio]
 //! buffer_ms = 200
@@ -300,6 +301,10 @@ impl Default for UpdatesConfig {
 #[serde(default)]
 pub struct Config {
     pub backend: Backend,
+    /// A new user is still to be asked which player to use. Only written while that is
+    /// so: a file without it belongs to someone who has a player already.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub ask_player: bool,
     pub audio: AudioConfig,
     pub crossfade: CrossfadeConfig,
     pub spotify: SpotifyConfig,
@@ -697,6 +702,7 @@ mod tests {
                 language: Some("sr".into()),
             },
             backend: Backend::Librespot,
+            ask_player: true,
             proxy: ProxyConfig {
                 enabled: true,
                 kind: ProxyKind::Socks5,
@@ -920,6 +926,17 @@ mod tests {
         s.update(|c| c.audio.device = Some("DAC".into())).unwrap();
         s.update(|c| c.audio.device = None).unwrap();
         assert_eq!(s.load().unwrap().audio.device, None);
+    }
+
+    #[test]
+    fn player_question_leaves_the_file_once_answered() {
+        let (_d, s) = store();
+        s.update(|c| c.ask_player = true).unwrap();
+        assert!(s.load().unwrap().ask_player);
+        s.update(|c| c.ask_player = false).unwrap();
+        assert!(!s.load().unwrap().ask_player);
+        let text = std::fs::read_to_string(s.path()).unwrap();
+        assert!(!text.contains("ask_player"), "{text}");
     }
 
     #[test]

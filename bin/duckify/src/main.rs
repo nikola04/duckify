@@ -50,7 +50,10 @@ fn main() -> anyhow::Result<()> {
         .enable_all()
         .build()?;
     let _guard = rt.enter();
-    let (cfg, paths) = wiring::load_config();
+    let (mut cfg, paths) = wiring::load_config();
+    if !args.demo && !args.cli {
+        wiring::note_new_user(&mut cfg, paths.as_ref());
+    }
     let accent_palette = wiring::accent_palette_from_config(cfg.ui.palette);
     if let Some(lang) = cfg
         .ui

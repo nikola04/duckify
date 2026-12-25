@@ -15,6 +15,7 @@ pub mod menu;
 pub mod mini_player;
 pub mod notices;
 pub mod player_bar;
+mod player_choice;
 pub mod proxy;
 pub mod queue;
 pub mod queue_scroll;
