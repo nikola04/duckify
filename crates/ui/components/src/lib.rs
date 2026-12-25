@@ -9,6 +9,7 @@
 mod button;
 mod caption;
 mod cover;
+mod cover_images;
 mod format;
 mod horizontal_list;
 mod icon;
@@ -21,6 +22,7 @@ mod track_row;
 pub use button::{IconButton, PillButton, PillStyle, Switch};
 pub use caption::WindowCaption;
 pub use cover::{Cover, Covers};
+pub use cover_images::release_cover_images;
 pub use format::{format_duration, format_total};
 pub use horizontal_list::HorizontalList;
 pub use icon::{Icon, IconAssets, IconName, SPOTIFY_ICON_PATH};

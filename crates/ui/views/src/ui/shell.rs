@@ -4,6 +4,7 @@ use super::{
     artist, auth, devices, home, lyrics, menu, mini_player, notices, player_bar, player_choice,
     queue, search, settings, sidebar, soloist_setup, track_list, update,
 };
+use crate::last_page::{LastPage, PageScroll};
 use crate::shell_vm::{LyricsState, ShellVm, SEEK_STEP};
 use crate::vm::{
     ArtistCard, ArtistVm, NowPlayingVm, QueueVm, Route, SearchVm, SettingsVm, SidebarVm,
@@ -18,9 +19,10 @@ use duckify_domain::{Track, TrackId};
 use duckify_theme::{ActiveTheme, PlatformChrome, Theme};
 use gpui::{
     actions, div, ease_out_quint, prelude::*, px, Animation, AnimationExt, App, Context, Entity,
-    FocusHandle, Focusable, FontWeight, KeyBinding, ListAlignment, ListState, Pixels, SharedString,
-    Subscription, Window, WindowControlArea,
+    FocusHandle, Focusable, FontWeight, KeyBinding, ListAlignment, ListOffset, ListState, Pixels,
+    SharedString, Subscription, Window, WindowControlArea,
 };
+use std::cell::Cell;
 use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -206,6 +208,13 @@ pub struct Shell {
     focus: FocusHandle,
     list_state: ListState,
     list_route: Option<Route>,
+    /// Where the list goes back to once enough of it has loaded, unless the user scrolls.
+    list_wanted: Rc<Cell<Option<ListOffset>>>,
+    /// The page on screen, and the scroll of those that are not song lists or Settings.
+    page: Option<Route>,
+    page_scroll: gpui::ScrollHandle,
+    /// Left by the window closed before, until the first page is drawn.
+    last: Option<LastPage>,
     list_cache: Option<ListCache>,
     /// Name field of the folder being renamed in the sidebar.
     rename_field: Option<(u64, Entity<TextField>)>,
@@ -247,10 +256,24 @@ pub struct Shell {
 }
 
 impl Shell {
-    pub fn new(vm: Entity<ShellVm>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    /// `last`: where the window closed before was.
+    pub(crate) fn new(
+        vm: Entity<ShellVm>,
+        last: Option<LastPage>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let hint = format!("{}F", cx.theme().platform.shortcut_prefix());
-        let search =
-            cx.new(|cx| TextField::new(cx, duckify_i18n::t("search.placeholder")).with_hint(hint));
+        // The results on screen are for this query.
+        let query = match vm.read(cx) {
+            vm if *vm.route() == Route::Search => vm.state().search.query.clone(),
+            _ => String::new(),
+        };
+        let search = cx.new(|cx| {
+            TextField::new(cx, duckify_i18n::t("search.placeholder"))
+                .with_hint(hint)
+                .with_text(query)
+        });
         let vm_for_search = vm.clone();
         let subs = vec![
             cx.observe(&vm, |_, _, cx| cx.notify()),
@@ -264,13 +287,21 @@ impl Shell {
         focus.focus(window, cx);
         let row = cx.theme().metrics.row_height;
         let settings_scroll = gpui::ScrollHandle::new();
+        let list_state =
+            ListState::new(0, ListAlignment::Top, row * 10.).with_uniform_item_height(row);
+        let list_wanted = Rc::new(Cell::new(None));
+        let wanted = list_wanted.clone();
+        list_state.set_scroll_handler(move |_, _, _| wanted.set(None));
         Self {
             vm,
             search,
             focus,
-            list_state: ListState::new(0, ListAlignment::Top, row * 10.)
-                .with_uniform_item_height(row),
+            list_state,
             list_route: None,
+            list_wanted,
+            page: None,
+            page_scroll: gpui::ScrollHandle::new(),
+            last,
             list_cache: None,
             rename_field: None,
             _rename_sub: None,
@@ -315,6 +346,44 @@ impl Shell {
         Some(vm)
     }
 
+    /// A page starts at its top, or where the window closed before left it.
+    fn enter_page(&mut self, route: &Route) {
+        if self.page.as_ref() == Some(route) {
+            return;
+        }
+        self.page = Some(route.clone());
+        let last = self.last.take().and_then(|l| l.scroll_of(route));
+        self.list_wanted.set(match last {
+            Some(PageScroll::List(top)) => Some(top),
+            _ => None,
+        });
+        self.content_scroll(route).set_offset(match last {
+            Some(PageScroll::Page(offset)) => offset,
+            _ => gpui::Point::default(),
+        });
+    }
+
+    fn content_scroll(&self, route: &Route) -> &gpui::ScrollHandle {
+        if *route == Route::Settings {
+            &self.settings_scroll
+        } else {
+            &self.page_scroll
+        }
+    }
+
+    /// What the next window goes on from.
+    pub(crate) fn last_page(&self, cx: &App) -> LastPage {
+        let history = self.vm.read(cx).history().clone();
+        let route = history.current();
+        let scroll = if is_song_list(route) {
+            let top = self.list_wanted.get();
+            PageScroll::List(top.unwrap_or_else(|| self.list_state.logical_scroll_top()))
+        } else {
+            PageScroll::Page(self.content_scroll(route).offset())
+        };
+        LastPage { history, scroll }
+    }
+
     /// Usklađuje broj stavki virtuelne liste; nova ruta kreće od vrha, a
     /// dodatno učitane pesme se dodaju na kraj bez skoka skrola.
     fn sync_list_state(&mut self, route: &Route, count: usize, row: Pixels) {
@@ -325,7 +394,21 @@ impl Shell {
         } else if count > old {
             self.list_state.splice(old..old, count - old);
         } else if count < old {
+            // A list that changed on the server starts over with its first page.
+            let top = self.list_wanted.get();
+            let top = top.unwrap_or_else(|| self.list_state.logical_scroll_top());
+            self.list_wanted.set(Some(top));
             self.list_state.reset_with_uniform_height(count, row);
+        } else {
+            return;
+        }
+        if let Some(top) = self.list_wanted.get() {
+            // Not there yet: the end of the list, which asks for the next page.
+            self.list_state.scroll_to(top);
+            // The rows below it have to fill the window too, or it ends up lower down.
+            if top.item_ix + ROWS_BELOW <= count {
+                self.list_wanted.set(None);
+            }
         }
     }
 
@@ -653,10 +736,8 @@ impl Render for Shell {
             }
             _ => None,
         };
-        if route != Route::Settings {
-            self.settings_scroll
-                .set_offset(gpui::point(Pixels::ZERO, Pixels::ZERO));
-        } else if std::mem::take(&mut self.about_wanted) {
+        self.enter_page(&route);
+        if route == Route::Settings && std::mem::take(&mut self.about_wanted) {
             self.settings_scroll.scroll_to_bottom();
         }
         let rename_field = self.rename_field.clone();
@@ -862,8 +943,7 @@ impl Render for Shell {
         if self.lyrics_glide.is_some() || self.vm.read(cx).volume_animating() {
             window.request_animation_frame();
         }
-        let is_list = matches!(route, Route::Saved | Route::Playlist(_) | Route::Album(_));
-        let list = if is_list {
+        let list = if is_song_list(&route) {
             self.track_list(state, &route, liked)
         } else {
             self.list_route = None;
@@ -888,9 +968,7 @@ impl Render for Shell {
                 .min_w(Pixels::ZERO)
                 .h_full()
                 .overflow_y_scroll()
-                .when(route == Route::Settings, |d| {
-                    d.track_scroll(&self.settings_scroll)
-                })
+                .track_scroll(self.content_scroll(&route))
                 // A sideways swipe on a card row must not move the page.
                 .restrict_scroll_to_axis()
                 .child(div().pb(m.bar_clearance()).child(content))
@@ -1111,6 +1189,14 @@ impl Render for Shell {
         .children(choice_dialog)
         .children(update_dialog)
     }
+}
+
+/// More rows than fit in a window.
+const ROWS_BELOW: usize = 50;
+
+/// Pages with a virtual list, which has a scroll of its own.
+fn is_song_list(route: &Route) -> bool {
+    matches!(route, Route::Saved | Route::Playlist(_) | Route::Album(_))
 }
 
 #[cfg(test)]

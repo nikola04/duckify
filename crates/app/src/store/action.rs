@@ -1,6 +1,6 @@
 //! Akcije: jedini način da se promeni `AppState`.
 
-use super::state::{ArtistPage, CachedList, ListSource, SessionStatus};
+use super::state::{ArtistPage, CachedList, KeptPage, ListSource, SessionStatus};
 use duckify_domain::{Album, Artist, CatalogError, Page, Playlist, SearchResults, Track};
 use duckify_player::PlayerEvent;
 use std::sync::Arc;
@@ -83,4 +83,6 @@ pub enum Action {
     /// Short confirmation shown as a small toast.
     Toast(String),
     DismissNotice(u64),
+    /// No window is open: what the closed screens showed is let go, except this page.
+    ScreensClosed(Option<KeptPage>),
 }

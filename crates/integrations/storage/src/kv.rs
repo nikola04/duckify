@@ -14,6 +14,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 const TABLE: TableDefinition<&str, &[u8]> = TableDefinition::new("kv");
 const HEADER: usize = 8;
 const NO_EXPIRY: u64 = 0;
+/// Memory for pages of the file; redb would otherwise use up to 1 GB.
+const PAGE_CACHE: usize = 4 * 1024 * 1024;
 
 type Clock = Arc<dyn Fn() -> SystemTime + Send + Sync>;
 
@@ -43,7 +45,10 @@ impl RedbStore {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir).map_err(io)?;
         }
-        let db = Database::create(path).map_err(db_err)?;
+        let db = Database::builder()
+            .set_cache_size(PAGE_CACHE)
+            .create(path)
+            .map_err(db_err)?;
         // Tabela postoji od starta, pa čitanje prazne baze nije greška.
         let tx = db.begin_write().map_err(db_err)?;
         tx.open_table(TABLE).map_err(db_err)?;

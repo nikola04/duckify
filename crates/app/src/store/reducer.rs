@@ -216,6 +216,19 @@ pub fn reduce(state: &mut AppState, action: Action) {
             }
         }
         Action::DismissNotice(id) => state.notices.retain(|n| n.id != id),
+        // `tracks` stays: the queue is longer than its snapshot and needs them later.
+        Action::ScreensClosed(kept) => {
+            if kept != Some(KeptPage::Search) {
+                state.search = SearchState::default();
+            }
+            let library = &mut state.library;
+            library
+                .open
+                .take_if(|l| kept != Some(KeptPage::List(l.source.clone())));
+            library
+                .artist
+                .take_if(|a| kept != Some(KeptPage::Artist(a.id.clone())));
+        }
     }
 }
 

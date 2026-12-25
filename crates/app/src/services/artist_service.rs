@@ -36,6 +36,8 @@ pub enum ArtistRequest {
     /// The next page of the open artist's albums.
     MoreAlbums,
     ClearCache,
+    /// The open page is closed and cached ones stay only on disk, except this one.
+    FreeMemory(Option<ArtistId>),
 }
 
 /// An answer from the server: a part of the open page, or the top artists.
@@ -117,7 +119,8 @@ fn is_fresh(fetched_at_ms: u64) -> bool {
 
 /// Loaded artists, with the time when they were read from the server.
 struct Cache {
-    memory: HashMap<ArtistId, (ArtistPage, u64)>,
+    /// `None` = used since the start, but now only on disk.
+    memory: HashMap<ArtistId, Option<(ArtistPage, u64)>>,
     disk: Option<Arc<dyn KeyValueStore>>,
 }
 
@@ -148,12 +151,12 @@ impl Cache {
     }
 
     fn get(&mut self, id: &ArtistId) -> Option<(ArtistPage, u64)> {
-        if let Some(found) = self.memory.get(id) {
+        if let Some(Some(found)) = self.memory.get(id) {
             return Some(found.clone());
         }
         let saved: CachedArtist = self.read(&cache_key(id))?;
         let found = (saved.page.into_page(id.clone()), saved.fetched_at_ms);
-        self.memory.insert(id.clone(), found.clone());
+        self.memory.insert(id.clone(), Some(found.clone()));
         Some(found)
     }
 
@@ -165,12 +168,24 @@ impl Cache {
         // Requests under way belong to the page on screen, not to the saved one.
         shown.loading_songs = false;
         shown.loading_albums = false;
-        self.memory.insert(page.id.clone(), (shown, fetched_at_ms));
+        self.memory
+            .insert(page.id.clone(), Some((shown, fetched_at_ms)));
         let saved = CachedArtist {
             page: saved,
             fetched_at_ms,
         };
         self.write(&cache_key(&page.id), &saved);
+    }
+
+    /// Leaves the artists only on disk; without one they stay. So does `kept`, which
+    /// shares its songs and albums with the page on screen.
+    fn free_memory(&mut self, kept: Option<&ArtistId>) {
+        if self.disk.is_some() {
+            self.memory
+                .iter_mut()
+                .filter(|(id, _)| Some(*id) != kept)
+                .for_each(|(_, p)| *p = None);
+        }
     }
 
     /// Forgets the top artists and those opened since the start; others on disk expire by themselves.
@@ -247,6 +262,11 @@ impl<C: ArtistReader + TopArtists + SavedTracks + 'static> ArtistService<C> {
                     Some(ArtistRequest::MoreSongs) => self.more_songs(),
                     Some(ArtistRequest::MoreAlbums) => self.more_albums(),
                     Some(ArtistRequest::ClearCache) => self.cache.clear(),
+                    Some(ArtistRequest::FreeMemory(kept)) => {
+                        self.stop();
+                        self.page = None;
+                        self.cache.free_memory(kept.as_ref());
+                    }
                     None => break,
                 },
                 Some(answer) = self.answers.recv() => match answer {

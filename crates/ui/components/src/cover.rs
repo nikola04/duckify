@@ -1,6 +1,7 @@
 //! Omot: prava slika kad je na disku, a do tada neutralni sivi gradijent
 //! (on ostaje i ispod slike dok se učitava).
 
+use crate::cover_images::cover_images;
 use duckify_theme::{cover_gradient, ActiveTheme};
 use gpui::{
     div, hsla, img, linear_color_stop, linear_gradient, prelude::*, App, Global, ObjectFit, Pixels,
@@ -74,6 +75,7 @@ impl RenderOnce for Cover {
             .when_some(path, |d, p| {
                 d.child(
                     img(p)
+                        .image_cache(&cover_images(cx))
                         .size_full()
                         .rounded(radius)
                         .object_fit(ObjectFit::Cover),

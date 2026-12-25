@@ -13,6 +13,8 @@ mod handover;
 mod instance;
 mod logging;
 mod media;
+#[cfg(target_os = "macos")]
+mod memory;
 mod null_sink;
 mod proxy;
 mod updates;
@@ -20,6 +22,10 @@ mod wiring;
 
 #[cfg(not(target_os = "windows"))]
 use std::time::Duration;
+
+#[cfg(target_os = "macos")]
+#[global_allocator]
+static ALLOCATOR: memory::ReturnsBigBlocks = memory::ReturnsBigBlocks;
 
 fn main() -> anyhow::Result<()> {
     // Before the log, which the version that started this one is still writing.

@@ -3,8 +3,8 @@
 //! Sve metode su neblokirajuće i mogu da se zovu iz bilo koje niti (i iz GPUI-ja).
 
 use crate::bus::EventBus;
-use crate::services::{ArtistRequest, LibraryRequest, SessionRequest};
-use crate::store::{Action, AppState};
+use crate::services::{ArtistRequest, ClearHook, LibraryRequest, SessionRequest};
+use crate::store::{Action, AppState, KeptPage};
 use duckify_domain::{AlbumId, ArtistId, PlaylistId, Track, TrackId};
 use duckify_player::{
     PlayContext, PlayerCommand, QueueItem, QueueLocation, RepeatMode, ShuffleMode,
@@ -23,6 +23,7 @@ pub struct AppHandle {
     pub(crate) state: watch::Receiver<AppState>,
     pub(crate) bus: EventBus,
     pub(crate) suggests: bool,
+    pub(crate) clear_api_cache: Option<ClearHook>,
     /// Volume to unmute to: on this computer, and on the other device that plays.
     pub(crate) mute_volume: Arc<Mutex<[Option<f32>; 2]>>,
 }
@@ -305,6 +306,23 @@ impl AppHandle {
     pub fn clear_list_cache(&self) {
         self.lib(LibraryRequest::ClearCache);
         let _ = self.artist.send(ArtistRequest::ClearCache);
+    }
+
+    /// For when no window is open: lets go of everything that was only shown, except the
+    /// page `kept`, which has to be opened again before it can load more. The queue and
+    /// what is on disk stay, so lists open again without a request.
+    pub fn free_memory(&self, kept: Option<KeptPage>) {
+        let (list, artist) = match kept.clone() {
+            Some(KeptPage::List(source)) => (Some(source), None),
+            Some(KeptPage::Artist(id)) => (None, Some(id)),
+            Some(KeptPage::Search) | None => (None, None),
+        };
+        self.bus.publish(Action::ScreensClosed(kept));
+        self.lib(LibraryRequest::FreeMemory(list));
+        let _ = self.artist.send(ArtistRequest::FreeMemory(artist));
+        if let Some(clear) = &self.clear_api_cache {
+            clear();
+        }
     }
 
     pub fn save_tracks(&self, ids: Vec<TrackId>) {
