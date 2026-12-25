@@ -14,6 +14,7 @@ mod logging;
 mod media;
 mod null_sink;
 mod proxy;
+mod updates;
 mod wiring;
 
 #[cfg(not(target_os = "windows"))]
@@ -71,6 +72,7 @@ fn main() -> anyhow::Result<()> {
     let hooks = wiring::ui_hooks(
         &args,
         rt.handle().clone(),
+        handle.clone(),
         outputs,
         eq,
         fade,

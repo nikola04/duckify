@@ -589,6 +589,7 @@ pub fn build(
 pub fn ui_hooks(
     args: &Args,
     rt: tokio::runtime::Handle,
+    app: duckify_app::AppHandle,
     outputs: Outputs,
     eq: EqControl,
     fade: FadeControl,
@@ -604,7 +605,8 @@ pub fn ui_hooks(
         .soloist
         .is_none()
         .then(|| Arc::new(FadeHook(fade)) as _);
-    let (changed_tx, engine_changed) = tokio::sync::mpsc::unbounded_channel();
+    let (changed_tx, hooks_changed) = tokio::sync::mpsc::unbounded_channel();
+    let updates = crate::updates::hook(args, rt.clone(), app, requests.clone(), changed_tx.clone());
     if let Some(s) = &engine.soloist {
         s.on_change(move || {
             let _ = changed_tx.send(());
@@ -649,7 +651,8 @@ pub fn ui_hooks(
         equalizer,
         crossfade,
         engine,
-        engine_changed: Some(engine_changed),
+        updates,
+        hooks_changed: Some(hooks_changed),
         proxy: (!args.demo).then_some(proxy as _),
         library_layout: (!args.demo)
             .then(|| {

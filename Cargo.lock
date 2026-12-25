@@ -1439,6 +1439,7 @@ dependencies = [
  "duckify-soloist",
  "duckify-storage",
  "duckify-theme",
+ "duckify-update",
  "duckify-views",
  "duckify-webapi",
  "embed-resource",
@@ -1639,6 +1640,23 @@ name = "duckify-theme"
 version = "0.5.7"
 dependencies = [
  "gpui",
+]
+
+[[package]]
+name = "duckify-update"
+version = "0.5.7"
+dependencies = [
+ "aws-lc-rs",
+ "reqwest 0.13.5",
+ "semver",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "windows-sys 0.61.2",
+ "zip",
 ]
 
 [[package]]
