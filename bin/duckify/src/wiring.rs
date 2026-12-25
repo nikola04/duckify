@@ -247,7 +247,7 @@ fn start_soloist(
     };
     let config = duckify_soloist::SoloistConfig {
         dir: soloist_dir(paths),
-        cache_dir: paths.cache_dir.join("soloist"),
+        cache_dir: soloist_cache(paths),
         proxy: proxy.for_requests()?,
         output,
         normalization: cfg.audio.normalization,
@@ -255,6 +255,35 @@ fn start_soloist(
     let soloist = duckify_soloist::start(config, tokio::runtime::Handle::current())
         .context("cannot start Soloist")?;
     Ok(Some(soloist))
+}
+
+/// Songs Soloist has streamed.
+fn soloist_cache(paths: &AppPaths) -> std::path::PathBuf {
+    paths.cache_dir.join("soloist")
+}
+
+/// Songs the built-in player has streamed.
+fn audio_cache(paths: &AppPaths) -> std::path::PathBuf {
+    paths.cache_dir.join("audio")
+}
+
+/// Deletes the songs of both players, whichever is in use: the other one's stay on the
+/// disk when the player is changed. `soloist` is the one that runs. The built-in player
+/// downloads again what it does not find.
+fn clear_songs(
+    paths: &AppPaths,
+    soloist: Option<&duckify_soloist::SoloistControl>,
+) -> Result<(), String> {
+    let remove = |dir: std::path::PathBuf| match std::fs::remove_dir_all(dir) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
+        _ => Ok(()),
+    };
+    let built_in = remove(audio_cache(paths));
+    match soloist {
+        Some(s) => s.clear_cache(),
+        None => remove(soloist_cache(paths)),
+    }
+    .and(built_in)
 }
 
 /// Izlaz zvuka po argumentima (Factory).
@@ -621,9 +650,7 @@ pub fn build(
             .web_api_client_id
             .clone()
             .or_else(|| Some(duckify_librespot::DEFAULT_WEB_API_CLIENT_ID.to_string())),
-        audio_cache: paths
-            .as_ref()
-            .and_then(|p| p.cache_file().parent().map(|d| d.join("audio"))),
+        audio_cache: paths.as_ref().map(audio_cache),
         proxy: proxy.relay().context("cannot start the proxy relay")?,
         ..LibrespotConfig::default()
     };
@@ -689,6 +716,7 @@ pub fn ui_hooks(
             let _ = changed_tx.send(());
         });
     }
+    let soloist = engine.soloist.clone();
     let engine: Option<Arc<dyn duckify_views::EngineHook>> =
         (!args.demo && duckify_soloist::supported()).then(|| Arc::new(engine) as _);
     let equalizer: Option<Arc<dyn duckify_views::EqualizerHook>> =
@@ -713,7 +741,13 @@ pub fn ui_hooks(
     let clear_cache: Option<Arc<dyn Fn() -> Result<(), String> + Send + Sync>> =
         store.as_ref().map(|(s, _)| {
             let s = s.clone();
-            Arc::new(move || s.clear().map_err(|e| e.to_string())) as _
+            Arc::new(move || {
+                let covers = s.clear().map_err(|e| e.to_string());
+                AppPaths::system()
+                    .map_err(|e| e.to_string())
+                    .and_then(|p| clear_songs(&p, soloist.as_ref()))
+                    .and(covers)
+            }) as _
         });
     Ok(duckify_views::Hooks {
         accent_palette,
@@ -814,6 +848,24 @@ fn covers_store(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clearing_deletes_the_songs_and_keeps_the_sign_in() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = AppPaths::under(dir.path());
+        assert_eq!(clear_songs(&paths, None), Ok(()));
+        let song = |dir: std::path::PathBuf| {
+            std::fs::create_dir_all(dir.join("92")).unwrap();
+            std::fs::write(dir.join("92/song"), "audio").unwrap();
+        };
+        song(audio_cache(&paths));
+        song(soloist_cache(&paths));
+        let pairing = soloist_dir(&paths).join("data");
+        std::fs::create_dir_all(&pairing).unwrap();
+        assert_eq!(clear_songs(&paths, None), Ok(()));
+        assert_eq!(std::fs::read_dir(&paths.cache_dir).unwrap().count(), 0);
+        assert!(pairing.is_dir());
+    }
 
     /// Whoever had the old Bass boost must land on the one Settings offers.
     #[test]

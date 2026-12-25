@@ -57,6 +57,8 @@ pub struct ShellVm {
     /// An equalizer profile is being named.
     eq_naming: Option<EqNaming>,
     cache_bytes: Option<u64>,
+    /// The cache is being deleted right now.
+    clearing_cache: bool,
     /// Mouse is over the collapsed volume in the bottom bar (the slider shows).
     volume_hover: bool,
     /// The volume slider is being dragged (it stays open until the button is let go).
@@ -313,6 +315,7 @@ impl ShellVm {
             eq_transition_id: 0,
             eq_naming: None,
             cache_bytes: None,
+            clearing_cache: false,
             volume_hover: false,
             volume_drag: false,
             volume_anim: (0.0, Instant::now()),
@@ -1073,19 +1076,34 @@ impl ShellVm {
         cx.notify();
     }
 
-    /// Clears cached lists and covers (via the app's hook); covers reload when shown.
+    /// Clears cached lists, covers and songs (the last two via the app's hook, in the
+    /// background); covers reload when shown.
     pub fn clear_cache(&mut self, cx: &mut Context<Self>) {
+        if self.clearing_cache {
+            return;
+        }
         self.app.clear_list_cache();
-        if let Some(clear) = cx
+        let Some(clear) = cx
             .try_global::<crate::Hooks>()
             .and_then(|h| h.clear_cache.clone())
-        {
-            if let Err(e) = clear() {
+        else {
+            return;
+        };
+        self.clearing_cache = true;
+        self.cache_bytes = None;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let cleared = cx.background_executor().spawn(async move { clear() });
+            if let Err(e) = cleared.await {
                 tracing::warn!(error = %e, "cache not cleared");
             }
-        }
-        self.measure_cache(cx);
-        cx.refresh_windows();
+            let _ = this.update(cx, |vm, cx| {
+                vm.clearing_cache = false;
+                vm.measure_cache(cx);
+                cx.refresh_windows();
+            });
+        })
+        .detach();
     }
 
     pub fn devices_menu(&self) -> Option<&DevicesMenu> {
