@@ -176,7 +176,7 @@ const OPTION: Pixels = px(30.);
 
 /// Shared appearance dropdown for palette and language settings.
 #[allow(clippy::too_many_arguments)]
-fn settings_dropdown(
+pub(super) fn settings_dropdown(
     id: &'static str,
     selected: String,
     options: Vec<String>,
@@ -278,6 +278,7 @@ pub fn render(
     t: &Theme,
     lang_menu_open: bool,
     palette_menu_open: bool,
+    normalization_menu_open: bool,
     eq_screen_open: bool,
     crossfade_screen_open: bool,
     cache: Option<(std::path::PathBuf, Option<u64>)>,
@@ -468,9 +469,15 @@ pub fn render(
         .child(super::crossfade::entry(crossfade.as_ref(), shell, t))
         .when_some(engine, |d, engine| {
             d.child(
-                super::engine::render(&engine, shell, t, engine_mark.strength)
-                    .id("settings-engine")
-                    .anchor_scroll(Some(engine_mark.anchor)),
+                super::engine::render(
+                    &engine,
+                    shell,
+                    t,
+                    engine_mark.strength,
+                    normalization_menu_open,
+                )
+                .id("settings-engine")
+                .anchor_scroll(Some(engine_mark.anchor)),
             )
         })
         .when_some(proxy, |d, proxy| {

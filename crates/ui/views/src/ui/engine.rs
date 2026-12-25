@@ -1,10 +1,11 @@
 //! Settings: which player plays, and the setup of Spotify Soloist.
 
 use super::section_label;
-use super::settings::row;
+use super::settings::{row, settings_dropdown};
 use crate::shell_vm::ShellVm;
 use crate::{EngineHook, EngineStatus};
 use duckify_components::{PillButton, PillStyle, Switch};
+use duckify_domain::Normalization;
 use duckify_i18n::{t as t_, tf};
 use duckify_theme::Theme;
 use gpui::{div, prelude::*, Div, Entity};
@@ -13,7 +14,13 @@ use std::sync::Arc;
 const KEY_PAGE: &str = "https://developer.spotify.com/dashboard/soloist";
 
 /// `mark`: how strongly the section is highlighted (0..1).
-pub fn render(engine: &Arc<dyn EngineHook>, shell: &Entity<ShellVm>, t: &Theme, mark: f32) -> Div {
+pub fn render(
+    engine: &Arc<dyn EngineHook>,
+    shell: &Entity<ShellVm>,
+    t: &Theme,
+    mark: f32,
+    normalization_open: bool,
+) -> Div {
     let (c, m) = (t.colors, t.metrics.clone());
     let note = |s: String| {
         div()
@@ -57,6 +64,14 @@ pub fn render(engine: &Arc<dyn EngineHook>, shell: &Entity<ShellVm>, t: &Theme, 
                     .on_click(move |_, cx| shell.update(cx, |s, cx| s.restart_for_engine(cx))),
             ))
         })
+        .when(selected, |d| {
+            d.child(row(
+                t,
+                &t_("engine.normalization"),
+                normalization(engine, shell, t, normalization_open),
+            ))
+            .child(note(t_("engine.normalization_about")))
+        })
         .when_some(status.filter(|_| selected), |d, status| {
             let (label, help) = describe(&status);
             let failed = matches!(status, EngineStatus::Failed(_));
@@ -89,6 +104,42 @@ pub fn render(engine: &Arc<dyn EngineHook>, shell: &Entity<ShellVm>, t: &Theme, 
                     .child(paste_key(engine, shell, status == EngineStatus::NeedsKey)),
             )
         })
+}
+
+fn normalization(
+    engine: &Arc<dyn EngineHook>,
+    shell: &Entity<ShellVm>,
+    t: &Theme,
+    open: bool,
+) -> Div {
+    let label = |n: Normalization| {
+        t_(match n {
+            Normalization::Off => "engine.normalization_off",
+            Normalization::Quiet => "engine.normalization_quiet",
+            Normalization::Normal => "engine.normalization_normal",
+            Normalization::Loud => "engine.normalization_loud",
+        })
+    };
+    let chosen = engine.normalization();
+    let (toggle, pick, engine) = (shell.clone(), shell.clone(), engine.clone());
+    settings_dropdown(
+        "normalization",
+        label(chosen),
+        Normalization::ALL.map(label).into(),
+        Normalization::ALL
+            .iter()
+            .position(|n| *n == chosen)
+            .unwrap_or_default(),
+        open,
+        t,
+        move |open, _, cx| toggle.update(cx, |s, cx| s.set_normalization_menu(open, cx)),
+        move |index, _, cx| {
+            if let Some(n) = Normalization::ALL.get(index).filter(|n| **n != chosen) {
+                engine.set_normalization(*n);
+            }
+            pick.update(cx, |s, cx| s.set_normalization_menu(false, cx));
+        },
+    )
 }
 
 /// Keys are long and copied from a page, so there is no text field for them.

@@ -107,6 +107,10 @@ pub trait EngineHook: Send + Sync {
     /// The saved choice; used from the next start.
     fn selected(&self) -> bool;
     fn select(&self, soloist: bool);
+    /// How Soloist evens out the loudness of songs; the built-in player does not.
+    fn normalization(&self) -> duckify_domain::Normalization;
+    /// Saves it; a Soloist that runs takes it over at once.
+    fn set_normalization(&self, normalization: duckify_domain::Normalization);
     /// State of Soloist in this run; `None` = this run uses the built-in player.
     fn status(&self) -> Option<EngineStatus>;
     /// Whether the equalizer and the output picker work with Soloist here.

@@ -9,7 +9,7 @@ use duckify_domain::ports::{AudioSink, OutputSelector, SecretStore};
 use duckify_domain::testing::{
     fake_playlist, fake_track, FakeAuth, FakeCatalog, FakeRecommendations, FakeTrackSource,
 };
-use duckify_domain::{Album, AlbumKind, Artist, AudioFormat, TrackId};
+use duckify_domain::{Album, AlbumKind, Artist, AudioFormat, Normalization, TrackId};
 use duckify_librespot::LibrespotConfig;
 use duckify_mixer::{EqControl, EqualPower, FadeControl, FadePolicy, Linear};
 use duckify_player::PlayerConfig;
@@ -143,6 +143,7 @@ pub type Outputs = Option<Arc<dyn OutputSelector>>;
 /// Settings' view of the player choice.
 pub struct Engine {
     selected: Mutex<Backend>,
+    normalization: Mutex<Normalization>,
     /// Only when this run plays through Soloist.
     soloist: Option<duckify_soloist::SoloistControl>,
     captures: bool,
@@ -163,6 +164,22 @@ impl duckify_views::EngineHook for Engine {
         let r = ConfigStore::system().and_then(|s| s.update(|c| c.backend = backend));
         if let Err(e) = r {
             tracing::warn!(error = %e, "player choice not saved");
+        }
+    }
+
+    fn normalization(&self) -> Normalization {
+        *self.normalization.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    fn set_normalization(&self, normalization: Normalization) {
+        *self.normalization.lock().unwrap_or_else(|p| p.into_inner()) = normalization;
+        if let Some(s) = &self.soloist {
+            s.set_normalization(normalization);
+        }
+        let r =
+            ConfigStore::system().and_then(|s| s.update(|c| c.audio.normalization = normalization));
+        if let Err(e) = r {
+            tracing::warn!(error = %e, "normalization not saved");
         }
     }
 
@@ -232,6 +249,7 @@ fn start_soloist(
         cache_dir: paths.cache_dir.join("soloist"),
         proxy: proxy.for_requests()?,
         output,
+        normalization: cfg.audio.normalization,
     };
     let soloist = duckify_soloist::start(config, tokio::runtime::Handle::current())
         .context("cannot start Soloist")?;
@@ -491,6 +509,7 @@ pub fn build(
     let soloist = start_soloist(args, &cfg, paths.as_ref(), proxy, device)?;
     let engine = Engine {
         selected: Mutex::new(cfg.backend),
+        normalization: Mutex::new(cfg.audio.normalization),
         captures: soloist
             .as_ref()
             .map_or_else(duckify_soloist::can_capture, |s| s.capture.is_some()),

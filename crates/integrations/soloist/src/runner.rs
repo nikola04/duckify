@@ -5,7 +5,7 @@ use crate::process::{self, Process, EXPIRED};
 use crate::protocol::Protocol;
 use crate::{install, Msg, Shared, SoloistConfig, Status};
 use duckify_domain::ports::RemoteEvent;
-use duckify_domain::SourceError;
+use duckify_domain::{Normalization, SourceError};
 use serde_json::Value;
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::path::Path;
@@ -36,6 +36,8 @@ const STABLE: Duration = Duration::from_secs(120);
 
 pub(crate) struct Runner {
     pub(crate) config: SoloistConfig,
+    /// What the running Soloist was started with; `config` has the wanted one.
+    pub(crate) started_with: Normalization,
     /// Entered by the user and not yet given to Soloist.
     pub(crate) new_key: Option<String>,
     /// Soloist ended before it was reachable when started with this output, so it is
@@ -51,8 +53,9 @@ pub(crate) struct Runner {
 enum End {
     Shutdown,
     Restart,
-    /// Another output is to be used, which Soloist takes only when it starts.
-    NewOutput,
+    /// Another output or normalization is to be used, which Soloist takes only when it
+    /// starts.
+    NewOptions,
     Expired,
     Failed(String),
 }
@@ -77,7 +80,7 @@ impl Runner {
                 self.shared.set(Status::NeedsKey);
                 self.wait(None, &rx)
             };
-            let _ = self.events.send(if matches!(end, End::NewOutput) {
+            let _ = self.events.send(if matches!(end, End::NewOptions) {
                 RemoteEvent::Restarting
             } else {
                 RemoteEvent::Lost(SourceError::Other("Soloist stopped".into()))
@@ -109,7 +112,7 @@ impl Runner {
             expired = false;
             match end {
                 End::Shutdown => return,
-                End::Restart | End::NewOutput => failures = 0,
+                End::Restart | End::NewOptions => failures = 0,
                 End::Expired | End::Failed(_) => {}
             }
         }
@@ -125,6 +128,7 @@ impl Runner {
             };
             match msg {
                 Ok(Msg::Command(_)) => {}
+                Ok(Msg::Normalization(n)) => self.config.normalization = n,
                 Ok(Msg::Restart(key)) => return self.restart(key),
                 Ok(Msg::Shutdown) | Err(RecvTimeoutError::Disconnected) => return End::Shutdown,
                 Err(RecvTimeoutError::Timeout) => return End::Failed(String::new()),
@@ -146,6 +150,8 @@ impl Runner {
         loop {
             match rx.try_recv() {
                 Ok(Msg::Command(_)) => {}
+                // Noticed once Soloist is connected.
+                Ok(Msg::Normalization(n)) => self.config.normalization = n,
                 Ok(Msg::Restart(key)) => return Err(self.restart(key)),
                 Ok(Msg::Shutdown) | Err(TryRecvError::Disconnected) => return Err(End::Shutdown),
                 Err(TryRecvError::Empty) => return Ok(()),
@@ -170,15 +176,21 @@ impl Runner {
             self.new_key = None;
         }
         let output = self.output();
-        let mut process =
-            Process::start(&program, &data, &self.config.cache_dir, output.as_deref())?;
+        self.started_with = self.config.normalization;
+        let mut process = Process::start(
+            &program,
+            &data,
+            &self.config.cache_dir,
+            output.as_deref(),
+            self.started_with,
+        )?;
         self.pid.set(process.id());
         let end = match self.reachable(&mut process, &data, rx) {
             Ok(port) => match self.connected(&mut process, port, output.as_deref(), rx) {
                 // It may stop by itself when its output is gone.
                 Err(End::Failed(error)) if self.output() != output => {
                     tracing::info!(%error, "stopped with its output, starting Soloist again");
-                    Ok(End::NewOutput)
+                    Ok(End::NewOptions)
                 }
                 end => end,
             },
@@ -186,7 +198,7 @@ impl Runner {
             Err(End::Failed(error)) if output.is_some() => {
                 tracing::warn!(%error, "Soloist did not start with the chosen output");
                 self.refused_output = output;
-                Ok(End::NewOutput)
+                Ok(End::NewOptions)
             }
             Err(end) => Err(end),
         };
@@ -325,6 +337,7 @@ impl Runner {
                             send(socket, &m)?;
                         }
                     }
+                    Ok(Msg::Normalization(n)) => self.config.normalization = n,
                     Ok(Msg::Restart(key)) => return Ok(self.restart(key)),
                     Ok(Msg::Shutdown) | Err(TryRecvError::Disconnected) => {
                         return Ok(End::Shutdown)
@@ -349,11 +362,15 @@ impl Runner {
                 checked = now + Duration::from_millis(500);
                 Self::check(process).map_err(Broken::End)?;
             }
+            if self.config.normalization != self.started_with {
+                tracing::info!("another normalization, starting Soloist again");
+                return Ok(End::NewOptions);
+            }
             if now >= looked + CHECK_OUTPUT {
                 looked = now;
                 if self.output().as_deref() != output {
                     tracing::info!("another output, starting Soloist again");
-                    return Ok(End::NewOutput);
+                    return Ok(End::NewOptions);
                 }
             }
             let message = match socket.read() {
@@ -504,6 +521,7 @@ exec sleep 600
             cache_dir: dir.path().join("cache"),
             proxy: None,
             output: None,
+            normalization: Normalization::Off,
         };
         let Soloist {
             mut player,
@@ -568,7 +586,7 @@ exec sleep 600
     }
 
     #[test]
-    fn another_output_starts_it_again_and_a_broken_one_is_left_out() {
+    fn other_options_start_it_again_and_a_broken_one_is_left_out() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("soloist");
         let program = install::program(&root);
@@ -588,8 +606,13 @@ exec sleep 600
             cache_dir: dir.path().join("cache"),
             proxy: None,
             output: Some(Arc::new(move || wanted.lock().unwrap().clone())),
+            normalization: Normalization::Off,
         };
-        let Soloist { mut player, .. } = crate::start(config, rt.handle().clone()).unwrap();
+        let Soloist {
+            mut player,
+            control,
+            ..
+        } = crate::start(config, rt.handle().clone()).unwrap();
         let accept = || tungstenite::accept(server.accept().unwrap().0).unwrap();
         let outputs = || std::fs::read_to_string(root.join("data/outputs")).unwrap();
 
@@ -620,6 +643,13 @@ exec sleep 600
         assert!(killed.unwrap().success());
         let _default = accept();
         assert_eq!(outputs(), "first\nsecond\n\nthird\n\n");
+        assert_eq!(player.poll(), [RemoteEvent::Restarting]);
+
+        let args = || std::fs::read_to_string(root.join("data/args")).unwrap();
+        assert!(args().contains("--volume-normalization off"), "{}", args());
+        control.set_normalization(Normalization::Loud);
+        let _loud = accept();
+        assert!(args().contains("--volume-normalization loud"), "{}", args());
         assert_eq!(player.poll(), [RemoteEvent::Restarting]);
     }
 }
