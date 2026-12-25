@@ -1,7 +1,7 @@
 //! Donja traka (jedan red, providna, lebdi iznad sadržaja). Kontrole su u sredini, levo i desno
 //! su jednako široki, a napredak ima ograničenu širinu.
 
-use super::links;
+use super::{links, mini_player};
 use crate::shell_vm::ShellVm;
 use crate::vm::NowPlayingVm;
 use duckify_app::{AppHandle, RepeatMode, ShuffleMode};
@@ -183,6 +183,7 @@ struct RightLayout {
     quality: bool,
     lyrics: bool,
     devices: bool,
+    mini: bool,
 }
 
 /// Širine (u px) delova trake koji ulaze u računicu.
@@ -197,6 +198,7 @@ struct BarSizes {
     quality: f32,
     lyrics: f32,
     devices: f32,
+    mini: f32,
     mute: f32,
     slider: f32,
 }
@@ -209,6 +211,7 @@ impl BarSizes {
             if l.quality { self.quality } else { 0. },
             if l.lyrics { self.lyrics } else { 0. },
             if l.devices { self.devices } else { 0. },
+            if l.mini { self.mini } else { 0. },
             self.mute,
         ];
         let shown = items.iter().filter(|w| **w > 0.).count();
@@ -219,7 +222,7 @@ impl BarSizes {
 
     /// If everything fits, the volume slider is always shown. Otherwise volume
     /// is an icon whose slider opens on hover (`open` is how far, animated);
-    /// while open, quality, devices and lyrics hide in that order as needed.
+    /// while open, quality, mini player, devices and lyrics hide in that order as needed.
     fn layout(&self, bar_width: f32, open: f32) -> RightLayout {
         let budget = bar_width - self.fixed;
         // Wide enough for everything: the slider stays out for good.
@@ -228,6 +231,7 @@ impl BarSizes {
             quality: true,
             lyrics: true,
             devices: true,
+            mini: true,
         };
         if self.right_width(full) <= budget {
             return full;
@@ -238,6 +242,7 @@ impl BarSizes {
         };
         for hide in [
             |l: &mut RightLayout| l.quality = false,
+            |l: &mut RightLayout| l.mini = false,
             |l: &mut RightLayout| l.devices = false,
             |l: &mut RightLayout| l.lyrics = false,
         ] {
@@ -303,6 +308,7 @@ pub fn render(
         },
         lyrics: f(m.bar_button),
         devices: f(m.bar_button),
+        mini: f(m.bar_button),
         mute: f(m.icon_md),
         slider: f(m.bar_volume_width),
     };
@@ -570,6 +576,15 @@ pub fn render(
         .when(layout.devices, |d| {
             d.child(devices_button(shell, devices_active, t))
         })
+        .when(layout.mini, |d| {
+            let s = shell.clone();
+            d.child(
+                IconButton::new("bar-mini-player", IconName::MiniPlayer)
+                    .size(m.bar_button)
+                    .icon_size(m.bar_icon)
+                    .on_click(move |window, cx| mini_player::open(&s, window, cx)),
+            )
+        })
         .child(volume);
 
     // Lebdi iznad sadržaja i providna je; liste imaju donji razmak
@@ -636,6 +651,7 @@ mod tests {
             quality: 36.,
             lyrics: 32.,
             devices: 32.,
+            mini: 32.,
             mute: 18.,
             slider: 104.,
         }
@@ -646,15 +662,15 @@ mod tests {
         let s = sizes();
         let l = s.layout(2000., 0.);
         assert_eq!(l.slider, 1.);
-        assert!(l.quality && l.lyrics && l.devices);
+        assert!(l.quality && l.lyrics && l.devices && l.mini);
     }
 
     #[test]
     fn closed_volume_keeps_icons() {
         let s = sizes();
-        // Skupljena desna strana: 42+36+32+32+18 + 4*4 = 176.
-        let l = s.layout(540. + 176., 0.);
-        assert!(l.quality && l.lyrics && l.devices);
+        // Skupljena desna strana: 42+36+32+32+32+18 + 4*5 = 212.
+        let l = s.layout(540. + 212., 0.);
+        assert!(l.quality && l.lyrics && l.devices && l.mini);
         assert_eq!(l.slider, 0.);
     }
 
@@ -662,15 +678,15 @@ mod tests {
     fn wide_bar_open_volume_shows_everything() {
         let s = sizes();
         let l = s.layout(2000., 1.);
-        assert!(l.quality && l.lyrics && l.devices);
+        assert!(l.quality && l.lyrics && l.devices && l.mini);
     }
 
     #[test]
     fn open_volume_hides_only_what_does_not_fit() {
         let s = sizes();
-        // Otvorena: 176 + 104 + 4 = 284; ima 250, pa je dovoljno sakriti kvalitet.
-        let l = s.layout(540. + 250., 1.);
-        assert!(!l.quality && l.devices && l.lyrics);
-        assert!(s.right_width(l) <= 250.);
+        // Otvorena: 212 + 104 + 4 = 320; ima 280, pa je dovoljno sakriti kvalitet.
+        let l = s.layout(540. + 280., 1.);
+        assert!(!l.quality && l.mini && l.devices && l.lyrics);
+        assert!(s.right_width(l) <= 280.);
     }
 }

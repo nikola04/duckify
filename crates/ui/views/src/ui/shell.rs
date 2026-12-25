@@ -1,8 +1,8 @@
 //! Glavni prozor: sidebar + sadržaj + desni panel + tanka donja traka, i prečice.
 
 use super::{
-    artist, auth, devices, home, lyrics, menu, notices, player_bar, queue, search, settings,
-    sidebar, soloist_setup, track_list, update,
+    artist, auth, devices, home, lyrics, menu, mini_player, notices, player_bar, queue, search,
+    settings, sidebar, soloist_setup, track_list, update,
 };
 use crate::shell_vm::{LyricsState, ShellVm, SEEK_STEP};
 use crate::vm::{
@@ -35,6 +35,7 @@ actions!(
         PreviousTrack,
         FocusSearch,
         OpenSaved,
+        ToggleMiniPlayer,
         GoBack,
         GoForward,
         DialogConfirm,
@@ -74,6 +75,7 @@ pub fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new(sec!("left"), PreviousTrack, Some(SHELL_CONTEXT)),
         KeyBinding::new(sec!("f"), FocusSearch, Some(SHELL_CONTEXT)),
         KeyBinding::new(sec!("l"), OpenSaved, Some(SHELL_CONTEXT)),
+        KeyBinding::new(sec!("shift-m"), ToggleMiniPlayer, Some(SHELL_CONTEXT)),
         KeyBinding::new(sec!("["), GoBack, Some(SHELL_CONTEXT)),
         KeyBinding::new(sec!("]"), GoForward, Some(SHELL_CONTEXT)),
     ]
@@ -964,6 +966,9 @@ impl Render for Shell {
                     cx.listener(|this, _: &PreviousTrack, _, cx| this.vm.read(cx).app().previous()),
                 )
                 .on_action(cx.listener(Self::focus_search))
+                .on_action(cx.listener(|this, _: &ToggleMiniPlayer, window, cx| {
+                    mini_player::open(&this.vm, window, cx)
+                }))
                 .on_action(cx.listener(|this, _: &DialogConfirm, _, cx| this.dialog_key(true, cx)))
                 .on_action(cx.listener(|this, _: &DialogCancel, _, cx| this.dialog_key(false, cx)))
                 .on_action(cx.listener(|this, _: &OpenSaved, _, cx| {
@@ -1029,7 +1034,7 @@ mod key_tests {
     /// `KeyBinding::new` panikuje na neispravnoj prečici; ovaj test to hvata pre pokretanja.
     #[test]
     fn all_bindings_parse() {
-        assert_eq!(super::key_bindings().len(), 11);
+        assert_eq!(super::key_bindings().len(), 12);
     }
 }
 

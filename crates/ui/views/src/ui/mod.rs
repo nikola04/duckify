@@ -12,6 +12,7 @@ pub mod home;
 pub mod links;
 pub mod lyrics;
 pub mod menu;
+pub mod mini_player;
 pub mod notices;
 pub mod player_bar;
 pub mod proxy;
