@@ -254,7 +254,7 @@ pub fn run(app: AppHandle, mut hooks: Hooks) {
     {
         let reopen_app = app.clone();
         application.on_reopen(move |cx| {
-            if cx.windows().is_empty() {
+            if main_window(cx).is_none() {
                 open_main_window(reopen_app.clone(), cx);
             }
             cx.activate(true);
@@ -340,9 +340,19 @@ fn restart_into_update(cx: &mut App) {
     }
 }
 
-#[cfg(any(target_os = "macos", target_os = "windows"))]
-fn show_or_open_main_window(app: AppHandle, cx: &mut App) {
-    if let Some(window) = cx.windows().into_iter().next() {
+/// The full window, if it is open (also minimized); the mini player is not it.
+fn main_window(cx: &App) -> Option<gpui::WindowHandle<Shell>> {
+    cx.windows().iter().find_map(|w| w.downcast::<Shell>())
+}
+
+/// The state of the interface that is in use. The mini player keeps it alive without the
+/// full window, and a window opened then goes on with it.
+struct CurrentVm(gpui::WeakEntity<ShellVm>);
+
+impl gpui::Global for CurrentVm {}
+
+pub(crate) fn show_or_open_main_window(app: AppHandle, cx: &mut App) {
+    if let Some(window) = main_window(cx) {
         if window
             .update(cx, |_, window, cx| {
                 cx.activate(true);
@@ -376,7 +386,9 @@ fn open_main_window(app: AppHandle, cx: &mut App) {
                 }
             }
         }
-        let vm = cx.new(|cx| ShellVm::new(app, cx));
+        let vm = cx.try_global::<CurrentVm>().and_then(|c| c.0.upgrade());
+        let vm = vm.unwrap_or_else(|| cx.new(|cx| ShellVm::new(app, cx)));
+        cx.set_global(CurrentVm(vm.downgrade()));
         cx.new(|cx| Shell::new(vm, window, cx))
     })
     .detach_and_log_err(cx);

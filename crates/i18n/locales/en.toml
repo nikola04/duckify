@@ -248,6 +248,7 @@ search = "Search"
 saved = "Liked Songs"
 next_prev = "Next / previous"
 back_forward = "Back / forward"
+mini_player = "Mini player"
 
 [notice]
 smart_shuffle_on = "Smart shuffle is on"

@@ -394,13 +394,21 @@ pub fn render(
     );
 
     let p = t.platform.shortcut_prefix();
-    let shortcuts: [(SharedString, String); 6] = [
+    let shortcuts: [(SharedString, String); 7] = [
         (t_("shortcuts.space").into(), t_("shortcuts.play_pause")),
         ("← / →".into(), t_("shortcuts.seek")),
         (format!("{p}F").into(), t_("shortcuts.search")),
         (format!("{p}L").into(), t_("shortcuts.saved")),
         (format!("{p}→ / {p}←").into(), t_("shortcuts.next_prev")),
         (format!("{p}[ / {p}]").into(), t_("shortcuts.back_forward")),
+        (
+            if t.platform == duckify_theme::Platform::MacOs {
+                "⇧⌘M".into()
+            } else {
+                "Ctrl+Shift+M".into()
+            },
+            t_("shortcuts.mini_player"),
+        ),
     ];
 
     div()

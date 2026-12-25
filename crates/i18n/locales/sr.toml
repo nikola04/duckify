@@ -249,6 +249,7 @@ search = "Pretraga"
 saved = "Omiljene pesme"
 next_prev = "Sledeća / prethodna"
 back_forward = "Nazad / napred"
+mini_player = "Mini player"
 
 [notice]
 smart_shuffle_on = "Pametno mešanje je uključeno"
