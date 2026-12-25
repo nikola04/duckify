@@ -41,7 +41,26 @@ Name: "{autodesktop}\Duckify"; Filename: "{app}\{#AppExeName}"; IconFilename: "{
 [Run]
 Filename: "{app}\{#AppExeName}"; Description: "Launch Duckify"; Flags: postinstall nowait skipifsilent
 
+[UninstallDelete]
+; The program that an update replaced; Duckify removes it at its next start.
+Type: files; Name: "{app}\Duckify.old.exe"
+
 [Code]
+const
+  // Held while Duckify runs (bin/duckify/src/instance.rs).
+  RunningMutex = 'Local\Duckify.SingleInstance';
+
+// CloseApplications is only for Setup. A running Duckify, also one that is only in the
+// tray, keeps its files and Soloist open and would write some of them again.
+function InitializeUninstall: Boolean;
+begin
+  Result := True;
+  while Result and CheckForMutexes(RunningMutex) do
+    Result := SuppressibleMsgBox(
+      'Duckify is still running. Quit it from its icon in the system tray, then click OK to continue.',
+      mbError, MB_OKCANCEL, IDCANCEL) = IDOK;
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   ResultCode: Integer;
@@ -49,7 +68,7 @@ begin
   if (CurUninstallStep = usPostUninstall) and not UninstallSilent then
   begin
     if MsgBox(
-      'Do you also want to delete Duckify settings, cached files, and saved sign-in data? This cannot be undone.',
+      'Do you also want to delete Duckify settings, cached songs and covers, Soloist, and saved sign-in data? This cannot be undone.',
       mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
     begin
       DelTree(ExpandConstant('{userappdata}\duckify'), True, True, True);
