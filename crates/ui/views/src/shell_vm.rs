@@ -277,7 +277,8 @@ fn eq_not_saved(error: String) -> String {
 }
 
 impl ShellVm {
-    pub fn new(app: AppHandle, cx: &mut Context<Self>) -> Self {
+    /// `history`: from the window closed before, to go on with its page.
+    pub fn new(app: AppHandle, history: Option<History>, cx: &mut Context<Self>) -> Self {
         let mut rx = app.subscribe();
         let state = rx.borrow_and_update().clone();
         let bridge = cx.spawn(async move |this, cx| {
@@ -346,6 +347,12 @@ impl ShellVm {
         // Kao i svako sledeće stanje: i zatečene poruke moraju da se sklone.
         vm.apply(state, cx);
         vm.follow_setup(cx);
+        let logged_in = matches!(vm.state.session, SessionStatus::LoggedIn(_));
+        if let Some(history) = history.filter(|_| logged_in) {
+            vm.history = history;
+            // The page may still be in the state, but only opening it loads more of it.
+            vm.enter_current(cx);
+        }
         vm
     }
 

@@ -15,6 +15,7 @@
 mod app_menu;
 mod background;
 mod cover_colors;
+mod last_page;
 mod shell_vm;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 mod tray;
@@ -399,9 +400,16 @@ fn open_main_window(
             }
         }
         let vm = cx.try_global::<CurrentVm>().and_then(|c| c.0.upgrade());
-        let vm = vm.unwrap_or_else(|| cx.new(|cx| ShellVm::new(app, cx)));
+        let last = last_page::take(cx);
+        let vm = vm.unwrap_or_else(|| {
+            let history = last.as_ref().map(|l| l.history.clone());
+            cx.new(|cx| ShellVm::new(app, history, cx))
+        });
         cx.set_global(CurrentVm(vm.downgrade()));
-        cx.new(|cx| Shell::new(vm, window, cx))
+        let shell = cx.new(|cx| Shell::new(vm, last, window, cx));
+        cx.observe_release(&shell, |shell, cx| cx.set_global(shell.last_page(cx)))
+            .detach();
+        shell
     })
 }
 

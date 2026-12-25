@@ -4,7 +4,7 @@
 
 use crate::bus::EventBus;
 use crate::services::{ArtistRequest, ClearHook, LibraryRequest, SessionRequest};
-use crate::store::{Action, AppState};
+use crate::store::{Action, AppState, KeptPage};
 use duckify_domain::{AlbumId, ArtistId, PlaylistId, Track, TrackId};
 use duckify_player::{
     PlayContext, PlayerCommand, QueueItem, QueueLocation, RepeatMode, ShuffleMode,
@@ -308,12 +308,18 @@ impl AppHandle {
         let _ = self.artist.send(ArtistRequest::ClearCache);
     }
 
-    /// For when no window is open: lets go of everything that was only shown. The
-    /// queue and what is on disk stay, so lists open again without a request.
-    pub fn free_memory(&self) {
-        self.bus.publish(Action::ScreensClosed);
-        self.lib(LibraryRequest::FreeMemory);
-        let _ = self.artist.send(ArtistRequest::FreeMemory);
+    /// For when no window is open: lets go of everything that was only shown, except the
+    /// page `kept`, which has to be opened again before it can load more. The queue and
+    /// what is on disk stay, so lists open again without a request.
+    pub fn free_memory(&self, kept: Option<KeptPage>) {
+        let (list, artist) = match kept.clone() {
+            Some(KeptPage::List(source)) => (Some(source), None),
+            Some(KeptPage::Artist(id)) => (None, Some(id)),
+            Some(KeptPage::Search) | None => (None, None),
+        };
+        self.bus.publish(Action::ScreensClosed(kept));
+        self.lib(LibraryRequest::FreeMemory(list));
+        let _ = self.artist.send(ArtistRequest::FreeMemory(artist));
         if let Some(clear) = &self.clear_api_cache {
             clear();
         }

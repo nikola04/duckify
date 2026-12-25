@@ -36,8 +36,8 @@ pub enum ArtistRequest {
     /// The next page of the open artist's albums.
     MoreAlbums,
     ClearCache,
-    /// The open page is closed and cached ones stay only on disk.
-    FreeMemory,
+    /// The open page is closed and cached ones stay only on disk, except this one.
+    FreeMemory(Option<ArtistId>),
 }
 
 /// An answer from the server: a part of the open page, or the top artists.
@@ -177,10 +177,14 @@ impl Cache {
         self.write(&cache_key(&page.id), &saved);
     }
 
-    /// Leaves the artists only on disk; without one they stay.
-    fn free_memory(&mut self) {
+    /// Leaves the artists only on disk; without one they stay. So does `kept`, which
+    /// shares its songs and albums with the page on screen.
+    fn free_memory(&mut self, kept: Option<&ArtistId>) {
         if self.disk.is_some() {
-            self.memory.values_mut().for_each(|p| *p = None);
+            self.memory
+                .iter_mut()
+                .filter(|(id, _)| Some(*id) != kept)
+                .for_each(|(_, p)| *p = None);
         }
     }
 
@@ -258,10 +262,10 @@ impl<C: ArtistReader + TopArtists + SavedTracks + 'static> ArtistService<C> {
                     Some(ArtistRequest::MoreSongs) => self.more_songs(),
                     Some(ArtistRequest::MoreAlbums) => self.more_albums(),
                     Some(ArtistRequest::ClearCache) => self.cache.clear(),
-                    Some(ArtistRequest::FreeMemory) => {
+                    Some(ArtistRequest::FreeMemory(kept)) => {
                         self.stop();
                         self.page = None;
-                        self.cache.free_memory();
+                        self.cache.free_memory(kept.as_ref());
                     }
                     None => break,
                 },

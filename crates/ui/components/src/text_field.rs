@@ -91,6 +91,12 @@ impl TextField {
         self
     }
 
+    /// Starts with this text, without a `Changed` event.
+    pub fn with_text(mut self, text: impl Into<String>) -> Self {
+        self.edit.set(text.into());
+        self
+    }
+
     pub fn without_icon(mut self) -> Self {
         self.icon = false;
         self

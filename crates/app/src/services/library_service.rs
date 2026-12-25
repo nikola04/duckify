@@ -112,13 +112,17 @@ impl ListCache {
         }
     }
 
-    /// Leaves the lists only on disk; without one they stay.
-    fn free_memory(&self) {
+    /// Leaves the lists only on disk; without one they stay. So does `kept`, which
+    /// shares its songs with the list on screen.
+    fn free_memory(&self, kept: Option<&ListSource>) {
         if self.disk.is_none() {
             return;
         }
         if let Ok(mut m) = self.memory.lock() {
-            m.values_mut().for_each(|l| *l = None);
+            let kept = kept.map(cache_key);
+            m.iter_mut()
+                .filter(|(key, _)| Some(*key) != kept.as_ref())
+                .for_each(|(_, l)| *l = None);
         }
     }
 
@@ -185,8 +189,8 @@ pub enum LibraryRequest {
     Save(Vec<TrackId>),
     Unsave(Vec<TrackId>),
     ClearCache,
-    /// The open list is closed and cached ones stay only on disk.
-    FreeMemory,
+    /// The open list is closed and cached ones stay only on disk, except this one.
+    FreeMemory(Option<ListSource>),
     LoadDevices,
     /// Continue with `tracks`, the first at `position`, on a Connect device (none =
     /// move the account's current playback there).
@@ -626,14 +630,14 @@ where
             }
             LibraryRequest::LoadMore(source) => self.load_more(source),
             LibraryRequest::ClearCache => self.cache.clear(),
-            LibraryRequest::FreeMemory => {
+            LibraryRequest::FreeMemory(kept) => {
                 if let Some(t) = self.open_task.take() {
                     t.abort();
                 }
                 if let Ok(mut c) = self.cursor.lock() {
                     *c = None;
                 }
-                self.cache.free_memory();
+                self.cache.free_memory(kept.as_ref());
             }
             LibraryRequest::LoadDevices => {
                 self.bus.publish(Action::ConnectLoading);
@@ -1276,6 +1280,35 @@ mod tests {
         c.remove(&["t3".into(), "t7".into(), "not-loaded".into()]);
         assert_eq!(c.tracks.len(), 48);
         assert_eq!(c.next.unwrap().offset, 48);
+    }
+
+    #[test]
+    fn freed_memory_keeps_the_open_list() {
+        /// Has nothing, so what is found was in memory.
+        struct Empty;
+        impl KeyValueStore for Empty {
+            fn get(&self, _: &str) -> Result<Option<Vec<u8>>, duckify_domain::StorageError> {
+                Ok(None)
+            }
+            fn put(
+                &self,
+                _: &str,
+                _: &[u8],
+                _: Option<std::time::Duration>,
+            ) -> Result<(), duckify_domain::StorageError> {
+                Ok(())
+            }
+            fn delete(&self, _: &str) -> Result<(), duckify_domain::StorageError> {
+                Ok(())
+            }
+        }
+        let cache = ListCache::new(Some(Arc::new(Empty)));
+        let open = ListSource::Playlist("p".into());
+        cache.put(&open, cached(48, 48, 80));
+        cache.put(&ListSource::Saved, cached(10, 10, 10));
+        cache.free_memory(Some(&open));
+        assert_eq!(cache.get(&open).unwrap().tracks.len(), 48);
+        assert!(cache.get(&ListSource::Saved).is_none());
     }
 
     #[test]

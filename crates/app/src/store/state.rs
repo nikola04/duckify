@@ -174,6 +174,15 @@ pub enum ListSource {
     Saved,
 }
 
+/// The page a closed window showed. Its data stays when memory is freed, so the window
+/// opens again as it was.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum KeptPage {
+    List(ListSource),
+    Artist(ArtistId),
+    Search,
+}
+
 /// Lista pesama otvorena na ekranu (plejlista, album, omiljene). Puni se po stranicama.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TrackList {

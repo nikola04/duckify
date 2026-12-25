@@ -1,7 +1,8 @@
 //! Integracioni testovi aplikacionog sloja sa lažnim adapterima.
 
 use duckify_app::{
-    App, AppHandle, AppState, ListSource, PlayContext, PlaybackStatus, SessionStatus, ShuffleMode,
+    App, AppHandle, AppState, KeptPage, ListSource, PlayContext, PlaybackStatus, SessionStatus,
+    ShuffleMode,
 };
 use duckify_domain::ports::{
     AccessToken, AuthEvent, AuthObserver, AuthProvider, AuthState, BrowserPrompt, ConnectCommand,
@@ -311,7 +312,7 @@ async fn freed_memory_keeps_the_queue_and_lists_open_from_disk() {
     })
     .await;
 
-    h.free_memory();
+    h.free_memory(None);
     let s = until(&h, |s| s.library.open.is_none()).await;
     assert!(s.search.results.is_none());
     assert_eq!(s.queue, before.queue);
@@ -326,7 +327,7 @@ async fn freed_memory_keeps_the_queue_and_lists_open_from_disk() {
     );
 
     // A list that is only on disk is still one the user can clear.
-    h.free_memory();
+    h.free_memory(None);
     h.clear_list_cache();
     let saved = || store.0.lock().unwrap().contains_key("list:playlist:p1");
     let cleared = async {
@@ -337,6 +338,36 @@ async fn freed_memory_keeps_the_queue_and_lists_open_from_disk() {
     tokio::time::timeout(Duration::from_secs(5), cleared)
         .await
         .expect("still on disk");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn freed_memory_keeps_only_the_open_page() {
+    let app = app_with_store(Arc::new(MemKv::default()));
+    let h = app.handle();
+    h.open_playlist("p1".into());
+    let s = until(&h, |s| s.library.open.as_ref().is_some_and(|l| l.complete)).await;
+    let list = s.library.open.unwrap();
+    h.play(&list.tracks, 0, PlayContext::Playlist("p1".into()));
+    h.search("pesma");
+    let before = until(&h, |s| {
+        s.search.results.is_some() && s.playback.status == PlaybackStatus::Playing
+    })
+    .await;
+
+    h.free_memory(Some(KeptPage::List(ListSource::Playlist("p1".into()))));
+    let s = until(&h, |s| s.search.results.is_none()).await;
+    assert_eq!(
+        s.library.open.as_ref().map(|l| &l.tracks),
+        Some(&list.tracks)
+    );
+    assert_eq!((s.queue, s.tracks), (before.queue, before.tracks));
+
+    h.search("pesma");
+    until(&h, |s| s.search.results.is_some()).await;
+    h.free_memory(Some(KeptPage::Search));
+    let s = until(&h, |s| s.library.open.is_none()).await;
+    assert_eq!(s.search.query, "pesma");
+    assert!(s.search.results.is_some());
 }
 
 #[tokio::test(flavor = "multi_thread")]

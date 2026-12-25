@@ -1,5 +1,7 @@
-//! Frees memory while Duckify only plays in the background, with no window open.
+//! Frees memory while Duckify only plays in the background, with no window open. What
+//! the last window showed stays, so that it opens again as it was.
 
+use crate::last_page::LastPage;
 use duckify_app::AppHandle;
 use duckify_components::release_cover_images;
 use gpui::App;
@@ -20,7 +22,7 @@ pub(crate) fn install(app: AppHandle, cx: &mut App) {
             cx.update(|cx| {
                 if cx.windows().is_empty() {
                     release_cover_images(cx);
-                    app.free_memory();
+                    app.free_memory(cx.try_global::<LastPage>().and_then(LastPage::kept));
                     tracing::debug!("memory freed in the background");
                 }
             });

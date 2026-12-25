@@ -22,7 +22,7 @@ pub use bus::EventBus;
 pub use error::AppError;
 pub use handle::AppHandle;
 pub use store::{
-    reduce, Action, AppState, ArtistPage, ListSource, Loadable, Notice, PlaybackState,
+    reduce, Action, AppState, ArtistPage, KeptPage, ListSource, Loadable, Notice, PlaybackState,
     PlaybackStatus, SearchState, SessionStatus, TrackList,
 };
 
