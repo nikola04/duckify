@@ -11,6 +11,8 @@
 //! NE radi: ne sastavlja aplikaciju, ne bira adaptere i ne pokreće tokio runtime
 //! (to radi `bin/duckify`). Ne menja stanje mimo `AppHandle`.
 
+#[cfg(any(target_os = "macos", test))]
+mod app_menu;
 mod cover_colors;
 mod shell_vm;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
@@ -256,7 +258,7 @@ pub fn run(app: AppHandle, mut hooks: Hooks) {
         let reopen_app = app.clone();
         application.on_reopen(move |cx| {
             if main_window(cx).is_none() {
-                open_main_window(reopen_app.clone(), cx);
+                open_main_window(reopen_app.clone(), cx).detach_and_log_err(cx);
             }
             cx.activate(true);
         });
@@ -296,7 +298,9 @@ pub fn run(app: AppHandle, mut hooks: Hooks) {
             })
             .detach();
         }
-        bind_keys(cx);
+        bind_keys(app.clone(), cx);
+        #[cfg(target_os = "macos")]
+        app_menu::install(app.clone(), cx);
         #[cfg(any(target_os = "macos", target_os = "windows"))]
         {
             let tray_commands = tray::install(app.clone(), cx);
@@ -327,7 +331,7 @@ pub fn run(app: AppHandle, mut hooks: Hooks) {
             })
             .detach();
         }
-        open_main_window(app.clone(), cx);
+        open_main_window(app.clone(), cx).detach_and_log_err(cx);
         cx.activate(true);
     });
 }
@@ -364,14 +368,17 @@ pub(crate) fn show_or_open_main_window(app: AppHandle, cx: &mut App) {
             return;
         }
     }
-    open_main_window(app, cx);
+    open_main_window(app, cx).detach_and_log_err(cx);
     cx.activate(true);
 }
 
 /// Opens the main window without owning the player lifetime. On macOS the
 /// process remains alive after the last window closes, and `on_reopen` calls
 /// this again when the Dock icon is activated.
-fn open_main_window(app: AppHandle, cx: &mut App) {
+fn open_main_window(
+    app: AppHandle,
+    cx: &mut App,
+) -> gpui::Task<gpui::Result<gpui::WindowHandle<Shell>>> {
     let options = window_options(Platform::current(), cx);
     #[cfg(target_os = "windows")]
     let on_window_handle = cx
@@ -392,7 +399,6 @@ fn open_main_window(app: AppHandle, cx: &mut App) {
         cx.set_global(CurrentVm(vm.downgrade()));
         cx.new(|cx| Shell::new(vm, window, cx))
     })
-    .detach_and_log_err(cx);
 }
 
 /// Opcije prozora po platformi.

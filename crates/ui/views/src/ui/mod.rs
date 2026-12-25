@@ -26,6 +26,14 @@ pub mod soloist_setup;
 pub mod track_list;
 pub mod update;
 
+#[cfg(any(target_os = "macos", test))]
+pub use about::REPOSITORY;
+#[cfg(any(target_os = "macos", test))]
+pub use shell::{
+    in_main_window, FocusSearch, GoBack, GoForward, NextTrack, OpenSaved, OpenSettings,
+    PreviousTrack, Quit, ToggleMiniPlayer,
+};
+
 use duckify_components::Spinner;
 use duckify_theme::Theme;
 use gpui::{div, prelude::*, Div, FontWeight, SharedString};

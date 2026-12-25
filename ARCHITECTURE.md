@@ -474,7 +474,9 @@ A single task reads `watch::Receiver<AppState>` and uses `cx.spawn` to update th
 
 ### 7.5 Keyboard shortcuts
 
-GPUI actions (`actions!`) mapped to `AppHandle` methods: space = pause, ←/→ = seek, Cmd+F = search, Cmd+L = liked songs.
+GPUI actions (`actions!`) mapped to `AppHandle` methods: space = pause, ←/→ = seek, Cmd+F = search, Cmd+L = liked songs, Cmd+, = Settings (Ctrl on Windows). Text fields have their own for copy, cut, paste and select all.
+
+On macOS `views/src/app_menu.rs` shows the same actions in the menu bar. Windows has no menu bar: GPUI draws none there, and the window, the shortcuts and the tray cover it.
 
 ---
 
