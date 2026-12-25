@@ -33,6 +33,9 @@ use std::sync::{Arc, Mutex};
 /// Name of the device in Spotify's device list.
 pub const DEVICE_NAME: &str = "Duckify";
 
+/// Longer than Soloist may take to start: the cache is cleared after that.
+const CLEAR_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
 /// Whether Spotify publishes Soloist for this computer.
 pub fn supported() -> bool {
     install::archive().is_some()
@@ -136,6 +139,8 @@ enum Msg {
     /// New key, or try again with the current one.
     Restart(Option<String>),
     Normalization(Normalization),
+    /// Answered once the cache is deleted.
+    ClearCache(Sender<Result<(), String>>),
     Shutdown,
 }
 
@@ -163,6 +168,16 @@ impl SoloistControl {
     /// Soloist takes it only when it starts, so it starts again and goes on from there.
     pub fn set_normalization(&self, normalization: Normalization) {
         let _ = self.tx.send(Msg::Normalization(normalization));
+    }
+
+    /// Deletes the streamed audio. Soloist may have the files open, so it is stopped for
+    /// that, and then goes on from where it was. Waits until the files are gone.
+    pub fn clear_cache(&self) -> Result<(), String> {
+        let (done, answer) = std::sync::mpsc::channel();
+        let _ = self.tx.send(Msg::ClearCache(done));
+        answer
+            .recv_timeout(CLEAR_TIMEOUT)
+            .map_err(|e| format!("Soloist's cache not cleared: {e}"))?
     }
 
     /// Called from the runner thread whenever `status` changes.
@@ -233,6 +248,7 @@ pub fn start(config: SoloistConfig, runtime: tokio::runtime::Handle) -> std::io:
         config,
         new_key: None,
         refused_output: None,
+        clearing: Vec::new(),
         runtime,
         shared: shared.clone(),
         events: event_tx,

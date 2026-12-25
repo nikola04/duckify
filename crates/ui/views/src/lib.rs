@@ -45,7 +45,8 @@ pub struct Hooks {
     pub save_language: Option<std::sync::Arc<dyn Fn(duckify_i18n::Lang) + Send + Sync>>,
     /// Folder sa kešom (prikazuje se u podešavanjima).
     pub cache_dir: Option<std::path::PathBuf>,
-    /// Briše keš (liste, slike); vraća poruku o grešci ako ne uspe.
+    /// Deletes cached covers and songs; gives the error if it fails. Called off the UI
+    /// thread: the player may have to stop first.
     pub clear_cache: Option<std::sync::Arc<dyn Fn() -> Result<(), String> + Send + Sync>>,
     /// Equalizer in Settings (absent = no audio output to shape).
     pub equalizer: Option<std::sync::Arc<dyn EqualizerHook>>,

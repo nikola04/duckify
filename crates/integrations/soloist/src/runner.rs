@@ -43,6 +43,8 @@ pub(crate) struct Runner {
     /// Soloist ended before it was reachable when started with this output, so it is
     /// started without it.
     pub(crate) refused_output: Option<String>,
+    /// Who waits for the cache to be deleted, which is done while Soloist is stopped.
+    pub(crate) clearing: Vec<Sender<Result<(), String>>>,
     pub(crate) runtime: tokio::runtime::Handle,
     pub(crate) shared: Arc<Shared>,
     pub(crate) events: Sender<RemoteEvent>,
@@ -54,7 +56,7 @@ enum End {
     Shutdown,
     Restart,
     /// Another output or normalization is to be used, which Soloist takes only when it
-    /// starts.
+    /// starts, or its cache is to be deleted.
     NewOptions,
     Expired,
     Failed(String),
@@ -129,6 +131,10 @@ impl Runner {
             match msg {
                 Ok(Msg::Command(_)) => {}
                 Ok(Msg::Normalization(n)) => self.config.normalization = n,
+                Ok(Msg::ClearCache(done)) => {
+                    self.clearing.push(done);
+                    self.clear_cache();
+                }
                 Ok(Msg::Restart(key)) => return self.restart(key),
                 Ok(Msg::Shutdown) | Err(RecvTimeoutError::Disconnected) => return End::Shutdown,
                 Err(RecvTimeoutError::Timeout) => return End::Failed(String::new()),
@@ -152,6 +158,7 @@ impl Runner {
                 Ok(Msg::Command(_)) => {}
                 // Noticed once Soloist is connected.
                 Ok(Msg::Normalization(n)) => self.config.normalization = n,
+                Ok(Msg::ClearCache(done)) => self.clearing.push(done),
                 Ok(Msg::Restart(key)) => return Err(self.restart(key)),
                 Ok(Msg::Shutdown) | Err(TryRecvError::Disconnected) => return Err(End::Shutdown),
                 Err(TryRecvError::Empty) => return Ok(()),
@@ -205,7 +212,22 @@ impl Runner {
         // First the end of the sound, then of the capture that keeps it silent.
         drop(process);
         self.pid.set(0);
+        self.clear_cache();
         end
+    }
+
+    /// Only while Soloist is not running.
+    fn clear_cache(&mut self) {
+        if self.clearing.is_empty() {
+            return;
+        }
+        let result = match std::fs::remove_dir_all(&self.config.cache_dir) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
+            _ => Ok(()),
+        };
+        for done in self.clearing.drain(..) {
+            let _ = done.send(result.clone());
+        }
     }
 
     /// The output to start with, or that should be in use by now.
@@ -240,6 +262,7 @@ impl Runner {
                         task.abort();
                         return Err(end);
                     }
+                    self.clear_cache();
                 }
                 other => {
                     let error = match other {
@@ -338,6 +361,7 @@ impl Runner {
                         }
                     }
                     Ok(Msg::Normalization(n)) => self.config.normalization = n,
+                    Ok(Msg::ClearCache(done)) => self.clearing.push(done),
                     Ok(Msg::Restart(key)) => return Ok(self.restart(key)),
                     Ok(Msg::Shutdown) | Err(TryRecvError::Disconnected) => {
                         return Ok(End::Shutdown)
@@ -364,6 +388,10 @@ impl Runner {
             }
             if self.config.normalization != self.started_with {
                 tracing::info!("another normalization, starting Soloist again");
+                return Ok(End::NewOptions);
+            }
+            if !self.clearing.is_empty() {
+                tracing::info!("clearing the cache, starting Soloist again");
                 return Ok(End::NewOptions);
             }
             if now >= looked + CHECK_OUTPUT {
@@ -531,6 +559,12 @@ exec sleep 600
         until("no key", || control.status() == Status::NeedsKey);
         let play = RemoteCommand::Play(TrackId::new("abc"));
         assert!(player.send(play.clone()).is_err());
+        // Nothing runs yet, so there is nothing to stop.
+        let cache = dir.path().join("cache");
+        std::fs::create_dir_all(cache.join("cache")).unwrap();
+        control.clear_cache().unwrap();
+        assert!(!cache.exists());
+        assert_eq!(control.status(), Status::NeedsKey);
 
         control.set_key("secret".into());
         let mut ws = tungstenite::accept(server.accept().unwrap().0).unwrap();
@@ -650,6 +684,18 @@ exec sleep 600
         control.set_normalization(Normalization::Loud);
         let _loud = accept();
         assert!(args().contains("--volume-normalization loud"), "{}", args());
+        assert_eq!(player.poll(), [RemoteEvent::Restarting]);
+
+        let song = dir.path().join("cache/cache/92/song.file");
+        std::fs::create_dir_all(song.parent().unwrap()).unwrap();
+        std::fs::write(&song, "audio").unwrap();
+        let pid = || std::fs::read_to_string(root.join("data/pid")).unwrap();
+        let before = pid();
+        control.clear_cache().unwrap();
+        assert!(!song.exists());
+        let _cleared = accept();
+        assert_ne!(pid(), before);
+        assert!(root.join("key-saved").is_file());
         assert_eq!(player.poll(), [RemoteEvent::Restarting]);
     }
 }
