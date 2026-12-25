@@ -12,6 +12,7 @@ mod route;
 mod search;
 mod settings;
 mod sidebar;
+mod soloist;
 mod track_list;
 
 pub use artist::{AlbumCard, ArtistCard, ArtistVm, PartStatus};
@@ -23,6 +24,7 @@ pub use route::{History, Route};
 pub use search::{SearchItem, SearchVm};
 pub use settings::{AccountAction, SettingsVm};
 pub use sidebar::{LibraryEntry, NavEntry, NavSection, PlaylistEntry, SidebarVm};
+pub use soloist::{SetupAction, SetupDialog, SetupDialogVm, SoloistSetup};
 pub use track_list::{track_row, TrackListVm};
 
 use duckify_domain::{best_image, Image, Track};

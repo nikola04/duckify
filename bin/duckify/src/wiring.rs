@@ -183,6 +183,10 @@ impl duckify_views::EngineHook for Engine {
         self.captures
     }
 
+    fn key_saved(&self) -> bool {
+        AppPaths::system().is_ok_and(|p| duckify_soloist::has_key(&soloist_dir(&p)))
+    }
+
     fn set_key(&self, key: &str) -> bool {
         let key = key.trim();
         if let Some(s) = self
@@ -203,6 +207,11 @@ impl duckify_views::EngineHook for Engine {
     }
 }
 
+/// Soloist's program, pairing and settings.
+fn soloist_dir(paths: &AppPaths) -> std::path::PathBuf {
+    paths.config_dir.join("soloist")
+}
+
 /// Starts Soloist if it is the chosen player and this computer has a build of it.
 fn start_soloist(
     args: &Args,
@@ -219,7 +228,7 @@ fn start_soloist(
         return Ok(None);
     };
     let config = duckify_soloist::SoloistConfig {
-        dir: paths.config_dir.join("soloist"),
+        dir: soloist_dir(paths),
         cache_dir: paths.cache_dir.join("soloist"),
         proxy: proxy.for_requests()?,
         output,

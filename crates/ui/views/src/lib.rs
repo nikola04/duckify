@@ -111,6 +111,8 @@ pub trait EngineHook: Send + Sync {
     fn status(&self) -> Option<EngineStatus>;
     /// Whether the equalizer and the output picker work with Soloist here.
     fn captures_audio(&self) -> bool;
+    /// Soloist was given a key, now or in an earlier run.
+    fn key_saved(&self) -> bool;
     /// `false` = this is not an API key.
     fn set_key(&self, key: &str) -> bool;
     fn retry(&self);
@@ -232,7 +234,11 @@ pub fn run(app: AppHandle, mut hooks: Hooks) {
         if let Some(mut changed) = engine_changed {
             cx.spawn(async move |cx| {
                 while changed.recv().await.is_some() {
-                    cx.update(|cx| cx.refresh_windows());
+                    cx.update(|cx| {
+                        // Tells the setup guide, not only the windows.
+                        cx.update_global::<Hooks, _>(|_, _| ());
+                        cx.refresh_windows();
+                    });
                 }
             })
             .detach();

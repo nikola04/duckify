@@ -284,6 +284,7 @@ pub fn render(
     eq: Option<super::equalizer::EqView>,
     crossfade: Option<std::sync::Arc<dyn crate::CrossfadeHook>>,
     engine: Option<std::sync::Arc<dyn crate::EngineHook>>,
+    engine_mark: super::soloist_setup::Mark,
     proxy: Option<std::sync::Arc<dyn crate::ProxyHook>>,
 ) -> gpui::AnyElement {
     let (c, m) = (t.colors, t.metrics.clone());
@@ -466,7 +467,11 @@ pub fn render(
         })
         .child(super::crossfade::entry(crossfade.as_ref(), shell, t))
         .when_some(engine, |d, engine| {
-            d.child(super::engine::render(&engine, shell, t))
+            d.child(
+                super::engine::render(&engine, shell, t, engine_mark.strength)
+                    .id("settings-engine")
+                    .anchor_scroll(Some(engine_mark.anchor)),
+            )
         })
         .when_some(proxy, |d, proxy| {
             d.child(

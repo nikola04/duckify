@@ -5,6 +5,7 @@ pub mod artist;
 pub mod auth;
 pub mod crossfade;
 mod devices;
+mod dialog;
 pub mod engine;
 pub mod equalizer;
 pub mod home;
@@ -20,6 +21,7 @@ pub mod search;
 pub mod settings;
 pub mod shell;
 pub mod sidebar;
+pub mod soloist_setup;
 pub mod track_list;
 
 use duckify_components::Spinner;

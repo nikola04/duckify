@@ -38,6 +38,16 @@ pub fn supported() -> bool {
     install::archive().is_some()
 }
 
+/// Whether Soloist in this folder (`SoloistConfig::dir`) was given an API key.
+pub fn has_key(dir: &std::path::Path) -> bool {
+    key_marker(dir).is_file()
+}
+
+/// Says that Soloist has a key; the key itself is only in Soloist's own file.
+fn key_marker(dir: &std::path::Path) -> PathBuf {
+    dir.join("key-saved")
+}
+
 /// Whether this system can hand Soloist's audio over to Duckify.
 pub fn can_capture() -> bool {
     capture::available()

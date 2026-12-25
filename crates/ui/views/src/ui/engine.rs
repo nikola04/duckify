@@ -12,7 +12,8 @@ use std::sync::Arc;
 
 const KEY_PAGE: &str = "https://developer.spotify.com/dashboard/soloist";
 
-pub fn render(engine: &Arc<dyn EngineHook>, shell: &Entity<ShellVm>, t: &Theme) -> Div {
+/// `mark`: how strongly the section is highlighted (0..1).
+pub fn render(engine: &Arc<dyn EngineHook>, shell: &Entity<ShellVm>, t: &Theme, mark: f32) -> Div {
     let (c, m) = (t.colors, t.metrics.clone());
     let note = |s: String| {
         div()
@@ -34,24 +35,26 @@ pub fn render(engine: &Arc<dyn EngineHook>, shell: &Entity<ShellVm>, t: &Theme) 
     div()
         .flex()
         .flex_col()
-        .child(
-            section_label(t, t_("engine.title"))
-                .mt(m.space_8)
-                .px(m.space_3),
-        )
+        // The highlight reaches a little above the title.
+        .mt(m.space_8 - m.space_3)
+        .pt(m.space_3)
+        .rounded(m.radius_lg)
+        .when(mark > 0., |d| d.bg(c.accent.opacity(0.22 * mark)))
+        .child(section_label(t, t_("engine.title")).px(m.space_3))
         .child(row(t, &t_("engine.use_soloist"), choice))
         .child(note(t_("engine.about")))
         .when(!engine.captures_audio(), |d| {
             d.child(note(t_("engine.no_audio_control")))
         })
         .when(selected != status.is_some(), |d| {
+            let shell = shell.clone();
             d.child(row(
                 t,
                 &t_("engine.restart_needed"),
                 PillButton::new("engine-restart", t_("engine.restart"))
                     .compact()
                     .style(PillStyle::Primary)
-                    .on_click(|_, cx| cx.restart()),
+                    .on_click(move |_, cx| shell.update(cx, |s, cx| s.restart_for_engine(cx))),
             ))
         })
         .when_some(status.filter(|_| selected), |d, status| {

@@ -8,7 +8,7 @@ use duckify_domain::ports::RemoteEvent;
 use duckify_domain::SourceError;
 use serde_json::Value;
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -71,7 +71,7 @@ impl Runner {
         let mut expired = false;
         loop {
             let started = Instant::now();
-            let end = if self.new_key.is_some() || self.key_marker().is_file() {
+            let end = if self.new_key.is_some() || crate::has_key(&self.config.dir) {
                 self.session(expired, &rx).unwrap_or_else(|end| end)
             } else {
                 self.shared.set(Status::NeedsKey);
@@ -113,11 +113,6 @@ impl Runner {
                 End::Expired | End::Failed(_) => {}
             }
         }
-    }
-
-    /// Says that Soloist has a key; the key itself is only in Soloist's own file.
-    fn key_marker(&self) -> PathBuf {
-        self.config.dir.join("key-saved")
     }
 
     /// Waits for the user, or for `pause` to pass (`Failed` then means "try again").
@@ -171,7 +166,7 @@ impl Runner {
         let program = install::program(&self.config.dir);
         if let Some(key) = &self.new_key {
             process::save_key(&program, &data, key)?;
-            std::fs::write(self.key_marker(), "")?;
+            std::fs::write(crate::key_marker(&self.config.dir), "")?;
             self.new_key = None;
         }
         let output = self.output();
